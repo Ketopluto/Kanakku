@@ -1,0 +1,150 @@
+function R(a) { return OX.parseRange(a); }
+T.suite('ops: fill series', function () {
+  const wb = T.wb({ A1: '1', A2: '2', B1: 'Item 1', C1: 'Jan', D1: '1/31/2024', E1: '=A1*2', F1: '5', G1: 'Mon', H1: 'Mon', H2: 'Wed' });
+  const sh = wb.sheets[0];
+  OX.Ops.fill(wb, sh, R('A1:A2'), R('A1:A5'));
+  T.eq(T.val(wb, 'A5'), 5);
+  OX.Ops.fill(wb, sh, R('B1:G1'), R('B1:G4'));
+  T.eq(T.val(wb, 'B4'), 'Item 4');
+  T.eq(T.val(wb, 'C4'), 'Apr');
+  T.eq(T.val(wb, 'D2'), OX.dateToSerial(2024, 2, 1));
+  T.eq(sh.getInput(3, 4), '=A4*2');
+  T.eq(T.val(wb, 'E4'), 8);
+  T.eq(T.val(wb, 'F4'), 5);
+  T.eq(T.val(wb, 'G4'), 'Thu');
+  OX.Ops.fill(wb, sh, R('H1:H2'), R('H1:H4'));
+  T.eq(T.val(wb, 'H4'), 'Sun');
+  wb.undo();
+  T.eq(T.val(wb, 'H4'), null);
+  // months stepping
+  const wb2 = T.wb({ A1: '1/31/2024', A2: '2/29/2024' });
+  OX.Ops.fill(wb2, wb2.sheets[0], R('A1:A2'), R('A1:A3'));
+  T.eq(T.val(wb2, 'A3'), OX.dateToSerial(2024, 3, 29)); // not same day -> linear step of 29 days
+  const wb3 = T.wb({ A1: '1/15/2024', A2: '2/15/2024' });
+  OX.Ops.fill(wb3, wb3.sheets[0], R('A1:A2'), R('A1:A4'));
+  T.eq(T.val(wb3, 'A4'), OX.dateToSerial(2024, 4, 15));
+  // upward fill
+  const wb4 = T.wb({ A5: '10', A6: '20' });
+  OX.Ops.fill(wb4, wb4.sheets[0], R('A5:A6'), R('A3:A6'));
+  T.eq(T.val(wb4, 'A3'), -10);
+});
+
+T.suite('ops: copy/paste', function () {
+  const wb = T.wb({ A1: '1', A2: '=A1+1', B1: '=$A$1*10' });
+  const sh = wb.sheets[0];
+  const clip = OX.Ops.copy(wb, sh, R('A1:B2'));
+  OX.Ops.paste(wb, sh, R('D5'), clip);
+  T.eq(sh.getInput(5, 3), '=D5+1');
+  T.eq(sh.getInput(4, 4), '=$A$1*10');
+  OX.Ops.paste(wb, sh, R('H1:I4'), clip); // tile 2x
+  T.eq(sh.getInput(3, 7), '=H3+1');
+  OX.Ops.paste(wb, sh, R('K1'), OX.Ops.copy(wb, sh, R('A2')), 'values');
+  T.eq(sh.getInput(0, 10), '2');
+  // cut moves references
+  const wb2 = T.wb({ A1: '5', B1: '=A1*2', C1: '=SUM(A1:A1)' });
+  const s2 = wb2.sheets[0];
+  OX.Ops.paste(wb2, s2, R('A10'), OX.Ops.copy(wb2, s2, R('A1'), true));
+  T.eq(s2.getInput(0, 1), '=A10*2');
+  T.eq(T.val(wb2, 'B1'), 10);
+  T.eq(T.val(wb2, 'A1'), null);
+  wb2.undo();
+  T.eq(s2.getInput(0, 1), '=A1*2');
+  T.eq(T.val(wb2, 'A1'), 5);
+  // TSV
+  T.eq(JSON.stringify(OX.Ops.parseTSV('a\tb\r\n"x\ty"\t2\r\n')), JSON.stringify([['a', 'b'], ['x\ty', '2']]));
+  const wb3 = T.wb({ A1: '1.5', B1: 'x' });
+  T.eq(OX.Ops.toTSV(wb3, wb3.sheets[0], R('A1:B1')), '1.5\tx');
+});
+
+T.suite('ops: insert/delete rows & cols', function () {
+  const wb = T.wb({ A1: '1', A2: '2', A3: '3', A4: '=SUM(A1:A3)', B1: '=A3', 'Sheet2!A1': '=Sheet1!A3' }, ['Sheet1', 'Sheet2']);
+  const sh = wb.sheets[0];
+  OX.Ops.insertRows(wb, sh, 1, 2);
+  T.eq(sh.getInput(5, 0), '=SUM(A1:A5)');
+  T.eq(T.val(wb, 'A6'), 6);
+  T.eq(sh.getInput(0, 1), '=A5');
+  T.eq(wb.sheets[1].getInput(0, 0), '=Sheet1!A5');
+  wb.undo();
+  T.eq(sh.getInput(3, 0), '=SUM(A1:A3)');
+  T.eq(T.val(wb, 'A4'), 6);
+  OX.Ops.deleteRows(wb, sh, 2, 1);
+  T.eq(sh.getInput(2, 0), '=SUM(A1:A2)');
+  T.eq(sh.getInput(0, 1), '=#REF!');
+  T.eq(T.val(wb, 'B1'), '#REF!');
+  wb.undo();
+  T.eq(T.val(wb, 'B1'), 3);
+  OX.Ops.insertCols(wb, sh, 0, 1);
+  T.eq(sh.getInput(0, 2), '=B3');
+  T.eq(T.val(wb, 'C1'), 3);
+  OX.Ops.deleteCols(wb, sh, 0, 1);
+  T.eq(sh.getInput(0, 1), '=A3');
+});
+
+T.suite('ops: sort & filter', function () {
+  const wb = T.wb({ A1: 'Name', B1: 'Score', A2: 'bob', B2: '30', A3: 'Al', B3: '10', A4: 'cy', B4: '20', A5: '', B5: '5', C2: '=B2*2', C3: '=B3*2', C4: '=B4*2' });
+  const sh = wb.sheets[0];
+  OX.Ops.sort(wb, sh, R('A1:C5'), [{ col: 0, asc: true }], true);
+  T.eq([T.val(wb, 'A2'), T.val(wb, 'A3'), T.val(wb, 'A4'), T.val(wb, 'B5')], ['Al', 'bob', 'cy', 5]);
+  T.eq(T.val(wb, 'C2'), 20);
+  T.eq(sh.getInput(1, 2), '=B2*2');
+  OX.Ops.sort(wb, sh, R('A1:C5'), [{ col: 1, asc: false }], true);
+  T.eq(T.val(wb, 'B2'), 30);
+  OX.Ops.setAutoFilter(wb, sh, R('A1:C5'));
+  OX.Ops.setColumnFilter(wb, sh, 1, null, { op: 'gt', v: '15' });
+  T.ok(!sh.isRowHidden(1) && !sh.isRowHidden(2) && sh.isRowHidden(3) && sh.isRowHidden(4), 'filter hides rows <=15');
+  wb.tx('x', function () { wb.setInput(sh, 9, 0, '=SUBTOTAL(9,B2:B5)'); });
+  OX.Ops.setAutoFilter(wb, sh, null);
+  T.ok(!sh.isRowHidden(4), 'filter removed');
+});
+
+T.suite('ops: merge/style/clear', function () {
+  const wb = T.wb({ A1: 'x', B1: 'y' });
+  const sh = wb.sheets[0];
+  OX.Ops.merge(wb, sh, R('A1:B2'), 'center');
+  T.eq(sh.merges.length, 1);
+  T.eq(T.val(wb, 'B1'), null);
+  T.eq(sh.styleAt(0, 0).ha, 'center');
+  wb.undo();
+  T.eq(T.val(wb, 'B1'), 'y');
+  OX.Ops.applyStyle(wb, sh, R('A:A'), { b: true });
+  T.ok(sh.styleAt(500, 0).b, 'column style');
+  T.ok(sh.styleAt(0, 0).b, 'existing cell bold');
+  wb.tx('t', function () { wb.setInput(sh, 10, 0, 'new'); });
+  T.ok(sh.getCell(10, 0).s.b, 'new cell inherits column style');
+  OX.Ops.clear(wb, sh, R('A1:B1'), 'contents');
+  T.eq(T.val(wb, 'A1'), null);
+  T.ok(sh.styleAt(0, 0).b, 'format kept');
+});
+
+T.suite('ops: conditional formatting & validation', function () {
+  const wb = T.wb({ A1: '5', A2: '15', A3: '25', B1: 'apple', B2: 'Apple', B3: 'pear' });
+  const sh = wb.sheets[0];
+  sh.condFormats.push({ ranges: [R('A1:A3')], type: 'cellIs', op: 'greaterThan', f1: '10', style: { fill: '#FF0000' } });
+  sh.condFormats.push({ ranges: [R('B1:B3')], type: 'duplicate', style: { b: true } });
+  sh.condFormats.push({ ranges: [R('A1:A3')], type: 'expression', f1: 'A1>20', style: { i: true } });
+  wb.version++;
+  const cf = OX.Ops.condFormatEvaluator(wb, sh);
+  T.eq(cf(0, 0), null);
+  T.eq(cf(1, 0).style.fill, '#FF0000');
+  T.eq(cf(2, 0).style.fill, '#FF0000');
+  T.ok(cf(0, 1) && cf(0, 1).style.b, 'duplicate apple');
+  T.eq(cf(2, 1), null);
+  sh.validations.push({ ranges: [R('C1:C10')], type: 'list', f1: '"Yes,No"' });
+  sh.validations.push({ ranges: [R('D1:D10')], type: 'whole', op: 'between', f1: '1', f2: '10' });
+  T.eq(OX.Ops.validate(wb, sh, 0, 2, 'yes'), null);
+  T.ok(OX.Ops.validate(wb, sh, 0, 2, 'maybe') !== null, 'list invalid');
+  T.eq(OX.Ops.validate(wb, sh, 0, 3, '5'), null);
+  T.ok(OX.Ops.validate(wb, sh, 0, 3, '5.5') !== null, 'whole invalid');
+  T.ok(OX.Ops.validate(wb, sh, 0, 3, '11') !== null, 'range invalid');
+});
+
+T.suite('ops: find/replace', function () {
+  const wb = T.wb({ A1: 'hello world', A2: 'Hello', B1: '=1+1' });
+  const sh = wb.sheets[0];
+  T.eq(OX.Ops.findAll(wb, sh, 'hello').length, 2);
+  T.eq(OX.Ops.findAll(wb, sh, 'hello', { matchCase: true }).length, 1);
+  T.eq(OX.Ops.findAll(wb, sh, 'hello', { wholeCell: true }).length, 1);
+  T.eq(OX.Ops.findAll(wb, sh, '2', { lookIn: 'values' }).length, 1);
+  T.eq(OX.Ops.replaceAll(wb, sh, 'hello', 'bye', {}), 2);
+  T.eq(T.val(wb, 'A1'), 'bye world');
+});
