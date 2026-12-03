@@ -417,6 +417,7 @@
       const self = this;
       host.innerHTML = '';
       this.wb.sheets.forEach(function (sh, i) {
+        if (sh.hidden && sh !== self.sheet) return;
         const t = document.createElement('div');
         t.className = 'sheet-tab' + (sh === self.sheet ? ' active' : '');
         t.textContent = sh.name;
@@ -474,6 +475,13 @@
         { label: 'Duplicate', action: function () { self.cmd('duplicateSheet'); } },
         { label: 'Move Left', action: function () { const i = self.wb.sheets.indexOf(sh); if (i > 0) { self.wb.tx('Move sheet', function () { self.wb.moveSheet(sh, i - 1); }); } }, disabled: this.wb.sheets.indexOf(sh) === 0 },
         { label: 'Move Right', action: function () { const i = self.wb.sheets.indexOf(sh); if (i < self.wb.sheets.length - 1) { self.wb.tx('Move sheet', function () { self.wb.moveSheet(sh, i + 1); }); } }, disabled: this.wb.sheets.indexOf(sh) === this.wb.sheets.length - 1 },
+        { label: 'Hide', disabled: this.wb.sheets.filter(function (s) { return !s.hidden; }).length < 2, action: function () {
+          self.wb.tx('Hide sheet', function () { self.wb.setProp(sh, 'hidden', true); });
+          self.activateSheet(self.wb.sheets.findIndex(function (s) { return !s.hidden; }));
+        } },
+        { label: 'Unhide', disabled: !this.wb.sheets.some(function (s) { return s.hidden; }), submenu: this.wb.sheets.filter(function (s) { return s.hidden; }).map(function (s) {
+          return { label: s.name, action: function () { self.wb.tx('Unhide sheet', function () { self.wb.setProp(s, 'hidden', false); }); self.activateSheet(self.wb.sheets.indexOf(s)); } };
+        }) },
         { sep: true },
         { label: 'Tab Color', submenu: ['#C00000', '#FF0000', '#FFC000', '#FFFF00', '#92D050', '#00B050', '#00B0F0', '#0070C0', '#002060', '#7030A0', null].map(function (c) {
           return { label: c ? '■' : 'No Color', color: c, action: function () { self.wb.tx('Tab color', function () { self.wb.setProp(sh, 'tabColor', c); }); } };
@@ -814,9 +822,9 @@
       const self = this;
       try {
         const t0 = Date.now();
-        const json = OX.Native.serialize(this.wb);
+        const bytes = OX.Native.serializeBytes ? OX.Native.serializeBytes(this.wb) : OX.Native.serialize(this.wb);
         this._asCost = Date.now() - t0;
-        OX.Store.set(AUTOSAVE_KEY, { json: json, fileName: this.fileName, fileFormat: this.fileFormat, t: Date.now() })
+        OX.Store.set(AUTOSAVE_KEY, { json: bytes, fileName: this.fileName, fileFormat: this.fileFormat, t: Date.now() })
           .catch(function (e) { if (!self._asWarned) { self._asWarned = true; self.toast('Autosave unavailable (' + (e && e.name || 'storage error') + '). Save your file regularly.'); } });
       } catch (e) {
         // e.g. the browser's maximum string length for extremely large workbooks
@@ -872,7 +880,9 @@
         self.dirty = false;
         self.updateTitle();
         self.autosaveNow();
-        self.toast('Opened ' + name);
+        const warn = wb.importWarnings && wb.importWarnings.length;
+        if (warn) console.warn('Import warnings:', wb.importWarnings);
+        self.toast('Opened ' + name + (warn ? ' — ' + warn + ' unsupported item(s) skipped (details in the browser console)' : ''));
       };
       reader.onerror = function () { self.alert('Could not read the file.'); };
       if (ext === 'csv' || ext === 'tsv' || ext === 'txt') {
@@ -880,20 +890,20 @@
           self.run(function () {
             const wb = OX.Workbook.create(1);
             wb.sheets[0].name = name.replace(/\.[^.]+$/, '').slice(0, 31).replace(/[\\/?*[\]:]/g, '_') || 'Sheet1';
-            const rows = OX.CSV.parse(String(reader.result), ext === 'tsv' ? { delimiter: '\t' } : {});
+            const rows = OX.CSV.parse(new Uint8Array(reader.result), ext === 'tsv' ? { delimiter: '\t' } : {});
             OX.CSV.loadIntoSheet(wb, wb.sheets[0], rows);
             wb.undoStack = []; wb.redoStack = [];
             done(wb, 'csv');
           });
         };
-        reader.readAsText(file);
+        reader.readAsArrayBuffer(file);
         return;
       }
       reader.onload = function () {
         self.run(function () {
           const bytes = new Uint8Array(reader.result);
           let wb;
-          if (ext === 'osheet' || ext === 'json') { wb = OX.Native.deserialize(OX.Utf8 ? OX.Utf8.decode(bytes) : new TextDecoder().decode(bytes)); done(wb, 'osheet'); return; }
+          if (ext === 'osheet' || ext === 'json') { wb = OX.Native.deserialize(bytes); done(wb, 'osheet'); return; }
           if (bytes[0] !== 0x50 || bytes[1] !== 0x4B) throw new Error('This file is not a valid .xlsx workbook. (Legacy .xls files are not supported — save as .xlsx first.)');
           const res = OX.XLSX.read(bytes);
           if (res && typeof res.then === 'function') res.then(function (w) { done(w, 'xlsx'); }).catch(function (e) { self.alert('Could not open the file: ' + e.message); });
@@ -913,9 +923,10 @@
     /** Build file bytes for a format. */
     buildFile(fmt) {
       if (fmt === 'xlsx') return { data: OX.XLSX.write(this.wb), mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ext: 'xlsx' };
-      if (fmt === 'osheet') return { data: OX.Native.serialize(this.wb), mime: 'application/json', ext: 'osheet' };
+      if (fmt === 'osheet') return { data: OX.Native.serializeBytes(this.wb), mime: 'application/json', ext: 'osheet' };
       if (fmt === 'csv' || fmt === 'tsv') {
-        const rows = OX.CSV.sheetToRows(this.sheet, { formatted: true });
+        const rows = OX.CSV.sheetToRows(this.sheet, {});
+        if (OX.CSV.toBytes) return { data: OX.CSV.toBytes(rows, fmt === 'tsv' ? '\t' : ',', { bom: true }), mime: 'text/csv', ext: fmt };
         return { data: '﻿' + OX.CSV.stringify(rows, fmt === 'tsv' ? '\t' : ','), mime: 'text/csv', ext: fmt };
       }
       if (fmt === 'html') return { data: OX.Print.toHTMLDocument(this), mime: 'text/html', ext: 'html' };

@@ -885,12 +885,20 @@
     this.lower = {};
     for (const k in files) this.lower[k.toLowerCase().replace(/\\/g, '/')] = k;
   }
-  Package.prototype.get = function (path) {
+  /** Resolve a part name (exact, then case-insensitive) without touching lazy entry getters. */
+  Package.prototype.key = function (path) {
     if (!path) return null;
     path = path.replace(/^\//, '');
-    if (this.files[path]) return this.files[path];
-    const k = this.lower[path.toLowerCase()];
-    return k ? this.files[k] : null;
+    if (Object.prototype.hasOwnProperty.call(this.files, path)) return path;
+    return this.lower[path.toLowerCase()] || null;
+  };
+  Package.prototype.has = function (path) { return this.key(path) !== null; };
+  /** Part bytes (lazy entries are inflated exactly once per call; callers read each part once). */
+  Package.prototype.get = function (path) {
+    const k = this.key(path);
+    if (k === null) return null;
+    const b = this.files[k];
+    return b || null;
   };
   Package.prototype.xml = function (path, opts) { const b = this.get(path); return b ? parseXmlBytes(utf8Bytes(b), opts) : null; };
   Package.prototype.rels = function (part) {
@@ -1372,9 +1380,10 @@
     const warn = function (m) { if (warnings.length < 200) warnings.push(m); };
     // locate workbook part
     let wbPart = null;
-    const rootRel = relOfType(pkg.rels(''), 'officeDocument');
-    if (rootRel && pkg.get(rootRel.target)) wbPart = rootRel.target;
-    if (!wbPart) wbPart = pkg.get('xl/workbook.xml') ? 'xl/workbook.xml' : Object.keys(pkg.files).find(function (k) { return /(^|\/)workbook\.xml$/i.test(k); });
+    const rootRels = pkg.rels('');
+    const rootRel = relOfType(rootRels, 'officeDocument');
+    if (rootRel && pkg.has(rootRel.target)) wbPart = rootRel.target;
+    if (!wbPart) wbPart = pkg.has('xl/workbook.xml') ? 'xl/workbook.xml' : Object.keys(pkg.files).find(function (k) { return /(^|\/)workbook\.xml$/i.test(k); });
     if (!wbPart) throw new Error('Not an XLSX file (no workbook part found)');
     const wdoc = pkg.xml(wbPart);
     const wroot = wdoc && kid(wdoc, 'workbook');
@@ -1406,7 +1415,7 @@
     sheetEls.forEach(function (se, i) {
       const rel = relById[ratt(se)];
       let target = rel && rel.target;
-      if (!target) { const guess = 'xl/worksheets/sheet' + (i + 1) + '.xml'; if (pkg.get(guess)) target = guess; }
+      if (!target) { const guess = 'xl/worksheets/sheet' + (i + 1) + '.xml'; if (pkg.has(guess)) target = guess; }
       if (!target || (rel && !/\/worksheet$/i.test(rel.type))) { sheetByIndex.push(null); if (rel) warn('Skipped non-worksheet sheet "' + at(se, 'name') + '"'); return; }
       let name = at(se, 'name') || ('Sheet' + (i + 1));
       if (wb.getSheet(name)) name = wb.uniqueSheetName(name);
@@ -1440,7 +1449,7 @@
       } catch (e) { warn('Skipped defined name ' + name + ': ' + text); }
     });
     // document properties
-    const coreRel = relOfType(pkg.rels(''), 'core-properties');
+    const coreRel = relOfType(rootRels, 'core-properties');
     const core = pkg.xml(coreRel ? coreRel.target : 'docProps/core.xml');
     const cp = core && kid(core, 'coreProperties');
     if (cp) {
