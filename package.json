@@ -1,0 +1,27 @@
+{
+  "name": "opensheet",
+  "version": "1.0.0",
+  "description": "Open-source spreadsheet that runs in the browser or as a desktop app on macOS and Windows.",
+  "license": "MIT",
+  "main": "desktop/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "33.2.0",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "org.opensheet.app",
+    "productName": "OpenSheet",
+    "files": ["index.html", "css/**", "js/**", "desktop/**"],
+    "fileAssociations": [
+      { "ext": "xlsx", "name": "Excel Workbook", "role": "Editor" },
+      { "ext": "osheet", "name": "OpenSheet Workbook", "role": "Editor" }
+    ],
+    "mac": { "target": "dmg", "category": "public.app-category.productivity" },
+    "win": { "target": "nsis" }
+  }
+}
