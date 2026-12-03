@@ -12,6 +12,7 @@
   }
   T.fmt = fmt;
   function same(a, b, tol) {
+    if (a instanceof OX.FormulaError && typeof b === 'string') return a.code === b;
     if (a instanceof OX.FormulaError || b instanceof OX.FormulaError) return a instanceof OX.FormulaError && b instanceof OX.FormulaError && a.code === b.code;
     if (typeof b === 'string' && b[0] === '#' && a instanceof OX.FormulaError) return a.code === b;
     if (Array.isArray(a) || Array.isArray(b)) {

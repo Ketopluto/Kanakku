@@ -66,8 +66,8 @@
       this.validations = [];
       this.autoFilter = null;
       this.charts = [];
-      this.defaultColWidth = 100;
-      this.defaultRowHeight = 22;
+      this.defaultColWidth = 64;
+      this.defaultRowHeight = 20;
       this.spillMap = new Map();   // key -> anchor key (current calc pass)
       this.tabColor = null;
       this.showGrid = true;
@@ -466,7 +466,23 @@
 
     callFunction(n, ctx) {
       const def = OX.Functions[n.name];
-      if (!def) return OX.Err.NAME;
+      if (!def) {
+        // LET-bound (or workbook-level named) LAMBDA called by name, e.g. =LET(f,LAMBDA(x,x*2),f(3))
+        let lam = null;
+        for (let s = ctx.vars; s; s = s.parent) {
+          if (Object.prototype.hasOwnProperty.call(s.map, n.name)) { lam = s.map[n.name]; break; }
+        }
+        if (!lam && !ctx.vars) {
+          const nd = this.lookupName(n.name, ctx.sheet);
+          if (nd) lam = this.eval(nd.ast, ctx);
+        }
+        if (lam && lam.lambda && OX.callLambda) {
+          const args = new Array(n.args.length);
+          for (let i = 0; i < n.args.length; i++) args[i] = this.eval(n.args[i], ctx);
+          return OX.callLambda(lam, args);
+        }
+        return OX.Err.NAME;
+      }
       if (def.lazy) {
         try { return def.fn(n.args, ctx, this); } catch (e) { if (e instanceof OX.FormulaError) return e; throw e; }
       }

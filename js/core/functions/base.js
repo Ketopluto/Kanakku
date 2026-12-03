@@ -699,7 +699,7 @@
 
   def('MATCH', function (a) {
     const needle = FH.scalar(a[0]);
-    const type = FH.isMissing(a[2]) ? 1 : Math.sign(FH.num(a[2]));
+    const type = a.length > 2 ? (a[2] === MISSING ? 0 : Math.sign(FH.num(a[2]))) : 1;
     const d = FH.dims(a[1]);
     if (d[0] > 1 && d[1] > 1) throw Err.NA;
     const vec = FH.flatten(a[1]);
@@ -713,7 +713,7 @@
     const table = a[1];
     if (table instanceof OX.FormulaError) throw table;
     const idx = FH.int(a[2]);
-    const approx = FH.isMissing(a[3]) ? true : FH.bool(a[3]);
+    const approx = a.length > 3 ? (a[3] === MISSING ? false : FH.bool(a[3])) : true;
     const d = FH.dims(table);
     if (idx < 1) throw Err.VALUE;
     if (idx > (vertical ? d[1] : d[0])) throw Err.REF;
