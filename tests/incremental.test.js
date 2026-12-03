@@ -1,0 +1,62 @@
+T.suite('incremental recalc matches full recalc (randomized)', function () {
+  let seed = 12345;
+  const rnd = function (n) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  const addr = function () { return OX.colToName(rnd(6)) + (1 + rnd(12)); };
+  const rng = function () { const a = rnd(6), b = rnd(6), r1 = 1 + rnd(12), r2 = 1 + rnd(12); return OX.colToName(Math.min(a, b)) + Math.min(r1, r2) + ':' + OX.colToName(Math.max(a, b)) + Math.max(r1, r2); };
+  const gens = [
+    function () { return String(rnd(100) - 20); },
+    function () { return ''; },
+    function () { return 'txt' + rnd(5); },
+    function () { return '=' + addr() + '+' + addr(); },
+    function () { return '=SUM(' + rng() + ')'; },
+    function () { return '=IF(' + addr() + '>10,' + addr() + ',-1)'; },
+    function () { return '=COUNTIF(' + rng() + ',">5")'; },
+    function () { return '=S2!' + addr() + '*2'; },
+    function () { return '=SEQUENCE(' + (1 + rnd(3)) + ')'; },
+    function () { return '=' + addr() + '&"x"'; },
+    function () { return '=VLOOKUP(' + addr() + ',' + rng() + ',1,FALSE)'; },
+    function () { return '=SUM(A:A)+COUNT(1:3)'; }
+  ];
+  const wb = T.wb({}, ['S1', 'S2']);
+  const snapshot = function (w) {
+    const out = [];
+    w.sheets.forEach(function (sh) { for (let r = 0; r < 16; r++) for (let c = 0; c < 8; c++) { const v = sh.getValue(r, c); out.push(v instanceof OX.FormulaError ? v.code : v); } });
+    return JSON.stringify(out);
+  };
+  let mismatches = 0;
+  for (let step = 0; step < 600; step++) {
+    const sh = wb.sheets[rnd(2)];
+    const op = rnd(10);
+    if (op < 7) {
+      const p = OX.parseAddr(addr());
+      const text = gens[rnd(gens.length)]();
+      wb.tx('e', function () { wb.setInput(sh, p.r, p.c, text); });
+    } else if (op === 7 && wb.canUndo()) wb.undo();
+    else if (op === 8 && wb.canRedo()) wb.redo();
+    else {
+      const p = OX.parseAddr(addr()), q = OX.parseAddr(addr());
+      wb.tx('multi', function () { wb.setInput(sh, p.r, p.c, String(rnd(50))); wb.setInput(sh, q.r, q.c, String(rnd(50))); });
+    }
+    const inc = snapshot(wb);
+    wb._fullRecalc();
+    const full = snapshot(wb);
+    if (inc !== full) { mismatches++; if (mismatches < 4) T.fail('step ' + step + ' mismatch'); }
+  }
+  T.eq(mismatches, 0, 'mismatches');
+});
+T.suite('incremental recalc is used and fast', function () {
+  const wb = OX.Workbook.create(1), sh = wb.sheets[0];
+  for (let r = 0; r < 50000; r++) { sh.cells.set(r * 16384, { v: r }); sh.cells.set(r * 16384 + 1, { f: OX.Formula.parse('=A' + (r + 1) + '*2') }); }
+  sh.cells.set(2, { f: OX.Formula.parse('=SUM(B:B)') });
+  wb.recalc();
+  let t = Date.now();
+  wb.tx('e', function () { wb.setInput(sh, 10, 0, '1000'); });
+  const first = Date.now() - t;
+  t = Date.now();
+  wb.tx('e', function () { wb.setInput(sh, 11, 0, '1000'); });
+  const second = Date.now() - t;
+  T.eq(sh.getValue(10, 1), 2000);
+  T.eq(sh.getValue(0, 2), 50000 * 49999 + 2 * (1000 - 10) + 2 * (1000 - 11));
+  print('    incremental edit on 100k-cell sheet: first ' + first + 'ms (builds index), then ' + second + 'ms');
+  T.ok(second < 150, 'incremental edit fast (' + second + 'ms)');
+});

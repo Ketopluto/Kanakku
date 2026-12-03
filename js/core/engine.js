@@ -226,7 +226,7 @@
         this.redoStack = [];
       }
       this.version++;
-      this.recalc();
+      this.recalc(tx);
       this.emit({ type: 'change', label: tx.label });
     }
     /** Run fn inside a transaction (undoable unit). */
@@ -257,7 +257,7 @@
       tx.cells.forEach(function (rec) { if (rec.before) rec.sheet.cells.set(rec.key, rec.before); else rec.sheet.cells.delete(rec.key); });
       this.redoStack.push(tx);
       this.version++;
-      this.recalc();
+      this.recalc(tx);
       this.emit({ type: 'change', label: 'undo' });
       return tx;
     }
@@ -268,7 +268,7 @@
       for (let i = 0; i < tx.ops.length; i++) tx.ops[i].redo();
       this.undoStack.push(tx);
       this.version++;
-      this.recalc();
+      this.recalc(tx);
       this.emit({ type: 'change', label: 'redo' });
       return tx;
     }
@@ -638,7 +638,8 @@
     calcCell(sheet, k, cell) {
       const r = Math.floor(k / 16384), c = k % 16384;
       cell._st = 1;
-      if (cell.val === undefined || cell._pass === undefined) cell.val = 0; // value seen by circular readers
+      cell.val = 0; // what a circular reader sees (deterministic, like Excel's 0 for a new circular formula)
+      cell.arr = cell.arr; // keep old array until replaced below
       const ctx = { wb: this, sheet: sheet, row: r, col: c };
       let v;
       try {
@@ -707,10 +708,181 @@
       return out;
     }
 
-    /** Full recalculation in dependency order. */
-    recalc() {
-      if (this.calcMode === 'manual' && !this._forceCalc) return;
+    /**
+     * Recalculate. With a transaction whose only changes are cell edits, only the formulas that depend
+     * (transitively) on the edited cells are recalculated; otherwise a full recalculation runs.
+     */
+    recalc(tx) {
+      if (this.calcMode === 'manual' && !this._forceCalc) { this._needsCalc = true; return; }
+      if (tx && !this._respill && tx.ops.length === 0 && !this._needsCalc && !this.circular.length && this._lastFullPass) {
+        if (this._incremental(tx)) return;
+      }
+      this._fullRecalc();
+    }
+
+    // ----- dependency index for incremental recalculation -----
+    _buildDepIndex() {
+      const self = this;
+      const idx = new Map();
+      const volatile = [];
+      const get = function (sh) {
+        let x = idx.get(sh);
+        if (!x) idx.set(sh, x = { cells: new Map(), blocks: new Map(), long: new Map(), wide: [] });
+        return x;
+      };
+      this.sheets.forEach(function (sh) {
+        sh.cells.forEach(function (cell, k) { if (cell.f) self._indexFormula(sh, k, cell, get, volatile); });
+      });
+      this._depIndex = { idx: idx, get: get, volatile: volatile };
+    }
+    _indexFormula(sh, k, cell, get, volatile) {
+      const e = { sheet: sh, key: k, cell: cell };
+      if (F.isVolatile(cell.f)) volatile.push(e);
+      const deps = this.precedents(sh, cell);
+      for (let i = 0; i < deps.length; i++) {
+        const d = deps[i];
+        const ts = d.sheetName ? this.getSheet(d.sheetName) : d.host;
+        if (!ts) continue;
+        const x = get(ts);
+        const ent = { r1: d.r1, c1: d.c1, r2: d.r2, c2: d.c2, e: e };
+        if (d.r1 === d.r2 && d.c1 === d.c2) {
+          const kk = d.r1 * 16384 + d.c1;
+          let a = x.cells.get(kk); if (!a) x.cells.set(kk, a = []); a.push(e);
+        } else if (d.c2 - d.c1 < 16) {
+          const b1 = d.r1 >> 8, b2 = d.r2 >> 8;
+          for (let c = d.c1; c <= d.c2; c++) {
+            if (b2 - b1 < 8) {
+              for (let b = b1; b <= b2; b++) { const kk = c * 4096 + b; let a = x.blocks.get(kk); if (!a) x.blocks.set(kk, a = []); a.push(ent); }
+            } else { let a = x.long.get(c); if (!a) x.long.set(c, a = []); a.push(ent); }
+          }
+        } else x.wide.push(ent);
+      }
+    }
+    _dependents(sheet, r, c, fn) {
+      const x = this._depIndex.idx.get(sheet);
+      if (!x) return;
+      const valid = function (e) { return e.sheet.cells.get(e.key) === e.cell; };
+      const a = x.cells.get(r * 16384 + c);
+      if (a) for (let i = 0; i < a.length; i++) if (valid(a[i])) fn(a[i]);
+      const scan = function (list) {
+        if (!list) return;
+        for (let i = 0; i < list.length; i++) {
+          const t = list[i];
+          if (r >= t.r1 && r <= t.r2 && c >= t.c1 && c <= t.c2 && valid(t.e)) fn(t.e);
+        }
+      };
+      scan(x.blocks.get(c * 4096 + (r >> 8)));
+      scan(x.long.get(c));
+      scan(x.wide);
+    }
+
+    _incremental(tx) {
+      if (!this._depIndex) this._buildDepIndex();
+      const self = this, D = this._depIndex;
+      const dirty = new Map();
+      const queue = [];
+      const add = function (e) { if (!dirty.has(e.cell)) { dirty.set(e.cell, e); queue.push(e); } };
+      const touchRect = function (sh, r1, c1, r2, c2) {
+        for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) self._dependents(sh, r, c, add);
+      };
+      const oldSpill = [];
+      let bad = false;
+      tx.cells.forEach(function (rec) {
+        const sh = rec.sheet;
+        if (self.sheets.indexOf(sh) < 0) { bad = true; return; }
+        const r = Math.floor(rec.key / 16384), c = rec.key % 16384;
+        const cur = sh.cells.get(rec.key);
+        if (cur && cur.f) { self._indexFormula(sh, rec.key, cur, D.get, D.volatile); add({ sheet: sh, key: rec.key, cell: cur }); }
+        self._dependents(sh, r, c, add);
+        if (rec.before && rec.before.arr) {
+          oldSpill.push({ sheet: sh, key: rec.key, rows: rec.before.arr.length, cols: rec.before.arr[0].length });
+          touchRect(sh, r, c, r + rec.before.arr.length - 1, c + rec.before.arr[0].length - 1);
+        }
+        // a cell edited inside someone's spill area changes that anchor's result (#SPILL!)
+        const anc = sh.spillMap.get(rec.key);
+        if (anc !== undefined) { const ac = sh.cells.get(anc); if (ac && ac.f) add({ sheet: sh, key: anc, cell: ac }); }
+      });
+      if (bad) return false;
+      D.volatile.forEach(function (e) { if (e.sheet.cells.get(e.key) === e.cell) add(e); });
+      for (let qi = 0; qi < queue.length; qi++) {
+        const e = queue[qi];
+        const r = Math.floor(e.key / 16384), c = e.key % 16384;
+        this._dependents(e.sheet, r, c, add);
+        if (e.cell.arr) {
+          oldSpill.push({ sheet: e.sheet, key: e.key, rows: e.cell.arr.length, cols: e.cell.arr[0].length });
+          touchRect(e.sheet, r, c, r + e.cell.arr.length - 1, c + e.cell.arr[0].length - 1);
+        }
+        if (queue.length > 2000000) return false;
+      }
+      // everything not dirty keeps its value for this pass
       this.pass++;
+      const pass = this.pass;
+      this.circular = [];
+      this.sheets.forEach(function (sh) { sh.cells.forEach(function (cell) { if (cell.f && !dirty.has(cell)) { cell._pass = pass; cell._st = 0; } }); });
+      // release old spill areas of dirty anchors
+      oldSpill.forEach(function (o) {
+        const r = Math.floor(o.key / 16384), c = o.key % 16384;
+        for (let i = 0; i < o.rows; i++) for (let j = 0; j < o.cols; j++) { const kk = (r + i) * 16384 + c + j; if (o.sheet.spillMap.get(kk) === o.key) o.sheet.spillMap.delete(kk); }
+      });
+      // order dirty formulas by dependency (DFS restricted to the dirty set)
+      const byCol = new Map();
+      dirty.forEach(function (e) {
+        let m = byCol.get(e.sheet); if (!m) byCol.set(e.sheet, m = new Map());
+        const c = e.key % 16384; let a = m.get(c); if (!a) m.set(c, a = []); a.push(Math.floor(e.key / 16384));
+      });
+      byCol.forEach(function (m) { m.forEach(function (a) { a.sort(function (x, y) { return x - y; }); }); });
+      const pre = function (e) {
+        const deps = self.precedents(e.sheet, e.cell), out = [];
+        for (let i = 0; i < deps.length; i++) {
+          const d = deps[i];
+          const sh = d.sheetName ? self.getSheet(d.sheetName) : d.host;
+          const m = sh && byCol.get(sh);
+          if (!m) continue;
+          m.forEach(function (rows, c) {
+            if (c < d.c1 || c > d.c2) return;
+            let lo = 0, hi = rows.length;
+            while (lo < hi) { const mid = (lo + hi) >> 1; if (rows[mid] < d.r1) lo = mid + 1; else hi = mid; }
+            for (let k = lo; k < rows.length && rows[k] <= d.r2; k++) { const kk = rows[k] * 16384 + c; const ce = sh.cells.get(kk); if (ce && dirty.has(ce)) out.push(dirty.get(ce)); }
+          });
+        }
+        return out;
+      };
+      const state = new Map(), order = [];
+      dirty.forEach(function (e0) {
+        if (state.get(e0.cell)) return;
+        state.set(e0.cell, 1);
+        const stack = [{ f: e0, deps: null, i: 0 }];
+        while (stack.length) {
+          const top = stack[stack.length - 1];
+          if (!top.deps) top.deps = pre(top.f);
+          if (top.i < top.deps.length) { const d = top.deps[top.i++]; if (!state.get(d.cell)) { state.set(d.cell, 1); stack.push({ f: d, deps: null, i: 0 }); } }
+          else { state.set(top.f.cell, 2); order.push(top.f); stack.pop(); }
+        }
+      });
+      for (let i = 0; i < order.length; i++) {
+        const e = order[i];
+        if (e.cell._pass !== pass) { e.cell._st = 0; this.calcCell(e.sheet, e.key, e.cell); }
+      }
+      // if any array changed shape, spill layout may affect other cells: fall back to a full pass
+      let reshaped = false;
+      const shapes = new Map();
+      oldSpill.forEach(function (o) { shapes.set(o.sheet.id + ':' + o.key, o.rows + 'x' + o.cols); });
+      dirty.forEach(function (e) {
+        const cur = e.sheet.cells.get(e.key);
+        const now = cur && cur.arr ? cur.arr.length + 'x' + cur.arr[0].length : null;
+        const was = shapes.get(e.sheet.id + ':' + e.key) || null;
+        if (now !== was) reshaped = true;
+      });
+      this.sheets.forEach(function (sh) { sh._extent = null; });
+      if (reshaped || this.circular.length) { this._fullRecalc(); }
+      return true;
+    }
+
+    _fullRecalc() {
+      this._depIndex = null;
+      this._needsCalc = false;
+      this.pass++;
+      this._lastFullPass = this.pass;
       this.namesVersion = this._namesVer || 0;
       this.circular = [];
       const self = this;

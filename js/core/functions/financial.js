@@ -477,7 +477,7 @@
     const b = bondArgs(a, false);
     const c = coupons(b.settle, b.mat, b.freq);
     if (c.num === 1) {
-      const E = coupDays(c, b.freq, b.basis), A = coupDayBs(c, b.settle, b.basis), DSR = E - A;
+      const E = coupDays(c, b.freq, b.basis), A = coupDayBs(c, b.settle, b.basis), DSR = coupDaysNc(c, b.settle, b.freq, b.basis);
       const cf = b.rate / b.freq;
       const t1 = b.red / 100 + cf, t2 = b.x / 100 + A / E * cf;
       return (t1 - t2) / t2 * b.freq * E / DSR;

@@ -353,7 +353,11 @@
         for (let k = 0; k < 2 * n; k++) M[r][k] -= f * M[c][k];
       }
     }
-    return M.map(function (row) { return row.slice(n).map(function (x) { return Math.abs(x) < 1e-15 ? 0 : x; }); });
+    const inv = M.map(function (row) { return row.slice(n); });
+    let big = 0;
+    inv.forEach(function (r) { r.forEach(function (x) { big = Math.max(big, Math.abs(x)); }); });
+    // snap rounding noise (relative to the largest entry) to zero
+    return inv.map(function (r) { return r.map(function (x) { return Math.abs(x) < big * 1e-15 ? 0 : x; }); });
   }, { min: 1, max: 1 });
   def('MMULT', function (a) {
     const A = numMatrix(a[0]), B = numMatrix(a[1]);
