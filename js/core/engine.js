@@ -1,0 +1,993 @@
+/* Workbook model, formula evaluator and recalculation (dependency-ordered, with dynamic-array spills).
+ * Cell objects are treated as immutable by mutation APIs (replaced, never edited), except for computed
+ * fields (val, arr, _pass, _st) that the calculator writes. */
+(function (OX) {
+  'use strict';
+  const F = OX.Formula;
+
+  // Sentinel for omitted function arguments, e.g. IF(A1,,2)
+  const MISSING = Object.freeze({ missing: true });
+  OX.MISSING = MISSING;
+
+  // ---------- Reference values ----------
+  class Ref {
+    constructor(sheet, r1, c1, r2, c2) { this.sheet = sheet; this.r1 = r1; this.c1 = c1; this.r2 = r2; this.c2 = c2; }
+    get rows() { return this.r2 - this.r1 + 1; }
+    get cols() { return this.c2 - this.c1 + 1; }
+    isCell() { return this.r1 === this.r2 && this.c1 === this.c2; }
+    toString() { return OX.rangeAddr(this.r1, this.c1, this.r2, this.c2); }
+  }
+  OX.Ref = Ref;
+
+  // ---------- Styles ----------
+  const styleCache = new Map();
+  OX.Style = {
+    intern: function (s) {
+      if (!s) return null;
+      const clean = {};
+      Object.keys(s).sort().forEach(function (k) { if (s[k] !== null && s[k] !== undefined && s[k] !== false && s[k] !== '') clean[k] = s[k]; });
+      if (clean.nf === 'General') delete clean.nf;
+      const keys = Object.keys(clean);
+      if (!keys.length) return null;
+      const key = JSON.stringify(clean);
+      let st = styleCache.get(key);
+      if (!st) { st = Object.freeze(clean); styleCache.set(key, st); }
+      return st;
+    },
+    merge: function (base, patch) {
+      const o = Object.assign({}, base || {});
+      for (const k in patch) {
+        if (patch[k] === null || patch[k] === undefined) delete o[k];
+        else o[k] = patch[k];
+      }
+      return OX.Style.intern(o);
+    }
+  };
+
+  // ---------- Sheet ----------
+  let sheetIdSeq = 1;
+  class Sheet {
+    constructor(wb, name) {
+      this.wb = wb;
+      this.id = sheetIdSeq++;
+      this.name = name;
+      this.cells = new Map();
+      this.colWidths = new Map();
+      this.rowHeights = new Map();
+      this.hiddenRows = new Set();
+      this.hiddenCols = new Set();
+      this.filterHidden = new Set();
+      this.colStyles = new Map();
+      this.rowStyles = new Map();
+      this.merges = [];
+      this.freezeRows = 0;
+      this.freezeCols = 0;
+      this.condFormats = [];
+      this.validations = [];
+      this.autoFilter = null;
+      this.charts = [];
+      this.defaultColWidth = 100;
+      this.defaultRowHeight = 22;
+      this.spillMap = new Map();   // key -> anchor key (current calc pass)
+      this.tabColor = null;
+      this.showGrid = true;
+      this.zoom = 1;
+    }
+    getCell(r, c) { return this.cells.get(r * 16384 + c); }
+    colWidth(c) { return this.hiddenCols.has(c) ? 0 : (this.colWidths.has(c) ? this.colWidths.get(c) : this.defaultColWidth); }
+    rowHeight(r) { return (this.hiddenRows.has(r) || this.filterHidden.has(r)) ? 0 : (this.rowHeights.has(r) ? this.rowHeights.get(r) : this.defaultRowHeight); }
+    isRowHidden(r) { return this.hiddenRows.has(r) || this.filterHidden.has(r); }
+    isRowFiltered(r) { return this.filterHidden.has(r); }
+
+    /** Computed value at (r,c) for display/outside use (after recalc). */
+    getValue(r, c) {
+      const k = r * 16384 + c;
+      const cell = this.cells.get(k);
+      if (cell) {
+        if (cell.f) return cell.val === undefined ? null : cell.val;
+        if (cell.v !== undefined && cell.v !== null) return cell.v;
+      }
+      const a = this.spillMap.get(k);
+      if (a !== undefined) {
+        const ac = this.cells.get(a);
+        if (ac && ac.arr) return ac.arr[r - OX.keyRow(a)][c - OX.keyCol(a)];
+      }
+      return null;
+    }
+    /** Is the cell spilled into by a dynamic array (and not the anchor)? */
+    spillAnchor(r, c) { const a = this.spillMap.get(r * 16384 + c); return a === undefined ? null : { r: OX.keyRow(a), c: OX.keyCol(a) }; }
+
+    /** Effective style: cell style, else row style, else column style. */
+    styleAt(r, c) {
+      const cell = this.cells.get(r * 16384 + c);
+      if (cell && cell.s !== undefined) return cell.s;
+      const rs = this.rowStyles.get(r);
+      if (rs) return rs;
+      return this.colStyles.get(c) || null;
+    }
+
+    /** Text the user edits in the formula bar. */
+    getInput(r, c) {
+      const cell = this.getCell(r, c);
+      if (!cell) return '';
+      if (cell.f) return '=' + F.toString(cell.f);
+      const v = cell.v;
+      if (v === null || v === undefined) return '';
+      if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+      if (v instanceof OX.FormulaError) return v.code;
+      if (typeof v === 'number') {
+        const nf = cell.s && cell.s.nf;
+        if (nf && OX.NumFmt.isDateFormat(nf)) {
+          const hasDate = /[dy]/i.test(nf.replace(/"[^"]*"/g, '')) || /m{3,}/i.test(nf);
+          const hasTime = /[hs]/i.test(nf.replace(/"[^"]*"/g, ''));
+          const fmt = (hasDate || !hasTime) && Math.floor(v) !== 0 ? (hasTime || v % 1 ? 'm/d/yyyy h:mm:ss' : 'm/d/yyyy') : 'h:mm:ss';
+          if (v >= 0) return OX.NumFmt.format(v, fmt).text.replace(/ 0:00:00$/, '');
+        }
+        if (nf && /%/.test(nf) && !/"[^"]*%/.test(nf)) return OX.numToString(OX.round15(v * 100)) + '%';
+        return OX.numToString(v);
+      }
+      const s = String(v);
+      if (cell.q) return "'" + s;
+      // text that would otherwise be interpreted as number/formula gets the quote prefix
+      if (s[0] === '=' || (OX.NumFmt.parseInput(s).value !== s && !(cell.s && cell.s.nf === '@'))) return "'" + s;
+      return s;
+    }
+
+    /** Extent of used cells {r2, c2} (-1 if empty). */
+    usedExtent() {
+      if (this._extentVer === this.wb.version && this._extent) return this._extent;
+      let r2 = -1, c2 = -1;
+      this.cells.forEach(function (cell, k) {
+        if (!cellHasContent(cell)) return;
+        const r = Math.floor(k / 16384), c = k % 16384;
+        if (r > r2) r2 = r;
+        if (c > c2) c2 = c;
+      });
+      this.spillMap.forEach(function (a, k) { const r = Math.floor(k / 16384), c = k % 16384; if (r > r2) r2 = r; if (c > c2) c2 = c; });
+      this._extent = { r2: r2, c2: c2 };
+      this._extentVer = this.wb.version;
+      return this._extent;
+    }
+
+    /** Extent including formatted-but-empty cells. */
+    formattedExtent() {
+      let r2 = -1, c2 = -1;
+      this.cells.forEach(function (cell, k) {
+        const r = Math.floor(k / 16384), c = k % 16384;
+        if (r > r2) r2 = r;
+        if (c > c2) c2 = c;
+      });
+      return { r2: r2, c2: c2 };
+    }
+
+    mergeAt(r, c) {
+      for (let i = 0; i < this.merges.length; i++) {
+        const m = this.merges[i];
+        if (r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2) return m;
+      }
+      return null;
+    }
+  }
+  OX.Sheet = Sheet;
+
+  function cellHasContent(cell) {
+    return !!(cell && (cell.f || (cell.v !== null && cell.v !== undefined)));
+  }
+  OX.cellHasContent = cellHasContent;
+
+  // ---------- Workbook ----------
+  class Workbook {
+    constructor() {
+      this.sheets = [];
+      this.names = new Map(); // UPPER name -> {name, ast, sheet (scope name or null)}
+      this.activeSheet = 0;
+      this.version = 0;
+      this.pass = 0;
+      this.undoStack = [];
+      this.redoStack = [];
+      this._tx = null;
+      this.listeners = [];
+      this.circular = [];
+      this.props = { title: '', author: '' };
+      this.calcMode = 'auto';
+    }
+
+    static create(nSheets) {
+      const wb = new Workbook();
+      for (let i = 0; i < (nSheets || 1); i++) wb.sheets.push(new Sheet(wb, 'Sheet' + (i + 1)));
+      return wb;
+    }
+
+    on(fn) { this.listeners.push(fn); }
+    emit(evt) { this.listeners.forEach(function (fn) { try { fn(evt); } catch (e) { console.error(e); } }); }
+
+    getSheet(name) {
+      if (name === null || name === undefined) return null;
+      const lo = String(name).toLowerCase();
+      for (let i = 0; i < this.sheets.length; i++) if (this.sheets[i].name.toLowerCase() === lo) return this.sheets[i];
+      return null;
+    }
+    sheetById(id) { return this.sheets.find(function (s) { return s.id === id; }) || null; }
+    sheetIndex(sheet) { return this.sheets.indexOf(sheet); }
+
+    // ----- transactions / undo -----
+    beginTx(label) {
+      if (this._tx) { this._tx.depth++; return; }
+      this._tx = { label: label || '', cells: new Map(), ops: [], depth: 1 };
+    }
+    commitTx() {
+      const tx = this._tx;
+      if (!tx) return;
+      if (--tx.depth > 0) return;
+      this._tx = null;
+      if (tx.cells.size || tx.ops.length) {
+        this.undoStack.push(tx);
+        if (this.undoStack.length > 200) this.undoStack.shift();
+        this.redoStack = [];
+      }
+      this.version++;
+      this.recalc();
+      this.emit({ type: 'change', label: tx.label });
+    }
+    /** Run fn inside a transaction (undoable unit). */
+    tx(label, fn) {
+      this.beginTx(label);
+      try { return fn(); } finally { this.commitTx(); }
+    }
+    recordOp(undo, redo) { if (this._tx) this._tx.ops.push({ undo: undo, redo: redo, seq: this._tx.cells.size + this._tx.ops.length }); }
+
+    _put(sheet, key, cell) {
+      const old = sheet.cells.get(key);
+      if (this._tx) {
+        const tk = sheet.id + ':' + key;
+        const rec = this._tx.cells.get(tk);
+        if (rec) rec.after = cell;
+        else this._tx.cells.set(tk, { sheet: sheet, key: key, before: old || null, after: cell });
+      }
+      if (cell) sheet.cells.set(key, cell); else sheet.cells.delete(key);
+    }
+
+    canUndo() { return this.undoStack.length > 0; }
+    canRedo() { return this.redoStack.length > 0; }
+    undo() {
+      const tx = this.undoStack.pop();
+      if (!tx) return null;
+      // ops in reverse; cells restored
+      for (let i = tx.ops.length - 1; i >= 0; i--) tx.ops[i].undo();
+      tx.cells.forEach(function (rec) { if (rec.before) rec.sheet.cells.set(rec.key, rec.before); else rec.sheet.cells.delete(rec.key); });
+      this.redoStack.push(tx);
+      this.version++;
+      this.recalc();
+      this.emit({ type: 'change', label: 'undo' });
+      return tx;
+    }
+    redo() {
+      const tx = this.redoStack.pop();
+      if (!tx) return null;
+      tx.cells.forEach(function (rec) { if (rec.after) rec.sheet.cells.set(rec.key, rec.after); else rec.sheet.cells.delete(rec.key); });
+      for (let i = 0; i < tx.ops.length; i++) tx.ops[i].redo();
+      this.undoStack.push(tx);
+      this.version++;
+      this.recalc();
+      this.emit({ type: 'change', label: 'redo' });
+      return tx;
+    }
+
+    // ----- cell mutation API -----
+    /** Low-level: replace cell content fields, keep style unless given. fields: {v, f, s, q, n} */
+    putCell(sheet, r, c, fields) {
+      const key = r * 16384 + c;
+      const old = sheet.cells.get(key);
+      const cell = Object.assign({}, old ? { s: old.s, n: old.n } : {}, fields);
+      if (old && old.s !== undefined && !('s' in fields)) cell.s = old.s;
+      if (cell.s === undefined && !old) {
+        const inherited = sheet.styleAt(r, c);
+        if (inherited) cell.s = inherited;
+      }
+      delete cell.val; delete cell.arr; delete cell._pass; delete cell._st; delete cell._deps;
+      if (!cell.f) delete cell.f;
+      if (cell.v === undefined) delete cell.v;
+      const empty = !cell.f && (cell.v === null || cell.v === undefined) && !cell.s && !cell.n;
+      this._put(sheet, key, empty ? null : cell);
+    }
+
+    /** Set what the user typed. Returns {ok:true} or {ok:false, error}. */
+    setInput(sheet, r, c, text) {
+      const p = OX.NumFmt.parseInput(text);
+      const old = sheet.getCell(r, c);
+      const curStyle = old && old.s !== undefined ? old.s : sheet.styleAt(r, c);
+      if (p.formula !== undefined) {
+        let ast;
+        try { ast = F.parse(p.formula); } catch (e) {
+          return { ok: false, error: e instanceof OX.ParseError ? e.message : String(e) };
+        }
+        let s = curStyle;
+        this.putCell(sheet, r, c, { f: ast, v: undefined, s: s, q: undefined });
+        return { ok: true };
+      }
+      if (curStyle && curStyle.nf === '@' && text !== null && text !== '') {
+        this.putCell(sheet, r, c, { v: String(text), f: undefined, s: curStyle, q: undefined });
+        return { ok: true };
+      }
+      let s = curStyle;
+      if (p.fmt && (!curStyle || !curStyle.nf || (OX.NumFmt.isDateFormat(p.fmt) && !OX.NumFmt.isDateFormat(curStyle.nf) && false))) {
+        s = OX.Style.merge(curStyle, { nf: p.fmt });
+      }
+      this.putCell(sheet, r, c, { v: p.value, f: undefined, s: s, q: p.text ? true : undefined });
+      return { ok: true };
+    }
+
+    setStyle(sheet, r, c, style) {
+      const key = r * 16384 + c;
+      const old = sheet.cells.get(key);
+      const cell = Object.assign({}, old || {});
+      cell.s = style || undefined;
+      delete cell.val; delete cell.arr; delete cell._pass; delete cell._st; delete cell._deps;
+      if (old && old.f) { cell.val = old.val; cell.arr = old.arr; }
+      const empty = !cell.f && (cell.v === null || cell.v === undefined) && !cell.s && !cell.n;
+      this._put(sheet, key, empty ? null : cell);
+    }
+
+    setNote(sheet, r, c, note) {
+      const key = r * 16384 + c;
+      const old = sheet.cells.get(key);
+      const cell = Object.assign({}, old || {});
+      if (note) cell.n = note; else delete cell.n;
+      delete cell._deps;
+      const empty = !cell.f && (cell.v === null || cell.v === undefined) && !cell.s && !cell.n;
+      this._put(sheet, key, empty ? null : cell);
+    }
+
+    // property setters with undo support
+    setMapValue(map, k, v) {
+      const had = map.has(k), old = map.get(k);
+      if (v === undefined || v === null) map.delete(k); else map.set(k, v);
+      this.recordOp(function () { if (had) map.set(k, old); else map.delete(k); },
+        function () { if (v === undefined || v === null) map.delete(k); else map.set(k, v); });
+    }
+    setSetMember(set, k, on) {
+      const had = set.has(k);
+      if (on) set.add(k); else set.delete(k);
+      this.recordOp(function () { if (had) set.add(k); else set.delete(k); }, function () { if (on) set.add(k); else set.delete(k); });
+    }
+    setProp(obj, k, v) {
+      const old = obj[k];
+      obj[k] = v;
+      this.recordOp(function () { obj[k] = old; }, function () { obj[k] = v; });
+    }
+
+    // ----- names -----
+    defineName(name, formula, scopeSheet) {
+      const up = name.toUpperCase();
+      if (!/^[A-Za-z_\\][A-Za-z0-9_.]*$/.test(name) || OX.parseRange(name) || up === 'TRUE' || up === 'FALSE' || /^R\d*C\d*$/i.test(name)) {
+        throw new Error('Invalid name: ' + name);
+      }
+      const ast = F.parse(String(formula).replace(/^=?/, '='));
+      const key = (scopeSheet ? scopeSheet.toLowerCase() + '!' : '') + up;
+      const old = this.names.get(key);
+      const entry = { name: name, ast: ast, sheet: scopeSheet || null };
+      const names = this.names;
+      names.set(key, entry);
+      const self = this;
+      this.recordOp(function () { if (old) names.set(key, old); else names.delete(key); self._namesVer = (self._namesVer || 0) + 1; },
+        function () { names.set(key, entry); self._namesVer = (self._namesVer || 0) + 1; });
+      this._namesVer = (this._namesVer || 0) + 1;
+      this.version++;
+    }
+    deleteName(name, scopeSheet) {
+      const key = (scopeSheet ? scopeSheet.toLowerCase() + '!' : '') + name.toUpperCase();
+      const old = this.names.get(key);
+      if (!old) return;
+      const names = this.names;
+      names.delete(key);
+      const self = this;
+      this.recordOp(function () { names.set(key, old); self._namesVer = (self._namesVer || 0) + 1; }, function () { names.delete(key); self._namesVer = (self._namesVer || 0) + 1; });
+      this._namesVer = (this._namesVer || 0) + 1;
+      this.version++;
+    }
+    lookupName(name, sheet) {
+      const up = name.toUpperCase();
+      if (sheet) {
+        const local = this.names.get(sheet.name.toLowerCase() + '!' + up);
+        if (local) return local;
+      }
+      return this.names.get(up) || null;
+    }
+
+    // ----- evaluation -----
+    /** Evaluate a formula string/AST in the context of a cell, returning a scalar or matrix (no spill). */
+    evaluateFormula(src, sheet, r, c) {
+      const ast = typeof src === 'string' ? F.parse(src) : src;
+      const ctx = { wb: this, sheet: sheet, row: r || 0, col: c || 0 };
+      let v = this.eval(ast, ctx);
+      return finalizeValue(this, v, true);
+    }
+
+    eval(n, ctx) {
+      switch (n.t) {
+        case 'num': return n.v;
+        case 'str': return n.v;
+        case 'bool': return n.v;
+        case 'err': return OX.err(n.v);
+        case 'missing': return MISSING;
+        case 'referr': return OX.Err.REF;
+        case 'paren': return this.eval(n.a, ctx);
+        case 'ref': {
+          const sh = n.sheet ? this.getSheet(n.sheet) : ctx.sheet;
+          if (!sh) return OX.Err.REF;
+          return new Ref(sh, n.r1, n.c1, n.r2, n.c2);
+        }
+        case 'name': return this.evalName(n, ctx);
+        case 'arr': {
+          const self = this;
+          return n.rows.map(function (row) { return row.map(function (x) { return self.eval(x, ctx); }); });
+        }
+        case 'fn': return this.callFunction(n, ctx);
+        case 'un': {
+          const a = this.deref(this.eval(n.a, ctx));
+          return mapUnary(a, n.op === '-' ? function (x) { return -OX.toNumber(x); } : function (x) { return x; /* unary plus keeps value */ });
+        }
+        case 'pct': {
+          const a = this.deref(this.eval(n.a, ctx));
+          return mapUnary(a, function (x) { return OX.toNumber(x) / 100; });
+        }
+        case 'bin': {
+          if (n.op === ':') {
+            const a = this.eval(n.a, ctx), b = this.eval(n.b, ctx);
+            if (a instanceof OX.FormulaError) return a;
+            if (b instanceof OX.FormulaError) return b;
+            if (!(a instanceof Ref) || !(b instanceof Ref) || a.sheet !== b.sheet) return OX.Err.VALUE;
+            return new Ref(a.sheet, Math.min(a.r1, b.r1), Math.min(a.c1, b.c1), Math.max(a.r2, b.r2), Math.max(a.c2, b.c2));
+          }
+          const a = this.deref(this.eval(n.a, ctx));
+          const b = this.deref(this.eval(n.b, ctx));
+          return binary(n.op, a, b);
+        }
+      }
+      return OX.Err.VALUE;
+    }
+
+    evalName(n, ctx) {
+      // LET / LAMBDA variables
+      if (ctx.vars && !n.sheet) {
+        const up = n.name.toUpperCase();
+        for (let s = ctx.vars; s; s = s.parent) if (Object.prototype.hasOwnProperty.call(s.map, up)) return s.map[up];
+      }
+      const scope = n.sheet ? this.getSheet(n.sheet) : ctx.sheet;
+      const def = this.lookupName(n.name, scope);
+      if (!def) return OX.Err.NAME;
+      ctx._nameDepth = (ctx._nameDepth || 0) + 1;
+      if (ctx._nameDepth > 50) { ctx._nameDepth--; return OX.Err.NAME; }
+      const hostSheet = def.sheet ? this.getSheet(def.sheet) : (ctx.sheet || this.sheets[0]);
+      const v = this.eval(def.ast, Object.assign({}, ctx, { sheet: hostSheet }));
+      ctx._nameDepth--;
+      return v;
+    }
+
+    callFunction(n, ctx) {
+      const def = OX.Functions[n.name];
+      if (!def) return OX.Err.NAME;
+      if (def.lazy) {
+        try { return def.fn(n.args, ctx, this); } catch (e) { if (e instanceof OX.FormulaError) return e; throw e; }
+      }
+      const nargs = n.args.length;
+      if ((def.min !== undefined && nargs < def.min) || (def.max !== undefined && def.max >= 0 && nargs > def.max)) return OX.Err.VALUE;
+      const args = new Array(nargs);
+      for (let i = 0; i < nargs; i++) args[i] = this.eval(n.args[i], ctx);
+      return this.invoke(def, args, ctx);
+    }
+
+    invoke(def, args, ctx) {
+      try {
+        if (def.scalar) {
+          // deref scalar args, broadcast over arrays (dynamic-array lifting)
+          let lift = false, R = 1, C = 1;
+          const arrayArgs = def.arrayArgs || [];
+          for (let i = 0; i < args.length; i++) {
+            if (arrayArgs.indexOf(i) >= 0) continue;
+            let a = args[i];
+            if (a instanceof Ref) { a = a.isCell() ? this.cellValue(a.sheet, a.r1, a.c1) : this.matrix(a); args[i] = a; }
+            if (Array.isArray(a)) {
+              if (a.length === 1 && a[0].length === 1) { args[i] = a[0][0]; continue; }
+              lift = true; R = Math.max(R, a.length); C = Math.max(C, a[0].length);
+            }
+          }
+          if (!lift) return def.fn(args, ctx);
+          const out = [];
+          for (let i = 0; i < R; i++) {
+            const row = [];
+            for (let j = 0; j < C; j++) {
+              const sa = args.map(function (a, k) {
+                if (arrayArgs.indexOf(k) >= 0 || !Array.isArray(a)) return a;
+                const ri = a.length === 1 ? 0 : i, ci = a[0].length === 1 ? 0 : j;
+                if (ri >= a.length || ci >= a[0].length) return OX.Err.NA;
+                return a[ri][ci];
+              });
+              let v;
+              try { v = def.fn(sa, ctx); } catch (e) { if (e instanceof OX.FormulaError) v = e; else throw e; }
+              row.push(Array.isArray(v) ? v[0][0] : v);
+            }
+            out.push(row);
+          }
+          return out;
+        }
+        return def.fn(args, ctx);
+      } catch (e) {
+        if (e instanceof OX.FormulaError) return e;
+        if (e instanceof RangeError) return OX.Err.NUM;
+        throw e;
+      }
+    }
+
+    /** Ref -> scalar (single cell) or matrix; other values pass through. */
+    deref(v) {
+      if (v instanceof Ref) {
+        if (v.isCell()) return this.cellValue(v.sheet, v.r1, v.c1);
+        return this.matrix(v);
+      }
+      return v;
+    }
+
+    /** Value of a cell during calculation (evaluates the cell first if needed). */
+    cellValue(sheet, r, c) {
+      const k = r * 16384 + c;
+      const cell = sheet.cells.get(k);
+      if (cell) {
+        if (cell.f) { this.ensureCalc(sheet, k, cell); return cell.val === undefined ? null : cell.val; }
+        if (cell.v !== undefined && cell.v !== null) return cell.v;
+      }
+      return this.spillValue(sheet, k, r, c);
+    }
+
+    spillValue(sheet, k, r, c) {
+      let a = sheet.spillMap.get(k);
+      if (a === undefined && sheet._prevSpill && sheet._prevSpill.size) {
+        // anchor not calculated yet this pass?
+        const pa = sheet._prevSpill.get(k);
+        if (pa !== undefined) {
+          const ac = sheet.cells.get(pa);
+          if (ac && ac.f && ac._pass !== this.pass) { this.ensureCalc(sheet, pa, ac); a = sheet.spillMap.get(k); }
+        }
+      }
+      if (a !== undefined) {
+        const ac = sheet.cells.get(a);
+        if (ac && ac.arr) {
+          const v = ac.arr[r - Math.floor(a / 16384)][c - a % 16384];
+          return v;
+        }
+      }
+      return null;
+    }
+
+    /** Matrix of values for a range (whole-column/row refs are trimmed to the used area). */
+    matrix(ref) {
+      let r2 = ref.r2, c2 = ref.c2;
+      const area = (r2 - ref.r1 + 1) * (c2 - ref.c1 + 1);
+      if (area > 100000) {
+        const ext = ref.sheet.usedExtent();
+        r2 = Math.min(r2, Math.max(ext.r2, ref.r1));
+        c2 = Math.min(c2, Math.max(ext.c2, ref.c1));
+      }
+      const out = new Array(r2 - ref.r1 + 1);
+      for (let r = ref.r1; r <= r2; r++) {
+        const row = new Array(c2 - ref.c1 + 1);
+        for (let c = ref.c1; c <= c2; c++) row[c - ref.c1] = this.cellValue(ref.sheet, r, c);
+        out[r - ref.r1] = row;
+      }
+      return out;
+    }
+
+    /** Iterate non-blank values of a ref efficiently (sparse). fn(value, r, c) */
+    forEachValue(ref, fn) {
+      const area = (ref.r2 - ref.r1 + 1) * (ref.c2 - ref.c1 + 1);
+      const sheet = ref.sheet;
+      if (area <= 4096 || area < sheet.cells.size) {
+        const m = this.matrix(ref);
+        for (let i = 0; i < m.length; i++) for (let j = 0; j < m[i].length; j++) { if (m[i][j] !== null) fn(m[i][j], ref.r1 + i, ref.c1 + j); }
+        return;
+      }
+      // sparse scan, row-major order
+      const keys = [];
+      sheet.cells.forEach(function (cell, k) {
+        const r = Math.floor(k / 16384), c = k % 16384;
+        if (r >= ref.r1 && r <= ref.r2 && c >= ref.c1 && c <= ref.c2) keys.push(k);
+      });
+      sheet.spillMap.forEach(function (a, k) {
+        const r = Math.floor(k / 16384), c = k % 16384;
+        if (r >= ref.r1 && r <= ref.r2 && c >= ref.c1 && c <= ref.c2) keys.push(k);
+      });
+      keys.sort(function (a, b) { return a - b; });
+      let last = -1;
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (k === last) continue;
+        last = k;
+        const r = Math.floor(k / 16384), c = k % 16384;
+        const v = this.cellValue(sheet, r, c);
+        if (v !== null) fn(v, r, c);
+      }
+    }
+
+    ensureCalc(sheet, k, cell) {
+      if (cell._pass === this.pass) return;
+      if (cell._st === 1) {
+        // circular reference
+        const a = sheet.name + '!' + OX.addr(Math.floor(k / 16384), k % 16384);
+        if (this.circular.indexOf(a) < 0) this.circular.push(a);
+        return;
+      }
+      this.calcCell(sheet, k, cell);
+    }
+
+    calcCell(sheet, k, cell) {
+      const r = Math.floor(k / 16384), c = k % 16384;
+      cell._st = 1;
+      if (cell.val === undefined || cell._pass === undefined) cell.val = 0; // value seen by circular readers
+      const ctx = { wb: this, sheet: sheet, row: r, col: c };
+      let v;
+      try {
+        v = this.eval(cell.f, ctx);
+      } catch (e) {
+        if (e instanceof OX.FormulaError) v = e;
+        else if (e instanceof RangeError) v = OX.Err.NUM; // stack overflow etc.
+        else { console.error(e); v = OX.Err.VALUE; }
+      }
+      v = finalizeValue(this, v, false);
+      // spill handling
+      if (cell.arr) {
+        // clear previous spill of this anchor in this pass (re-evaluation)
+        const ar = cell.arr;
+        for (let i = 0; i < ar.length; i++) for (let j = 0; j < ar[i].length; j++) {
+          if (i || j) { const kk = (r + i) * 16384 + c + j; if (sheet.spillMap.get(kk) === k) sheet.spillMap.delete(kk); }
+        }
+      }
+      cell.arr = undefined;
+      if (Array.isArray(v)) {
+        const R = v.length, C = v[0].length;
+        let blocked = r + R > OX.MAX_ROWS || c + C > OX.MAX_COLS;
+        for (let i = 0; i < R && !blocked; i++) for (let j = 0; j < C; j++) {
+          if (!i && !j) continue;
+          const kk = (r + i) * 16384 + c + j;
+          const oc = sheet.cells.get(kk);
+          if (cellHasContent(oc) || (sheet.spillMap.has(kk) && sheet.spillMap.get(kk) !== k) || sheet.mergeAt(r + i, c + j)) { blocked = true; break; }
+        }
+        if (blocked) { cell.val = OX.Err.SPILL; }
+        else {
+          for (let i = 0; i < R; i++) for (let j = 0; j < C; j++) {
+            if (v[i][j] === null || v[i][j] === undefined || v[i][j] === MISSING) v[i][j] = 0;
+            else if (typeof v[i][j] === 'number' && !isFinite(v[i][j])) v[i][j] = OX.Err.NUM;
+            else if (v[i][j] instanceof Ref) v[i][j] = OX.Err.VALUE;
+            if (i || j) sheet.spillMap.set((r + i) * 16384 + c + j, k);
+          }
+          cell.arr = v;
+          cell.val = v[0][0];
+        }
+      } else {
+        cell.val = v;
+      }
+      cell._st = 0;
+      cell._pass = this.pass;
+    }
+
+    /** Static precedents of a formula: array of {sheet, r1,c1,r2,c2}. */
+    precedents(sheet, cell) {
+      if (cell._deps && cell._depsVer === this.namesVersion) return cell._deps;
+      const out = [];
+      const self = this;
+      const seenNames = new Set();
+      const visit = function (ast, host) {
+        F.walk(ast, function (n) {
+          if (n.t === 'ref') {
+            out.push({ sheetName: n.sheet || null, host: host, r1: n.r1, c1: n.c1, r2: n.r2, c2: n.c2 });
+          } else if (n.t === 'name') {
+            const def = self.lookupName(n.name, n.sheet ? self.getSheet(n.sheet) : host);
+            if (def && !seenNames.has(def)) { seenNames.add(def); visit(def.ast, def.sheet ? self.getSheet(def.sheet) : host); }
+          }
+        });
+      };
+      visit(cell.f, sheet);
+      cell._deps = out;
+      cell._depsVer = this.namesVersion;
+      return out;
+    }
+
+    /** Full recalculation in dependency order. */
+    recalc() {
+      if (this.calcMode === 'manual' && !this._forceCalc) return;
+      this.pass++;
+      this.namesVersion = this._namesVer || 0;
+      this.circular = [];
+      const self = this;
+      const formulas = [];
+      const index = new Map(); // sheet -> Map(col -> sorted rows)
+      this.sheets.forEach(function (sh) {
+        sh._prevSpill = sh.spillMap;
+        sh.spillMap = new Map();
+        const byCol = new Map();
+        sh.cells.forEach(function (cell, k) {
+          if (!cell.f) return;
+          cell._st = 0;
+          formulas.push({ sheet: sh, key: k, cell: cell });
+          const c = k % 16384;
+          let arr = byCol.get(c);
+          if (!arr) byCol.set(c, arr = []);
+          arr.push(Math.floor(k / 16384));
+        });
+        byCol.forEach(function (arr) { arr.sort(function (a, b) { return a - b; }); });
+        index.set(sh, byCol);
+      });
+      // previous spill rects (for ordering readers after anchors)
+      const spillRects = [];
+      this.sheets.forEach(function (sh) {
+        const seen = new Set();
+        sh._prevSpill.forEach(function (a) {
+          if (seen.has(a)) return; seen.add(a);
+          const cell = sh.cells.get(a);
+          if (!cell || !cell.f || !cell.arr) return;
+          const r = Math.floor(a / 16384), c = a % 16384;
+          spillRects.push({ sheet: sh, key: a, cell: cell, r1: r, c1: c, r2: r + cell.arr.length - 1, c2: c + cell.arr[0].length - 1 });
+        });
+      });
+
+      const precedentFormulas = function (f) {
+        const deps = self.precedents(f.sheet, f.cell);
+        const out = [];
+        for (let i = 0; i < deps.length; i++) {
+          const d = deps[i];
+          const sh = d.sheetName ? self.getSheet(d.sheetName) : d.host;
+          if (!sh) continue;
+          const byCol = index.get(sh);
+          if (byCol && byCol.size) {
+            if (d.c2 - d.c1 + 1 > byCol.size) {
+              byCol.forEach(function (rows, c) { if (c >= d.c1 && c <= d.c2) collectRows(sh, rows, c, d.r1, d.r2, out); });
+            } else {
+              for (let c = d.c1; c <= d.c2; c++) { const rows = byCol.get(c); if (rows) collectRows(sh, rows, c, d.r1, d.r2, out); }
+            }
+          }
+          for (let s = 0; s < spillRects.length; s++) {
+            const sr = spillRects[s];
+            if (sr.sheet === sh && sr.r1 <= d.r2 && sr.r2 >= d.r1 && sr.c1 <= d.c2 && sr.c2 >= d.c1) out.push(sr);
+          }
+        }
+        return out;
+      };
+      function collectRows(sh, rows, c, r1, r2, out) {
+        // binary search first row >= r1
+        let lo = 0, hi = rows.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (rows[mid] < r1) lo = mid + 1; else hi = mid; }
+        for (let i = lo; i < rows.length && rows[i] <= r2; i++) {
+          const k = rows[i] * 16384 + c;
+          out.push({ sheet: sh, key: k, cell: sh.cells.get(k) });
+        }
+      }
+
+      // iterative DFS topological order
+      const state = new Map();
+      const order = [];
+      for (let i = 0; i < formulas.length; i++) {
+        const f0 = formulas[i];
+        if (state.get(f0.cell)) continue;
+        state.set(f0.cell, 1);
+        const stack = [{ f: f0, deps: null, i: 0 }];
+        while (stack.length) {
+          const top = stack[stack.length - 1];
+          if (!top.deps) top.deps = precedentFormulas(top.f);
+          if (top.i < top.deps.length) {
+            const d = top.deps[top.i++];
+            if (!state.get(d.cell)) { state.set(d.cell, 1); stack.push({ f: d, deps: null, i: 0 }); }
+          } else {
+            state.set(top.f.cell, 2);
+            order.push(top.f);
+            stack.pop();
+          }
+        }
+      }
+      for (let i = 0; i < order.length; i++) {
+        const f = order[i];
+        if (f.cell._pass !== this.pass) this.calcCell(f.sheet, f.key, f.cell);
+      }
+      // A spill layout change can affect cells calculated earlier in this pass: one more pass if so.
+      if (!this._respill) {
+        let changed = false;
+        this.sheets.forEach(function (sh) {
+          if (changed) return;
+          if (sh._prevSpill.size !== sh.spillMap.size) { changed = true; return; }
+          sh._prevSpill.forEach(function (a, k) { if (sh.spillMap.get(k) !== a) changed = true; });
+        });
+        this.sheets.forEach(function (sh) { sh._prevSpill = null; });
+        if (changed) { this._respill = true; try { this.recalc(); } finally { this._respill = false; } }
+      } else {
+        this.sheets.forEach(function (sh) { sh._prevSpill = null; });
+      }
+      this.sheets.forEach(function (sh) { sh._extent = null; });
+    }
+
+    // ----- sheets -----
+    uniqueSheetName(base) {
+      let n = 1, name = base;
+      while (this.getSheet(name)) name = base + ' (' + (++n) + ')';
+      return name;
+    }
+    nextSheetName() {
+      let n = this.sheets.length + 1;
+      while (this.getSheet('Sheet' + n)) n++;
+      return 'Sheet' + n;
+    }
+    addSheet(name, index) {
+      name = name || this.nextSheetName();
+      if (this.getSheet(name)) throw new Error('A sheet named "' + name + '" already exists.');
+      validateSheetName(name);
+      const sh = new Sheet(this, name);
+      const sheets = this.sheets;
+      const idx = index === undefined ? sheets.length : index;
+      sheets.splice(idx, 0, sh);
+      this.recordOp(function () { sheets.splice(sheets.indexOf(sh), 1); }, function () { sheets.splice(idx, 0, sh); });
+      this.version++;
+      return sh;
+    }
+    removeSheet(sheet) {
+      if (this.sheets.length <= 1) throw new Error('A workbook must contain at least one visible sheet.');
+      const self = this;
+      const idx = this.sheets.indexOf(sheet);
+      // formulas referencing it become #REF!
+      this.sheets.forEach(function (sh) {
+        if (sh === sheet) return;
+        sh.cells.forEach(function (cell, k) {
+          if (!cell.f) return;
+          const res = F.deleteSheetRefs(cell.f, sheet.name);
+          if (res.changed) self._put(sh, k, Object.assign({}, cell, { f: res.ast, val: undefined, arr: undefined, _deps: null, _pass: undefined }));
+        });
+      });
+      this.sheets.splice(idx, 1);
+      const sheets = this.sheets;
+      this.recordOp(function () { sheets.splice(idx, 0, sheet); }, function () { sheets.splice(sheets.indexOf(sheet), 1); });
+      this.version++;
+    }
+    renameSheet(sheet, newName) {
+      newName = String(newName).trim();
+      validateSheetName(newName);
+      const ex = this.getSheet(newName);
+      if (ex && ex !== sheet) throw new Error('A sheet named "' + newName + '" already exists.');
+      const old = sheet.name;
+      const self = this;
+      this.sheets.forEach(function (sh) {
+        sh.cells.forEach(function (cell, k) {
+          if (!cell.f) return;
+          const res = F.renameSheet(cell.f, old, newName);
+          if (res.changed) self._put(sh, k, Object.assign({}, cell, { f: res.ast, _deps: null }));
+        });
+      });
+      this.names.forEach(function (def) {
+        const res = F.renameSheet(def.ast, old, newName);
+        if (res.changed) self.setProp(def, 'ast', res.ast);
+        if (def.sheet && def.sheet.toLowerCase() === old.toLowerCase()) self.setProp(def, 'sheet', newName);
+      });
+      this._namesVer = (this._namesVer || 0) + 1;
+      this.setProp(sheet, 'name', newName);
+      this.version++;
+    }
+    moveSheet(sheet, toIndex) {
+      const sheets = this.sheets;
+      const from = sheets.indexOf(sheet);
+      if (from < 0 || from === toIndex) return;
+      sheets.splice(from, 1);
+      sheets.splice(toIndex, 0, sheet);
+      this.recordOp(function () { sheets.splice(sheets.indexOf(sheet), 1); sheets.splice(from, 0, sheet); },
+        function () { sheets.splice(sheets.indexOf(sheet), 1); sheets.splice(toIndex, 0, sheet); });
+      this.version++;
+    }
+  }
+  OX.Workbook = Workbook;
+
+  function validateSheetName(name) {
+    if (!name || name.length > 31) throw new Error('Sheet names must be 1-31 characters long.');
+    if (/[\\/?*[\]:]/.test(name)) throw new Error('Sheet names cannot contain : \\ / ? * [ ]');
+    if (name[0] === "'" || name[name.length - 1] === "'") throw new Error('Sheet names cannot begin or end with an apostrophe.');
+    if (name.toLowerCase() === 'history') throw new Error('"History" is a reserved sheet name.');
+  }
+  OX.validateSheetName = validateSheetName;
+
+  // ---------- operators ----------
+  function mapUnary(a, fn) {
+    if (Array.isArray(a)) return a.map(function (row) { return row.map(function (x) { return applySafe(fn, x); }); });
+    return applySafe(fn, a);
+  }
+  function applySafe(fn, x) {
+    if (x instanceof OX.FormulaError) return x;
+    if (x === MISSING) x = 0;
+    try { return fn(x); } catch (e) { if (e instanceof OX.FormulaError) return e; throw e; }
+  }
+
+  function binary(op, a, b) {
+    if (Array.isArray(a) || Array.isArray(b)) {
+      const A = Array.isArray(a) ? a : [[a]], B = Array.isArray(b) ? b : [[b]];
+      const R = Math.max(A.length, B.length), C = Math.max(A[0].length, B[0].length);
+      const out = [];
+      for (let i = 0; i < R; i++) {
+        const row = [];
+        for (let j = 0; j < C; j++) {
+          const x = pick(A, i, j), y = pick(B, i, j);
+          row.push(x === undefined || y === undefined ? OX.Err.NA : scalarBinary(op, x, y));
+        }
+        out.push(row);
+      }
+      return out;
+    }
+    return scalarBinary(op, a, b);
+  }
+  function pick(M, i, j) {
+    const ri = M.length === 1 ? 0 : i, ci = M[0].length === 1 ? 0 : j;
+    if (ri >= M.length || ci >= M[0].length) return undefined;
+    return M[ri][ci];
+  }
+
+  function scalarBinary(op, a, b) {
+    if (a === MISSING) a = null;
+    if (b === MISSING) b = null;
+    if (a instanceof OX.FormulaError) return a;
+    if (b instanceof OX.FormulaError) return b;
+    try {
+      switch (op) {
+        case '+': case '-': {
+          const x = OX.toNumber(a), y = OX.toNumber(b);
+          const r = op === '+' ? x + y : x - y;
+          // Excel snaps results that are cancellation noise to zero
+          if (r !== 0 && Math.abs(r) < Math.max(Math.abs(x), Math.abs(y)) * 1e-15) return 0;
+          return checkNum(r);
+        }
+        case '*': return checkNum(OX.toNumber(a) * OX.toNumber(b));
+        case '/': {
+          const x = OX.toNumber(a), y = OX.toNumber(b);
+          if (y === 0) return OX.Err.DIV0;
+          return checkNum(x / y);
+        }
+        case '^': {
+          const x = OX.toNumber(a), y = OX.toNumber(b);
+          if (x === 0 && y === 0) return OX.Err.NUM;
+          if (x === 0 && y < 0) return OX.Err.DIV0;
+          if (x < 0 && Math.floor(y) !== y) {
+            // allow odd roots like (-8)^(1/3)
+            const inv = 1 / y;
+            if (Math.abs(inv - Math.round(inv)) < 1e-10 && Math.round(inv) % 2 !== 0) return -Math.pow(-x, y);
+            return OX.Err.NUM;
+          }
+          return checkNum(Math.pow(x, y));
+        }
+        case '&': return OX.toText(a) + OX.toText(b);
+        case '=': return OX.compare(a, b) === 0;
+        case '<>': return OX.compare(a, b) !== 0;
+        case '<': return OX.compare(a, b) < 0;
+        case '>': return OX.compare(a, b) > 0;
+        case '<=': return OX.compare(a, b) <= 0;
+        case '>=': return OX.compare(a, b) >= 0;
+      }
+    } catch (e) {
+      if (e instanceof OX.FormulaError) return e;
+      throw e;
+    }
+    return OX.Err.VALUE;
+  }
+  function checkNum(x) { return isFinite(x) ? x : OX.Err.NUM; }
+  OX.binaryOp = binary;
+
+  /** Normalise a formula result: refs -> values, blank -> 0, NaN/Inf -> #NUM!, 1x1 arrays -> scalar. */
+  function finalizeValue(wb, v, keepArray) {
+    if (v instanceof Ref) {
+      if (v.isCell()) v = wb.cellValue(v.sheet, v.r1, v.c1);
+      else v = wb.matrix(v);
+    }
+    if (Array.isArray(v)) {
+      if (!v.length || !v[0] || !v[0].length) return OX.Err.CALC;
+      if (v.length === 1 && v[0].length === 1) v = v[0][0];
+      else return v.map(function (row) { return row.map(function (x) { return x instanceof Ref ? OX.Err.VALUE : x; }); });
+    }
+    if (v === null || v === undefined || v === MISSING) return 0;
+    if (typeof v === 'number' && !isFinite(v)) return OX.Err.NUM;
+    if (typeof v === 'function' || (v && v.lambda)) return OX.Err.CALC;
+    return v;
+  }
+  OX.finalizeValue = finalizeValue;
+
+  OX.Functions = OX.Functions || {};
+  OX.VOLATILE = OX.VOLATILE || {};
+})(globalThis.OX = globalThis.OX || {});
