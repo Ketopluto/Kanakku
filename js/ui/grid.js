@@ -398,7 +398,7 @@
         for (let j = 0; j < cols.length; j++) {
           const C = cols[j];
           if (merges.length && inMerge(R.r, C.c)) continue;
-          const st = sh.styleAt(R.r, C.c);
+          const st = sh.displayStyle(R.r, C.c);
           const cf = this.cf ? this.cf(R.r, C.c) : null;
           const fill = (cf && cf.style && cf.style.fill) || (cf && cf.scale) || (st && st.fill);
           if (fill) { ctx.fillStyle = fill; ctx.fillRect(C.x, R.y, C.w, R.h); }
@@ -417,7 +417,7 @@
       const self = this;
       merges.forEach(function (m) {
         const rc = self.cellRectScreen(m.r1, m.c1, m.r2, m.c2);
-        const st = sh.styleAt(m.r1, m.c1);
+        const st = sh.displayStyle(m.r1, m.c1);
         const cf = self.cf ? self.cf(m.r1, m.c1) : null;
         ctx.fillStyle = (cf && cf.style && cf.style.fill) || (cf && cf.scale) || (st && st.fill) || theme.cellBg;
         ctx.fillRect(rc.x, rc.y, rc.w - 1, rc.h - 1);
@@ -425,8 +425,8 @@
         texts.push({ r: m.r1, c: m.c1, x: rc.x, y: rc.y, w: rc.w, h: rc.h, st: st, cf: cf, merged: true });
         if (st && (st.bt || st.bb || st.bl || st.br)) borders.push({ st: st, x: rc.x, y: rc.y, w: rc.w, h: rc.h });
         // borders of other cells in the merge (right/bottom edges)
-        for (let r = m.r1; r <= m.r2; r++) { const s2 = sh.styleAt(r, m.c2); if (s2 && s2.br) borders.push({ st: { br: s2.br }, x: rc.x, y: self.screenY(r), w: rc.w, h: self.rowAxis.sizeOf(r) }); }
-        for (let c = m.c1; c <= m.c2; c++) { const s2 = sh.styleAt(m.r2, c); if (s2 && s2.bb) borders.push({ st: { bb: s2.bb }, x: self.screenX(c), y: rc.y, w: self.colAxis.sizeOf(c), h: rc.h }); }
+        for (let r = m.r1; r <= m.r2; r++) { const s2 = sh.displayStyle(r, m.c2); if (s2 && s2.br) borders.push({ st: { br: s2.br }, x: rc.x, y: self.screenY(r), w: rc.w, h: self.rowAxis.sizeOf(r) }); }
+        for (let c = m.c1; c <= m.c2; c++) { const s2 = sh.displayStyle(m.r2, c); if (s2 && s2.bb) borders.push({ st: { bb: s2.bb }, x: self.screenX(c), y: rc.y, w: self.colAxis.sizeOf(c), h: rc.h }); }
       });
       // text (with overflow into empty neighbours)
       ctx.textBaseline = 'alphabetic';
@@ -437,7 +437,7 @@
           const v = sh.getValue(R.r, c);
           if (v === null) continue;
           if (typeof v === 'string' && !inMerge(R.r, c)) {
-            const st = sh.styleAt(R.r, c);
+            const st = sh.displayStyle(R.r, c);
             if (!st || ((!st.ha || st.ha === 'left' || st.ha === 'general') && !st.wrap)) {
               const x = this.screenX(c);
               texts.push({ r: R.r, c: c, x: x, y: R.y, w: this.colAxis.sizeOf(c), h: R.h, st: st, cf: null, offscreen: true });
@@ -456,6 +456,13 @@
         for (let j = 0; j < cols.length; j++) {
           const C = cols[j];
           const cell = sh.getCell(R.r, C.c);
+          if (OX.cellIndicators.length) {
+            const m0 = inMerge(R.r, C.c);
+            if (!m0 || (m0.r1 === R.r && m0.c1 === C.c)) {
+              const rc0 = m0 ? this.cellRectScreen(m0.r1, m0.c1, m0.r2, m0.c2) : { x: C.x, y: R.y, w: C.w, h: R.h };
+              for (let q = 0; q < OX.cellIndicators.length; q++) { try { OX.cellIndicators[q](ctx, sh, R.r, C.c, rc0, this, cell); } catch (e) { console.error(e); } }
+            }
+          }
           if (cell && cell.n) {
             ctx.fillStyle = '#D9342B';
             const m = inMerge(R.r, C.c);
@@ -592,7 +599,7 @@
       if (clipX2 > t.x + t.w && !(t.st && t.st.fill)) {
         // hide gridlines under overflowing text
         ctx.fillStyle = this.app.theme.cellBg;
-        for (let c = t.c + 1, xx = t.x + t.w; xx < clipX2; c++) { const cw = this.colAxis.sizeOf(c); const st2 = sh.styleAt(t.r, c); const cf2 = this.cf ? this.cf(t.r, c) : null; if (!(st2 && st2.fill) && !(cf2 && (cf2.scale || (cf2.style && cf2.style.fill)))) ctx.fillRect(xx - 1, t.y, 1, t.h - 1); xx += cw; }
+        for (let c = t.c + 1, xx = t.x + t.w; xx < clipX2; c++) { const cw = this.colAxis.sizeOf(c); const st2 = sh.displayStyle(t.r, c); const cf2 = this.cf ? this.cf(t.r, c) : null; if (!(st2 && st2.fill) && !(cf2 && (cf2.scale || (cf2.style && cf2.style.fill)))) ctx.fillRect(xx - 1, t.y, 1, t.h - 1); xx += cw; }
       }
       if (clipX1 < t.x) {
         ctx.fillStyle = this.app.theme.cellBg;
@@ -734,7 +741,7 @@
     repaintCell(r, c, rc) {
       // re-draw a single cell (background + text) — used to keep the active cell unshaded
       const ctx = this.ctx, sh = this.sheet;
-      const st = sh.styleAt(r, c);
+      const st = sh.displayStyle(r, c);
       const cf = this.cf ? this.cf(r, c) : null;
       ctx.fillStyle = (cf && cf.style && cf.style.fill) || (cf && cf.scale) || (st && st.fill) || this.app.theme.cellBg;
       ctx.fillRect(rc.x, rc.y, rc.w - 1, rc.h - 1);
@@ -1103,7 +1110,7 @@
         if (sh.mergeAt(r, c)) return;
         const v = sh.getValue(r, c);
         if (v === null) return;
-        const st = sh.styleAt(r, c);
+        const st = sh.displayStyle(r, c);
         const d = self.displayFor(r, c, v, st);
         const w = self.measure(fontCss(st, 1), String(d.text)) + 10 + (st && st.ind ? st.ind * 9 : 0);
         if (w > max) max = w;
@@ -1112,7 +1119,7 @@
         if (k % 16384 !== c) return;
         const r = Math.floor(k / 16384);
         const v = sh.getValue(r, c);
-        const st = sh.styleAt(r, c);
+        const st = sh.displayStyle(r, c);
         const w = self.measure(fontCss(st, 1), String(self.displayFor(r, c, v, st).text)) + 10;
         if (w > max) max = w;
       });
@@ -1125,7 +1132,7 @@
       sh.cells.forEach(function (cell, k) {
         if (Math.floor(k / 16384) !== r) return;
         const c = k % 16384;
-        const st = sh.styleAt(r, c);
+        const st = sh.displayStyle(r, c);
         const v = sh.getValue(r, c);
         const fontPx = ((st && st.sz) || 11) * 4 / 3;
         let lines = 1;
@@ -1139,6 +1146,7 @@
   }
   OX.Grid = Grid;
   OX.gridDecorators = OX.gridDecorators || [];
+  OX.cellIndicators = OX.cellIndicators || [];
   OX.Grid.addDecorator = function (fn) { OX.gridDecorators.push(fn); if (OX.app && OX.app.grid) OX.app.grid.requestRender(); return fn; };
   OX.REF_COLORS = REF_COLORS;
 })(globalThis.OX = globalThis.OX || {});

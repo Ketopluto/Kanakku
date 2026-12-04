@@ -106,6 +106,24 @@
       return this.colStyles.get(c) || null;
     }
 
+    /**
+     * Style used for display/print/export: the stored cell style merged over any style layers
+     * (e.g. table styles). Layers: OX.styleLayers = [fn(sheet, r, c) -> style patch | null].
+     */
+    displayStyle(r, c) {
+      const base = this.styleAt(r, c);
+      const layers = OX.styleLayers;
+      if (!layers || !layers.length) return base;
+      let out = null;
+      for (let i = 0; i < layers.length; i++) {
+        const p = layers[i](this, r, c);
+        if (p) out = Object.assign(out || {}, p);
+      }
+      if (!out) return base;
+      // explicit cell formatting wins over layer formatting
+      return Object.assign(out, base || {});
+    }
+
     /** Text the user edits in the formula bar. */
     getInput(r, c) {
       const cell = this.getCell(r, c);
@@ -185,6 +203,7 @@
     }
   }
   OX.Sheet = Sheet;
+  OX.styleLayers = OX.styleLayers || [];
 
   function cellHasContent(cell) {
     return !!(cell && (cell.f || (cell.v !== null && cell.v !== undefined)));

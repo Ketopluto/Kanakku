@@ -28,7 +28,7 @@
           for (let i = m.r1; i <= m.r2; i++) for (let j = m.c1; j <= m.c2; j++) if (i !== r || j !== c) covered.add(i * 16384 + j);
           span = ' rowspan="' + (m.r2 - m.r1 + 1) + '" colspan="' + (m.c2 - m.c1 + 1) + '"';
         }
-        let st = sheet.styleAt(r, c) || {};
+        let st = sheet.displayStyle(r, c) || {};
         const rule = cf ? cf(r, c) : null;
         if (rule && rule.style) st = Object.assign({}, st, rule.style);
         const v = sheet.getValue(r, c);
