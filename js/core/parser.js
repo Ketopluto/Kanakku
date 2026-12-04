@@ -20,6 +20,8 @@
     while (i < n) {
       const ch = src[i];
       if (ch === ' ' || ch === '\n' || ch === '\r' || ch === '\t') { i++; continue; }
+      if (ch === '[' && /^\[\d+\]/.test(src.slice(i, i + 12))) throw new ParseError('External workbook references are not supported');
+      if (ch === '[') { const sr = parseStructRef(src, i, null); toks.push({ t: 'sref', v: sr.node }); i = sr.end; continue; }
       if (ch === '"') {
         let j = i + 1, s = '';
         for (;;) {
@@ -66,6 +68,8 @@
         let j = i + word.length;
         // sheet prefix
         if (src[j] === '!') { toks.push({ t: 'sheet', v: word }); i = j + 1; continue; }
+        // structured reference: Table1[Col], Table1[[#Headers],[A]:[B]]
+        if (src[j] === '[' && !/^\$?[A-Za-z]{1,3}\$?\d+$/.test(word)) { const sr = parseStructRef(src, j, word); toks.push({ t: 'sref', v: sr.node }); i = sr.end; continue; }
         // range with column/row parts: A1:B2, A:B, $A$1:$B$2
         const rest = src.slice(i);
         const rm = /^(\$?[A-Za-z]{1,3}\$?\d+:\$?[A-Za-z]{1,3}\$?\d+|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?[A-Za-z]{1,3}\$?\d+)(?![A-Za-z0-9_(.!])/.exec(rest);
@@ -136,6 +140,107 @@
     return node;
   }
 
+  // ---------- Structured references (Excel tables) ----------
+  // AST: {t:'sref', table: name|null, items: ['#All'|'#Data'|'#Headers'|'#Totals'|'#This Row'...], c1: col|null, c2: col|null}
+  const SREF_ITEMS = { '#ALL': '#All', '#DATA': '#Data', '#HEADERS': '#Headers', '#TOTALS': '#Totals', '#THIS ROW': '#This Row' };
+  /** Read one bracketed name starting after '[' (handles ' escapes); returns {text, end (index after ']')}. */
+  function readBracketName(src, i) {
+    let s = '';
+    for (;;) {
+      if (i >= src.length) throw new ParseError('Unterminated structured reference');
+      const ch = src[i];
+      if (ch === "'") { if (i + 1 >= src.length) throw new ParseError('Bad escape in structured reference'); s += src[i + 1]; i += 2; continue; }
+      if (ch === ']') return { text: s, end: i + 1 };
+      if (ch === '[') throw new ParseError('Unexpected [ in structured reference');
+      s += ch; i++;
+    }
+  }
+  function srefItem(text, out) {
+    const t = text.trim();
+    if (t[0] === '#') {
+      const it = SREF_ITEMS[t.toUpperCase().replace(/\s+/g, ' ')];
+      if (!it) throw new ParseError('Unknown table item ' + t);
+      out.items.push(it);
+    } else {
+      if (out.c1 !== null) throw new ParseError('Too many columns in structured reference');
+      out.c1 = text;
+    }
+  }
+  /** Parse a structured reference whose '[' is at src[i]. */
+  function parseStructRef(src, i, table) {
+    const node = { t: 'sref', table: table, items: [], c1: null, c2: null };
+    const ws = function () { while (src[i] === ' ') i++; };
+    i++; // '['
+    ws();
+    if (src[i] === ']') return { node: node, end: i + 1 };
+    if (src[i] === '@') {
+      node.items.push('#This Row');
+      i++;
+      ws();
+      if (src[i] === ']') return { node: node, end: i + 1 };
+      if (src[i] === '[') {
+        const a = readBracketName(src, i + 1); node.c1 = a.text; i = a.end; ws();
+        if (src[i] === ':') { i++; ws(); if (src[i] !== '[') throw new ParseError('Bad column range'); const b = readBracketName(src, i + 1); node.c2 = b.text; i = b.end; ws(); }
+        if (src[i] !== ']') throw new ParseError('Expected ] in structured reference');
+        return { node: node, end: i + 1 };
+      }
+      const a = readBracketName(src, i); node.c1 = a.text; return { node: node, end: a.end };
+    }
+    if (src[i] !== '[') {
+      const a = readBracketName(src, i);
+      srefItem(a.text, node);
+      return { node: node, end: a.end };
+    }
+    for (;;) {
+      ws();
+      if (src[i] !== '[') throw new ParseError('Expected [ in structured reference');
+      const a = readBracketName(src, i + 1); i = a.end; ws();
+      if (src[i] === ':') {
+        i++; ws();
+        if (src[i] !== '[') throw new ParseError('Bad column range');
+        const b = readBracketName(src, i + 1); i = b.end;
+        if (node.c1 !== null || a.text.trim()[0] === '#') throw new ParseError('Bad column range');
+        node.c1 = a.text; node.c2 = b.text;
+      } else srefItem(a.text, node);
+      ws();
+      if (src[i] === ',') { i++; continue; }
+      if (src[i] === ']') { i++; break; }
+      throw new ParseError('Expected , or ] in structured reference');
+    }
+    const key = node.items.slice().sort().join(',');
+    if (['', '#All', '#Data', '#Headers', '#Totals', '#This Row', '#Data,#Headers', '#Data,#Totals'].indexOf(key) < 0) throw new ParseError('Invalid combination of table items');
+    return { node: node, end: i };
+  }
+  const SREF_SPECIAL = /[\s,:.[\]#'"{}$^&*+=\-<>/!%()@;|~`?\\]/;
+  function srefEsc(name) { return String(name).replace(/['[\]#]/g, "'$&"); }
+  /** Serialize a structured reference. file: true -> the canonical OOXML form ([#This Row], no '@'). */
+  function srefToString(n, file) {
+    const t = n.table || '';
+    const items = n.items || [];
+    const thisRow = items.length === 1 && items[0] === '#This Row';
+    const colPart = function (inner) {
+      if (n.c1 === null || n.c1 === undefined) return '';
+      if (n.c2 !== null && n.c2 !== undefined) return '[' + srefEsc(n.c1) + ']:[' + srefEsc(n.c2) + ']';
+      // plain Table[Col Name] may contain spaces; after '@' they need inner brackets ([@[Col Name]])
+      const special = inner === 'at' ? SREF_SPECIAL.test(n.c1) : SREF_SPECIAL.test(n.c1.replace(/ /g, '')) || /^ | $/.test(n.c1);
+      return inner && !special && n.c1 !== '' ? srefEsc(n.c1) : '[' + srefEsc(n.c1) + ']';
+    };
+    if (thisRow && !file) {
+      if (n.c1 === null || n.c1 === undefined) return t + '[@]';
+      return t + '[@' + colPart('at') + ']';
+    }
+    if (!items.length) {
+      if (n.c1 === null || n.c1 === undefined) return t + '[]';
+      if (n.c2 === null || n.c2 === undefined) return t + '[' + colPart(true) + ']';
+      return t + '[' + colPart(false) + ']';
+    }
+    if (n.c1 === null || n.c1 === undefined) {
+      if (items.length === 1) return t + '[' + items[0] + ']';
+      return t + '[' + items.map(function (x) { return '[' + x + ']'; }).join(',') + ']';
+    }
+    return t + '[' + items.map(function (x) { return '[' + x + ']'; }).join(',') + ',' + colPart(false) + ']';
+  }
+
   function spillRef(ref) { return { t: 'fn', name: 'ANCHORARRAY', args: [ref] }; }
 
   // ---------- Parser (Pratt) ----------
@@ -180,6 +285,7 @@
         if (tk.v === '#REF!') return { t: 'referr', sheet: null };
         return { t: 'err', v: tk.v };
       case 'refstr': return tk.spill ? spillRef(makeRef(tk.v, null)) : makeRef(tk.v, null);
+      case 'sref': return tk.v;
       case 'sheet': {
         const nx = this.next();
         if (nx.t === 'refstr') return nx.spill ? spillRef(makeRef(nx.v, tk.v)) : makeRef(nx.v, tk.v);
@@ -266,6 +372,7 @@
       case 'bool': return n.v ? 'TRUE' : 'FALSE';
       case 'err': return n.v;
       case 'missing': return '';
+      case 'sref': return srefToString(n, n.file);
       case 'ref': return refToString(n);
       case 'referr': return (n.sheet ? OX.quoteSheetName(n.sheet) + '!' : '') + '#REF!';
       case 'name': return (n.sheet ? OX.quoteSheetName(n.sheet) + '!' : '') + n.name;
@@ -434,6 +541,6 @@
   OX.Formula = {
     tokenize: tokenize, parse: parse, toString: toString, walk: walk, map: map, translate: translate,
     adjustForStructure: adjustForStructure, adjustForMove: adjustForMove, renameSheet: renameSheet,
-    deleteSheetRefs: deleteSheetRefs, isVolatile: isVolatile, refToString: refToString
+    deleteSheetRefs: deleteSheetRefs, isVolatile: isVolatile, refToString: refToString, srefToString: srefToString
   };
 })(globalThis.OX = globalThis.OX || {});

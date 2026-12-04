@@ -330,7 +330,7 @@
         '<x:sheetData><x:row><x:c><x:v>1</x:v></x:c><x:c t="s"><x:v>1</x:v></x:c><x:c t="inlineStr"><x:is><x:t>inline</x:t></x:is></x:c><x:c t="b"><x:v>0</x:v></x:c><x:c t="e"><x:v>#DIV/0!</x:v></x:c></x:row>' +
         '<x:row r="3" ht="30" customHeight="1"><x:c r="A3"><x:f t="shared" ref="A3:A5" si="0">B3*2+$A$1</x:f><x:v>99</x:v></x:c><x:c r="B3" s="1"><x:v>100</x:v></x:c><x:c r="C3" s="2"><x:v>0.5</x:v></x:c><x:c r="D3" t="d"><x:v>2024-02-29T06:00:00</x:v></x:c></x:row>' +
         '<x:row r="4"><x:c r="A4"><x:f t="shared" si="0"/><x:v>0</x:v></x:c><x:c r="B4"><x:v>7</x:v></x:c><x:c r="C4" t="s" s="3"><x:v>2</x:v></x:c></x:row>' +
-        '<x:row r="5" hidden="1"><x:c r="A5"><x:f t="shared" si="0"/></x:c><x:c r="B5"><x:v>8</x:v></x:c><x:c r="C5"><x:f>Table1[[#This Row],[x]]</x:f><x:v>42</x:v></x:c></x:row>' +
+        '<x:row r="5" hidden="1"><x:c r="A5"><x:f t="shared" si="0"/></x:c><x:c r="B5"><x:v>8</x:v></x:c><x:c r="C5"><x:f>[1]Sheet1!A1*2</x:f><x:v>42</x:v></x:c></x:row>' +
         '<x:row r="6"><x:c r="A6"><x:f t="array" ref="A6:A7">B4:B5*10</x:f><x:v>70</x:v></x:c></x:row><x:row r="7"><x:c r="A7"><x:v>80</x:v></x:c></x:row>' +
         '<x:row r="8"><x:c r="A8" t="str"><x:f>_xlfn.CONCAT("a",_xlfn._xlws.SORT({3,1,2}))</x:f><x:v>a1</x:v></x:c><x:c r="B8"><x:f>Rate*100</x:f></x:c></x:row>' +
         '</x:sheetData><x:mergeCells><x:mergeCell ref="E1:F2"/></x:mergeCells>' +

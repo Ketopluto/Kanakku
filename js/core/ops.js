@@ -468,7 +468,7 @@
       hiddenRows: new Set(sh.hiddenRows), hiddenCols: new Set(sh.hiddenCols), filterHidden: new Set(sh.filterHidden),
       colStyles: new Map(sh.colStyles), rowStyles: new Map(sh.rowStyles), merges: OX.deepClone(sh.merges),
       condFormats: OX.deepClone(sh.condFormats), validations: OX.deepClone(sh.validations), autoFilter: OX.deepClone(sh.autoFilter),
-      charts: OX.deepClone(sh.charts), freezeRows: sh.freezeRows, freezeCols: sh.freezeCols
+      charts: OX.deepClone(sh.charts), freezeRows: sh.freezeRows, freezeCols: sh.freezeCols, tables: OX.deepClone(sh.tables || [])
     };
   }
   function restoreSheet(sh, s) {
@@ -476,7 +476,7 @@
     sh.hiddenRows = new Set(s.hiddenRows); sh.hiddenCols = new Set(s.hiddenCols); sh.filterHidden = new Set(s.filterHidden);
     sh.colStyles = new Map(s.colStyles); sh.rowStyles = new Map(s.rowStyles); sh.merges = OX.deepClone(s.merges);
     sh.condFormats = OX.deepClone(s.condFormats); sh.validations = OX.deepClone(s.validations); sh.autoFilter = OX.deepClone(s.autoFilter);
-    sh.charts = OX.deepClone(s.charts); sh.freezeRows = s.freezeRows; sh.freezeCols = s.freezeCols;
+    sh.charts = OX.deepClone(s.charts); sh.freezeRows = s.freezeRows; sh.freezeCols = s.freezeCols; sh.tables = OX.deepClone(s.tables || []);
   }
   function snapshotAll(wb) {
     return { sheets: wb.sheets.map(function (sh) { return { sh: sh, s: snapshotSheet(sh) }; }), names: new Map(Array.from(wb.names.entries()).map(function (e) { return [e[0], Object.assign({}, e[1])]; })) };
@@ -601,6 +601,7 @@
       const nr = rr && shiftRect(rr, axis, at, count);
       return nr ? Object.assign({}, ch, { range: OX.rangeAddr(nr.r1, nr.c1, nr.r2, nr.c2) }) : ch;
     });
+    if (OX.Tables && sheet.tables && sheet.tables.length) OX.Tables.onShift(wb, sheet, axis, at, count, collect, shiftRect);
     // formulas on other sheets that point at this one
     wb.sheets.forEach(function (hs) {
       if (hs === sheet) return;
@@ -622,12 +623,14 @@
     return {
       merges: OX.deepClone(sheet.merges), condFormats: OX.deepClone(sheet.condFormats), validations: OX.deepClone(sheet.validations),
       autoFilter: OX.deepClone(sheet.autoFilter), charts: OX.deepClone(sheet.charts), freezeRows: sheet.freezeRows, freezeCols: sheet.freezeCols,
+      tables: OX.deepClone(sheet.tables || []),
       names: new Map(Array.from(wb.names.entries()).map(function (e) { return [e[0], Object.assign({}, e[1])]; }))
     };
   }
   function restoreSmall(wb, sheet, st) {
     sheet.merges = OX.deepClone(st.merges); sheet.condFormats = OX.deepClone(st.condFormats); sheet.validations = OX.deepClone(st.validations);
     sheet.autoFilter = OX.deepClone(st.autoFilter); sheet.charts = OX.deepClone(st.charts); sheet.freezeRows = st.freezeRows; sheet.freezeCols = st.freezeCols;
+    sheet.tables = OX.deepClone(st.tables || []);
     wb.names = new Map(Array.from(st.names.entries()).map(function (e) { return [e[0], Object.assign({}, e[1])]; }));
     wb._namesVer = (wb._namesVer || 0) + 1;
   }
@@ -642,6 +645,7 @@
       sheet.cells.forEach(function (cell, k) { const i = isRow ? Math.floor(k / 16384) : k % 16384; if (i + count >= max && OX.cellHasContent(cell)) lost = true; });
       if (lost) throw new Error('Cannot shift nonblank cells off of the worksheet.');
     }
+    if (OX.Tables && sheet.tables && sheet.tables.length) OX.Tables.checkShift(sheet, axis, at, count);
     wb.tx(label, function () {
       const before = smallState(wb, sheet);
       const collect = { band: [], maps: [], orig: {} };
@@ -671,9 +675,10 @@
   Ops.deleteCols = function (wb, sheet, at, n) { Ops.shift(wb, sheet, 'col', at, -(n || 1)); };
 
   /** Insert cells shifting right/down, or delete cells shifting left/up, within rect. */
-  Ops.shiftCells = function (wb, sheet, rect, dir) {
+  Ops.shiftCells = function (wb, sheet, rect, dir, label) {
     // dir: 'down' | 'right' (insert) | 'up' | 'left' (delete)
-    Ops.structural(wb, dir === 'down' || dir === 'right' ? 'Insert cells' : 'Delete cells', function () {
+    const tablePlan = OX.Tables && sheet.tables && sheet.tables.length ? OX.Tables.planShiftCells(sheet, rect, dir) : null;
+    Ops.structural(wb, label || (dir === 'down' || dir === 'right' ? 'Insert cells' : 'Delete cells'), function () {
       const h = rect.r2 - rect.r1 + 1, w = rect.c2 - rect.c1 + 1;
       const moved = new Map();
       const keep = new Map();
@@ -714,6 +719,7 @@
           if (res.changed || changed) hs.cells.set(k, Object.assign({}, cell, { f: res.ast, _deps: null, _pass: undefined }));
         });
       });
+      if (tablePlan) tablePlan(wb);
       wb.version++;
     });
   };
@@ -726,7 +732,8 @@
     if (r1 > rect.r2) return;
     const rows = [];
     for (let r = r1; r <= rect.r2; r++) {
-      const vals = keys.map(function (k) { return sheet.getValue(r, k.col); });
+      // keys with `color` sort cells whose fill (by: 'fill') or font color (by: 'font') matches first
+      const vals = keys.map(function (k) { return k.by ? (Ops.cellColor(sheet, r, k.col, k.by) === k.color ? 0 : 1) : sheet.getValue(r, k.col); });
       rows.push({ r: r, vals: vals });
     }
     rows.sort(function (a, b) {
@@ -762,6 +769,12 @@
         if (heights[i] !== sheet.rowHeights.get(dst)) wb.setMapValue(sheet.rowHeights, dst, heights[i]);
       });
     });
+  };
+
+  /** Effective fill or font color of a cell (style + table style; '' if none). */
+  Ops.cellColor = function (sheet, r, c, by) {
+    const st = sheet.displayStyle(r, c);
+    return String((st && (by === 'font' ? st.color : st.fill)) || '').toUpperCase();
   };
 
   // ---------- AutoFilter ----------
@@ -815,17 +828,21 @@
       const lastRow = Math.min(af.r2, Math.max(sheet.usedExtent().r2, af.r1));
       for (let r = af.r1 + 1; r <= lastRow; r++) {
         for (const off in af.filters) {
-          const f = af.filters[off];
-          const c = af.c1 + parseInt(off, 10);
-          const text = Ops.displayText(sheet, r, c);
-          let show = true;
-          if (f.values) show = f.values.indexOf(text) >= 0;
-          if (show && f.cond) show = Ops.testCondition(sheet.getValue(r, c), text, f.cond);
-          if (!show) { hidden.add(r); break; }
+          if (!Ops.testFilter(sheet, r, af.c1 + parseInt(off, 10), af.filters[off], af)) { hidden.add(r); break; }
         }
       }
     }
+    // each table filters its own rows independently
+    if (OX.Tables && sheet.tables && sheet.tables.length) OX.Tables.addHiddenRows(sheet, hidden);
     wb.setProp(sheet, 'filterHidden', hidden);
+  };
+  /** Does row r pass column filter f (values list and/or condition)? Extended by js/core/tables.js. */
+  Ops.testFilter = function (sheet, r, c, f) {
+    const text = Ops.displayText(sheet, r, c);
+    let show = true;
+    if (f.values) show = f.values.indexOf(text) >= 0;
+    if (show && f.cond) show = Ops.testCondition(sheet.getValue(r, c), text, f.cond);
+    return show;
   };
   /** cond: {op: 'gt'|'lt'|'ge'|'le'|'eq'|'ne'|'contains'|'notContains'|'begins'|'ends', v} */
   Ops.testCondition = function (v, text, cond) {

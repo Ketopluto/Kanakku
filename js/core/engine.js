@@ -65,6 +65,7 @@
       this.condFormats = [];
       this.validations = [];
       this.autoFilter = null;
+      this.tables = [];            // Excel tables (ListObjects), see js/core/tables.js
       this.charts = [];
       this.defaultColWidth = 64;
       this.defaultRowHeight = 20;
@@ -204,6 +205,7 @@
   }
   OX.Sheet = Sheet;
   OX.styleLayers = OX.styleLayers || [];
+  OX.txHooks = OX.txHooks || []; // fn(wb, tx): runs before a top-level transaction commits (changes join that undo step)
 
   function cellHasContent(cell) {
     return !!(cell && (cell.f || (cell.v !== null && cell.v !== undefined)));
@@ -253,6 +255,11 @@
     commitTx() {
       const tx = this._tx;
       if (!tx) return;
+      // pre-commit hooks (e.g. table header edits rename columns) run inside the same undo step
+      if (tx.depth === 1 && !tx._hooked && OX.txHooks && OX.txHooks.length && (tx.cells.size || tx.ops.length)) {
+        tx._hooked = true;
+        for (let i = 0; i < OX.txHooks.length; i++) { try { OX.txHooks[i](this, tx); } catch (e) { console.error(e); } }
+      }
       if (--tx.depth > 0) return;
       this._tx = null;
       if (tx.cells.size || tx.ops.length) {
@@ -268,7 +275,7 @@
       }
       this.version++;
       this.recalc(tx);
-      this.emit({ type: 'change', label: tx.label });
+      this.emit({ type: 'change', label: tx.label, tx: tx });
     }
     /** Run fn inside a transaction (undoable unit). */
     tx(label, fn) {
@@ -465,6 +472,7 @@
           return new Ref(sh, n.r1, n.c1, n.r2, n.c2);
         }
         case 'name': return this.evalName(n, ctx);
+        case 'sref': return OX.Tables ? OX.Tables.evalRef(this, n, ctx) : OX.Err.REF;
         case 'arr': {
           const self = this;
           return n.rows.map(function (row) { return row.map(function (x) { return self.eval(x, ctx); }); });
@@ -502,7 +510,7 @@
       }
       const scope = n.sheet ? this.getSheet(n.sheet) : ctx.sheet;
       const def = this.lookupName(n.name, scope);
-      if (!def) return OX.Err.NAME;
+      if (!def) { const tr = !n.sheet && OX.Tables ? OX.Tables.nameRef(this, n.name) : null; return tr || OX.Err.NAME; }
       ctx._nameDepth = (ctx._nameDepth || 0) + 1;
       if (ctx._nameDepth > 50) { ctx._nameDepth--; return OX.Err.NAME; }
       const hostSheet = def.sheet ? this.getSheet(def.sheet) : (ctx.sheet || this.sheets[0]);
@@ -734,8 +742,8 @@
     }
 
     /** Static precedents of a formula: array of {sheet, r1,c1,r2,c2}. */
-    precedents(sheet, cell) {
-      if (cell._deps && cell._depsVer === this.namesVersion) return cell._deps;
+    precedents(sheet, cell, key) {
+      if (cell._deps && cell._depsVer === this.namesVersion && cell._depsKey === key) return cell._deps;
       const out = [];
       const self = this;
       const seenNames = new Set();
@@ -746,12 +754,17 @@
           } else if (n.t === 'name') {
             const def = self.lookupName(n.name, n.sheet ? self.getSheet(n.sheet) : host);
             if (def && !seenNames.has(def)) { seenNames.add(def); visit(def.ast, def.sheet ? self.getSheet(def.sheet) : host); }
+            else if (!def && !n.sheet && OX.Tables) { const tr = OX.Tables.nameRef(self, n.name); if (tr) out.push({ sheetName: null, host: tr.sheet, r1: tr.r1, c1: tr.c1, r2: tr.r2, c2: tr.c2 }); }
+          } else if (n.t === 'sref' && OX.Tables) {
+            const tr = OX.Tables.depRange(self, n, host, key);
+            if (tr) out.push({ sheetName: null, host: tr.sheet, r1: tr.r1, c1: tr.c1, r2: tr.r2, c2: tr.c2 });
           }
         });
       };
       visit(cell.f, sheet);
       cell._deps = out;
       cell._depsVer = this.namesVersion;
+      cell._depsKey = key;
       return out;
     }
 
@@ -785,7 +798,7 @@
     _indexFormula(sh, k, cell, get, volatile) {
       const e = { sheet: sh, key: k, cell: cell };
       if (F.isVolatile(cell.f)) volatile.push(e);
-      const deps = this.precedents(sh, cell);
+      const deps = this.precedents(sh, cell, k);
       for (let i = 0; i < deps.length; i++) {
         const d = deps[i];
         const ts = d.sheetName ? this.getSheet(d.sheetName) : d.host;
@@ -878,7 +891,7 @@
       });
       byCol.forEach(function (m) { m.forEach(function (a) { a.sort(function (x, y) { return x - y; }); }); });
       const pre = function (e) {
-        const deps = self.precedents(e.sheet, e.cell), out = [];
+        const deps = self.precedents(e.sheet, e.cell, e.key), out = [];
         for (let i = 0; i < deps.length; i++) {
           const d = deps[i];
           const sh = d.sheetName ? self.getSheet(d.sheetName) : d.host;
@@ -963,7 +976,7 @@
       });
 
       const precedentFormulas = function (f) {
-        const deps = self.precedents(f.sheet, f.cell);
+        const deps = self.precedents(f.sheet, f.cell, f.key);
         const out = [];
         for (let i = 0; i < deps.length; i++) {
           const d = deps[i];

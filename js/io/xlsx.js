@@ -483,6 +483,133 @@
     return { t: 'str', v: String(v) };
   }
 
+  // ---------- filters & tables ----------
+  const CF_OPS = { eq: 'equal', ne: 'notEqual', gt: 'greaterThan', ge: 'greaterThanOrEqual', lt: 'lessThan', le: 'lessThanOrEqual' };
+  function customFilterXml(cond) {
+    let op = cond.op, v = String(cond.v === undefined || cond.v === null ? '' : cond.v);
+    const wild = function (x) { return x.replace(/[*?~]/g, '~$&'); };
+    if (op === 'contains') { op = 'eq'; v = '*' + wild(v) + '*'; }
+    else if (op === 'notContains') { op = 'ne'; v = '*' + wild(v) + '*'; }
+    else if (op === 'begins') { op = 'eq'; v = wild(v) + '*'; }
+    else if (op === 'ends') { op = 'eq'; v = '*' + wild(v); }
+    else if (op === 'notBegins') { op = 'ne'; v = wild(v) + '*'; }
+    else if (op === 'notEnds') { op = 'ne'; v = '*' + wild(v); }
+    else if (cond.date || /[\/-]/.test(v)) { const p = OX.NumFmt.parseInput(v); if (p && typeof p.value === 'number') v = numStr(p.value); }
+    return '<customFilter' + (op !== 'eq' ? ' operator="' + (CF_OPS[op] || 'equal') + '"' : '') + ' val="' + escA(v) + '"/>';
+  }
+  function filterColumnXml(off, f) {
+    let x = '<filterColumn colId="' + off + '"' + (f.hidden ? ' hiddenButton="1"' : '') + '>';
+    if (Array.isArray(f.values)) {
+      const blank = f.values.some(function (v) { return v === '' || v === null; });
+      x += '<filters' + (blank ? ' blank="1"' : '') + '>';
+      f.values.forEach(function (v) { if (v !== '' && v !== null) x += '<filter val="' + escA(v) + '"/>'; });
+      x += '</filters>';
+    } else if (f.cond || f.cond2) {
+      const cs = [f.cond, f.cond2].filter(function (c) { return c && c.op; });
+      x += '<customFilters' + (cs.length > 1 && f.join !== 'or' ? ' and="1"' : '') + '>' + cs.map(customFilterXml).join('') + '</customFilters>';
+    } else if (f.dyn) x += '<dynamicFilter type="' + escA(f.dyn) + '"/>';
+    else if (f.top) x += '<top10' + (f.top.bottom ? ' top="0"' : '') + (f.top.percent ? ' percent="1"' : '') + ' val="' + (f.top.n || 10) + '"/>';
+    else return '';
+    return x + '</filterColumn>';
+  }
+  function autoFilterXml(rect, filters) {
+    const keys = Object.keys(filters || {}).filter(function (k) { return filters[k]; }).sort(function (a, b) { return a - b; });
+    const body = keys.map(function (k) { return filterColumnXml(k, filters[k]); }).join('');
+    return '<autoFilter ref="' + OX.rangeAddr(rect.r1, rect.c1, rect.r2, rect.c2) + '"' + (body ? '>' + body + '</autoFilter>' : '/>');
+  }
+  function tableXml(wb, sheet, t, id) {
+    const g = t.ref, TB = OX.Tables;
+    let x = XML_HEAD + '<table xmlns="' + NS_MAIN + '" id="' + id + '" name="' + escA(t.name) + '" displayName="' + escA(t.name) + '" ref="' + OX.rangeAddr(g.r1, g.c1, g.r2, g.c2) + '"' +
+      (t.headerRow ? '' : ' headerRowCount="0"') + (t.totalsRow ? ' totalsRowCount="1"' : ' totalsRowShown="0"') + '>';
+    if (t.headerRow && t.showFilterButton !== false) x += autoFilterXml({ r1: g.r1, c1: g.c1, r2: g.r2 - (t.totalsRow ? 1 : 0), c2: g.c2 }, t.filters);
+    x += '<tableColumns count="' + t.columns.length + '">';
+    t.columns.forEach(function (col, i) {
+      x += '<tableColumn id="' + (i + 1) + '" name="' + escA(col.name) + '"';
+      if (t.totalsRow && col.totalsFn) x += ' totalsRowFunction="' + escA(col.totalsFn) + '"';
+      else if (t.totalsRow && col.totalsLabel) x += ' totalsRowLabel="' + escA(col.totalsLabel) + '"';
+      let inner = '';
+      const cf = TB.calcFormulaForFile(wb, sheet, t, i);
+      if (cf) { try { inner += '<calculatedColumnFormula>' + esc(astToXlsx(cf)) + '</calculatedColumnFormula>'; } catch (e) { /* skip */ } }
+      if (t.totalsRow && col.totalsFn === 'custom') {
+        const cell = sheet.getCell(g.r2, g.c1 + i);
+        if (cell && cell.f) { try { inner += '<totalsRowFormula>' + esc(astToXlsx(TB.qualifyForFile(wb, sheet, g.r2, g.c1 + i, cell.f))) + '</totalsRowFormula>'; } catch (e) { /* skip */ } }
+      }
+      x += inner ? '>' + inner + '</tableColumn>' : '/>';
+    });
+    x += '</tableColumns>';
+    if (t.style && t.style !== 'None') {
+      x += '<tableStyleInfo name="' + escA(t.style) + '" showFirstColumn="' + (t.showFirstColumn ? 1 : 0) + '" showLastColumn="' + (t.showLastColumn ? 1 : 0) +
+        '" showRowStripes="' + (t.showBandedRows ? 1 : 0) + '" showColumnStripes="' + (t.showBandedColumns ? 1 : 0) + '"/>';
+    }
+    return x + '</table>';
+  }
+  /** <autoFilter> children -> {colOffset: filter} (values, custom conditions, dynamic, top 10). */
+  function readFilterColumns(afEl) {
+    const filters = {};
+    const unwild = function (s) { return s.replace(/~([*?~])/g, '$1'); };
+    kids(afEl, 'filterColumn').forEach(function (fc) {
+      const off = +at(fc, 'colId') || 0;
+      const fl = kid(fc, 'filters'), cfs = kid(fc, 'customFilters'), dyn = kid(fc, 'dynamicFilter'), top = kid(fc, 'top10');
+      if (fl) {
+        const vals = kids(fl, 'filter').map(function (f) { return at(f, 'val') || ''; });
+        if (truthy(at(fl, 'blank'), false)) vals.push('');
+        filters[off] = { values: vals };
+      } else if (cfs) {
+        const conds = kids(cfs, 'customFilter').map(function (cf) {
+          const opName = at(cf, 'operator') || 'equal';
+          let op = Object.keys(CF_OPS).find(function (k) { return CF_OPS[k] === opName; }) || 'eq';
+          let v = at(cf, 'val') || '';
+          if ((op === 'eq' || op === 'ne') && /[*?]/.test(v.replace(/~./g, ''))) {
+            const m = /^\*(.*)\*$/.exec(v), b = /^([^*]*)\*$/.exec(v), e = /^\*([^*]*)$/.exec(v);
+            if (m && !/(^|[^~])[*?]/.test(m[1])) { op = op === 'eq' ? 'contains' : 'notContains'; v = unwild(m[1]); }
+            else if (b && !/(^|[^~])[?]/.test(b[1])) { op = op === 'eq' ? 'begins' : 'notBegins'; v = unwild(b[1]); }
+            else if (e && !/(^|[^~])[?]/.test(e[1])) { op = op === 'eq' ? 'ends' : 'notEnds'; v = unwild(e[1]); }
+          }
+          return { op: op, v: v };
+        });
+        if (conds.length) filters[off] = { cond: conds[0], cond2: conds[1] || null, join: truthy(at(cfs, 'and'), false) ? 'and' : 'or' };
+      } else if (dyn && at(dyn, 'type')) filters[off] = { dyn: at(dyn, 'type') };
+      else if (top) filters[off] = { top: { n: +at(top, 'val') || 10, bottom: !truthy(at(top, 'top'), true), percent: truthy(at(top, 'percent'), false) } };
+    });
+    return filters;
+  }
+  function readTable(doc, sheet, ctx) {
+    const root = doc && kid(doc, 'table');
+    if (!root) return null;
+    const g = OX.parseRange((at(root, 'ref') || '').replace(/\$/g, ''));
+    if (!g) return null;
+    const name = at(root, 'displayName') || at(root, 'name') || 'Table' + (ctx.tableIds + 1);
+    const t = {
+      id: ++ctx.tableIds, name: name, ref: { r1: g.r1, c1: g.c1, r2: g.r2, c2: g.c2 },
+      headerRow: at(root, 'headerRowCount') !== '0', totalsRow: (+at(root, 'totalsRowCount') || 0) > 0, columns: [],
+      style: null, showBandedRows: true, showBandedColumns: false, showFirstColumn: false, showLastColumn: false, showFilterButton: false, filters: {}
+    };
+    kids(kid(root, 'tableColumns'), 'tableColumn').forEach(function (tc) {
+      const col = { name: unescX(at(tc, 'name') || '') };
+      const fn = at(tc, 'totalsRowFunction');
+      if (fn && fn !== 'none') col.totalsFn = fn;
+      if (at(tc, 'totalsRowLabel')) col.totalsLabel = unescX(at(tc, 'totalsRowLabel'));
+      const cf = kid(tc, 'calculatedColumnFormula');
+      if (cf && cf.t) { try { col.calcFormula = '=' + F().toString(xlsxToAst(cf.t)); } catch (e) { /* ignore */ } }
+      const trf = kid(tc, 'totalsRowFormula');
+      if (trf && trf.t) { try { col.totalsFormula = '=' + F().toString(xlsxToAst(trf.t)); } catch (e) { /* ignore */ } }
+      t.columns.push(col);
+    });
+    while (t.columns.length < g.c2 - g.c1 + 1) t.columns.push({ name: 'Column' + (t.columns.length + 1) });
+    t.columns.length = g.c2 - g.c1 + 1;
+    const afEl = kid(root, 'autoFilter');
+    if (afEl) { t.showFilterButton = true; t.filters = readFilterColumns(afEl); }
+    const si = kid(root, 'tableStyleInfo');
+    if (si) {
+      t.style = at(si, 'name') || 'None';
+      t.showBandedRows = truthy(at(si, 'showRowStripes'), false);
+      t.showBandedColumns = truthy(at(si, 'showColumnStripes'), false);
+      t.showFirstColumn = truthy(at(si, 'showFirstColumn'), false);
+      t.showLastColumn = truthy(at(si, 'showLastColumn'), false);
+    } else t.style = 'None';
+    return t;
+  }
+
   function writeSheet(wb, sheet, si, ctx) {
     const st = ctx.styles;
     const parts = OX.Utf8.builder();
@@ -574,7 +701,8 @@
         const sAttr = s ? ' s="' + s + '"' : '';
         if (cell && cell.f) {
           let ftext;
-          try { ftext = astToXlsx(cell.f); } catch (e) { ftext = F().toString(cell.f); }
+          const fast = OX.Tables && sheet.tables && sheet.tables.length ? OX.Tables.qualifyForFile(wb, sheet, r, c, cell.f) : cell.f;
+          try { ftext = astToXlsx(fast); } catch (e) { ftext = F().toString(fast); }
           const val = cell.arr ? cell.arr[0][0] : cell.val;
           const cv = cellValueXml(val, null);
           let fx;
@@ -602,21 +730,7 @@
     // autofilter
     if (sheet.autoFilter) {
       const af = sheet.autoFilter;
-      let x = '<autoFilter ref="' + OX.rangeAddr(af.r1, af.c1, af.r2, af.c2) + '"';
-      const fcols = af.filters ? Object.keys(af.filters).filter(function (k) { return af.filters[k] && Array.isArray(af.filters[k].values); }) : [];
-      if (!fcols.length) x += '/>';
-      else {
-        x += '>';
-        fcols.sort(function (a, b) { return a - b; }).forEach(function (k) {
-          const vals = af.filters[k].values;
-          const blank = vals.some(function (v) { return v === '' || v === null; });
-          x += '<filterColumn colId="' + k + '"><filters' + (blank ? ' blank="1"' : '') + '>';
-          vals.forEach(function (v) { if (v !== '' && v !== null) x += '<filter val="' + escA(v) + '"/>'; });
-          x += '</filters></filterColumn>';
-        });
-        x += '</autoFilter>';
-      }
-      parts.push(x);
+      parts.push(autoFilterXml(af, af.filters));
     }
     if (sheet.merges.length) {
       parts.push('<mergeCells count="' + sheet.merges.length + '">' + sheet.merges.map(function (m) {
@@ -673,6 +787,18 @@
       ctx.files.push({ name: 'xl/drawings/vmlDrawing' + n + '.vml', data: vmlXml(notes, n) });
       ctx.overrides.push(['/xl/comments' + n + '.xml', CT + 'comments+xml']);
       ctx.hasVml = true;
+    }
+    // tables (ListObjects): tableParts is the last element before extLst
+    if (sheet.tables && sheet.tables.length) {
+      const ids = sheet.tables.map(function (t) {
+        const n = ctx.tableSeq = (ctx.tableSeq || 0) + 1;
+        const id = 'rIdTbl' + n;
+        rels.push({ id: id, type: REL + 'table', target: '../tables/table' + n + '.xml' });
+        ctx.files.push({ name: 'xl/tables/table' + n + '.xml', data: tableXml(wb, sheet, t, n) });
+        ctx.overrides.push(['/xl/tables/table' + n + '.xml', CT + 'table+xml']);
+        return id;
+      });
+      parts.push('<tableParts count="' + ids.length + '">' + ids.map(function (id) { return '<tablePart r:id="' + id + '"/>'; }).join('') + '</tableParts>');
     }
     parts.push('</worksheet>');
     return { data: parts.toBytes(), rels: rels };
@@ -1222,14 +1348,7 @@
     if (afEl && at(afEl, 'ref')) {
       const r = OX.parseRange(at(afEl, 'ref').replace(/\$/g, ''));
       if (r) {
-        const filters = {};
-        kids(afEl, 'filterColumn').forEach(function (fc) {
-          const fl = kid(fc, 'filters');
-          if (!fl) return;
-          const vals = kids(fl, 'filter').map(function (f) { return at(f, 'val') || ''; });
-          if (truthy(at(fl, 'blank'), false)) vals.push('');
-          filters[+at(fc, 'colId') || 0] = { values: vals };
-        });
+        const filters = readFilterColumns(afEl);
         sheet.autoFilter = { r1: r.r1, c1: r.c1, r2: r.r2, c2: r.c2, filters: filters };
       }
     }
@@ -1298,6 +1417,29 @@
     });
     // comments (legacy notes; threaded comments preferred when present)
     const rels = pkg.rels(part);
+    // tables (ListObjects)
+    rels.filter(function (r) { return /\/table$/i.test(r.type); }).forEach(function (rel) {
+      let t = null;
+      try { t = readTable(pkg.xml(rel.target), sheet, ctx); } catch (e) { ctx.warn('Skipped table ' + rel.target + ': ' + e.message); }
+      if (!t) return;
+      if (OX.Tables && OX.Tables.byName(wb, t.name)) { ctx.warn('Duplicate table name ' + t.name + ' renamed'); t.name = OX.Tables.uniqueName(wb); }
+      if (t.headerRow) {
+        // header cells are authoritative (Excel repairs files whose tableColumn names disagree with them)
+        t.columns.forEach(function (col, i) {
+          const v = sheet.getValue(t.ref.r1, t.ref.c1 + i);
+          const txt = v === null || v === undefined ? '' : String(v instanceof OX.FormulaError ? v.code : v).trim();
+          if (txt && txt !== col.name && !t.columns.some(function (o, j) { return j !== i && o.name.toLowerCase() === txt.toLowerCase(); })) col.name = txt;
+          if (!txt) sheet.cells.set(t.ref.r1 * 16384 + t.ref.c1 + i, Object.assign({}, sheet.cells.get(t.ref.r1 * 16384 + t.ref.c1 + i) || {}, { v: col.name }));
+        });
+      }
+      sheet.tables.push(t);
+      if (OX.Tables) OX.Tables.unqualifyOwn(sheet, t);
+      if (Object.keys(t.filters).length) {
+        // rows hidden inside a filtered table are filter results, not manually hidden rows
+        const d1 = t.ref.r1 + (t.headerRow ? 1 : 0), d2 = t.ref.r2 - (t.totalsRow ? 1 : 0);
+        for (let r = d1; r <= d2; r++) if (sheet.hiddenRows.has(r)) { sheet.hiddenRows.delete(r); sheet.filterHidden.add(r); }
+      }
+    });
     const notes = {};
     rels.filter(function (r) { return /\/comments$/i.test(r.type); }).forEach(function (rel) {
       const cd = pkg.xml(rel.target);
@@ -1403,6 +1545,7 @@
     const dateCache = new Map();
     const ctx = {
       styles: styles, sst: sst, theme: theme, warn: warn, date1904: wbPr ? truthy(at(wbPr, 'date1904'), false) : false,
+      tableIds: 0,
       isDate: function (nf) { // date formats that include a calendar part (pure time formats are epoch independent)
         let r = dateCache.get(nf);
         if (r === undefined) { r = OX.NumFmt.isDateFormat(nf) && /[dy]|m{3,}/i.test(nf.replace(/"[^"]*"|\[[^\]]*\]|\\./g, '')); dateCache.set(nf, r); }
