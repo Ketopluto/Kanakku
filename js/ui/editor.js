@@ -83,6 +83,7 @@
       ta.textDecoration = st.u ? 'underline' : (st.st ? 'line-through' : 'none');
       ta.textAlign = st.ha === 'center' ? 'center' : st.ha === 'right' ? 'right' : 'left';
       ta.whiteSpace = st.wrap ? 'pre-wrap' : 'pre';
+      if (OX.events) OX.events.emit('editor', this); // e.g. syntax-highlight overlay re-aligns
     }
 
     autosize() {
@@ -99,6 +100,7 @@
       ta.style.width = Math.max(base.w - 1, Math.min(maxW, st.wrap ? base.w - 1 : w + 8)) + 'px';
       ta.style.height = 'auto';
       ta.style.height = Math.max(base.h - 1, ta.scrollHeight) + 'px';
+      if (OX.events) OX.events.emit('editor', this);
     }
 
     isFormula() { return this.text[0] === '=' || ((this.text[0] === '+' || this.text[0] === '-') && this.text.length > 1 && !OX.isNumericString(this.text)); }
@@ -352,6 +354,7 @@
       this.app.onEditEnd && this.app.onEditEnd();
       this.app.focusGrid();
       grid.requestRender();
+      if (OX.events) OX.events.emit('editor', this);
     }
 
     bind() {

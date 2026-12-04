@@ -379,13 +379,14 @@
             { label: 'Statistical', menu: function () { return fnCategoryMenu(app, 'Statistical'); } },
             { label: 'Information', menu: function () { return fnCategoryMenu(app, 'Information'); } },
             { label: 'Engineering', menu: function () { return fnCategoryMenu(app, 'Engineering'); } }
-          ] }
+          ] },
+          { stack: [{ label: 'More Functions', menu: function () { return ['Database', 'Compatibility', 'Web'].map(function (cat) { return { label: cat, submenu: fnCategoryMenu(app, cat) }; }); } }] }
         ] },
         { label: 'Defined Names', items: [
           { big: true, icon: 'name', label: 'Name Manager', cmd: 'nameManager' },
           { big: true, icon: 'name', label: 'Define Name', cmd: 'defineName' }
         ] },
-        { label: 'Formula Auditing', items: [{ big: true, icon: 'fx', label: 'Show Formulas', cmd: 'showFormulas', active: function () { return app.grid.showFormulas; } }] },
+        // Formula Auditing group: added by js/ui/audit.js via OX.Ribbon.addGroup
         { label: 'Calculation', items: [
           { big: true, icon: 'calc', label: 'Options', menu: function () { return [
             { label: 'Automatic', checked: app.wb.calcMode !== 'manual', action: c('calcAuto') },
