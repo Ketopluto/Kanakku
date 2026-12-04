@@ -68,6 +68,12 @@ with Chrome(os.path.join(root, 'index.html'), port=9381) as c:
     c.key("F5", "F5", 1, None, 116); time.sleep(0.3)   # Alt+F5 = Refresh
     check("refresh picks up source edit", vals()[2], ["East", 1300, 200, 1500])
 
+    # ---------- structural edits that would shift the pivot are blocked ----------
+    c.ev("OX.app.grid.selectRect({r1:0,c1:0,r2:0,c2:OX.MAX_COLS-1}); OX.app.cmd('deleteRows'); 1"); time.sleep(0.1)
+    check("delete row above pivot blocked", c.ev("!!document.querySelector('.dialog') && /move part of a PivotTable/.test(document.querySelector('.dialog').textContent)"), True)
+    c.ev("document.querySelector('.dialog .btn.primary').click(); 1")
+    check("pivot unchanged after blocked delete", vals()[2], ["East", 1300, 200, 1500])
+
     # ---------- drill-down by double-clicking a value ----------
     x, y = cell_xy(c, 4, 1)
     nsheets = c.ev("OX.app.wb.sheets.length")
@@ -83,6 +89,15 @@ with Chrome(os.path.join(root, 'index.html'), port=9381) as c:
     check("pivot chart data", first(), 1300)
     c.ev("(function(){const a=OX.app; const s1=a.wb.getSheet('Sheet1'); a.wb.tx('edit', () => a.wb.setInput(s1, 1, 2, '100')); a.grid.select(4,1); a.cmd('pivot.refresh'); return 1;})()"); time.sleep(0.2)
     check("pivot chart updates on refresh", first(), 400)
+
+    # ---------- native (.osheet) round trip keeps live pivots and pivot charts ----------
+    c.ev(f"""(function(){{const a=OX.app, j=OX.Native.serialize(a.wb); a.setWorkbook(OX.Native.deserialize(j));
+      a.activateSheet(a.wb.sheets.indexOf(a.wb.getSheet('{pv_sheet}'))); a.grid.select(4,1); return 1;}})()"""); time.sleep(0.2)
+    check("round trip keeps pivot", c.ev("OX.app.sheet.pivots.length === 1 && OX.app.sheet.pivots[0].out.r1 === 2"), True)
+    check("round trip pivot style", c.ev("!!(OX.app.sheet.displayStyle(3,0) || {}).b"), True)
+    c.ev("OX.app.cmd('pivot.refresh'); 1"); time.sleep(0.2)
+    check("refresh after round trip", vals()[2], ["East", 400, 200, 600])
+    check("pivot chart after round trip", first(), 400)
 
     # ---------- charts ----------
     c.ev("OX.app.activateSheet(OX.app.wb.sheets.indexOf(OX.app.wb.getSheet('Sheet1'))); OX.app.grid.selectRect(OX.parseRange('A1:A7')); OX.app.grid.selectRect(OX.parseRange('A1:C7')); OX.app.focusGrid(); 1")

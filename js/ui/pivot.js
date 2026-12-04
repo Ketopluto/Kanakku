@@ -303,16 +303,21 @@
     const origRun = OX.Commands.run;
     OX.Commands.run = function (a, id, arg) {
       if (GUARDED.indexOf(id) >= 0 && a === app) {
-        let rects = a.sel.ranges.map(function (r) { return OX.Ops.isFullCols(r) || OX.Ops.isFullRows(r) ? r : r; });
-        if (id === 'insertRows' || id === 'deleteRows') rects = rects.map(function (r) { return { r1: r.r1, c1: 0, r2: id === 'insertRows' ? OX.MAX_ROWS - 1 : r.r2, c2: OX.MAX_COLS - 1 }; });
-        if (id === 'insertCols' || id === 'deleteCols') rects = rects.map(function (r) { return { r1: 0, c1: r.c1, r2: OX.MAX_ROWS - 1, c2: id === 'insertCols' ? OX.MAX_COLS - 1 : r.c2 }; });
+        // structural edits that would shift a PivotTable (rows/columns at or before it, shifted cells in its band)
+        // are blocked: the pivot's position isn't tracked through shifts yet
+        const MR = OX.MAX_ROWS - 1, MC = OX.MAX_COLS - 1;
+        const structural = /^(insert|delete)(Rows|Cols|Dialog)$/.test(id);
+        let rects = a.sel.ranges;
+        if (id === 'insertRows' || id === 'deleteRows') rects = rects.map(function (r) { return { r1: r.r1, c1: 0, r2: MR, c2: MC }; });
+        if (id === 'insertCols' || id === 'deleteCols') rects = rects.map(function (r) { return { r1: 0, c1: r.c1, r2: MR, c2: MC }; });
+        if (id === 'insertDialog' || id === 'deleteDialog') rects = rects.reduce(function (acc, r) { return acc.concat([{ r1: r.r1, c1: r.c1, r2: r.r2, c2: MC }, { r1: r.r1, c1: r.c1, r2: MR, c2: r.c2 }]); }, []);
         const p = touchesPivot(a, rects);
         if (p) {
           const o = p.out, r = a.range;
           // selecting the whole PivotTable and pressing Delete clears it, like Excel
           if ((id === 'clearContents' || id === 'clearAll') && a.sel.ranges.length === 1 && r.r1 <= o.r1 && r.c1 <= o.c1 && r.r2 >= o.r2 && r.c2 >= o.c2) { removePivot(a, a.sheet, p); return; }
-          if (id === 'insertRows' || id === 'insertCols') { if (!(id === 'insertRows' ? r.r1 > o.r2 : r.c1 > o.c2)) { a.alert('That would move part of a PivotTable. Move the PivotTable first (PivotTable Analyze › Move PivotTable).', 'PivotTable'); return; } }
-          else { blocked(a); return; }
+          if (structural) { if (!document.querySelector('.dialog-backdrop')) a.alert('That would move part of a PivotTable (' + p.name + '). Move the PivotTable first (PivotTable Analyze › Move PivotTable), or make the change below or to the right of it.', 'PivotTable'); return; }
+          blocked(a); return;
         }
       }
       if ((id === 'sortAsc' || id === 'sortDesc') && a === app) {
@@ -326,6 +331,12 @@
       app.doPaste = function () {
         const r = app.range;
         if (touchesPivot(app, [r])) { blocked(app); return; }
+        // cutting out of a PivotTable would clear part of it
+        const clip = app.clip;
+        if (clip && clip.cut && clip.rect) {
+          const src = app.wb.sheetById ? app.wb.sheetById(clip.sheetId) : null;
+          if (src && pivotsOf(src).some(function (pv) { const o = pv.out; return o && !pv.placeholder && !(clip.rect.r2 < o.r1 || clip.rect.r1 > o.r2 || clip.rect.c2 < o.c1 || clip.rect.c1 > o.c2); })) { blocked(app); return; }
+        }
         return origPaste.apply(this, arguments);
       };
     }

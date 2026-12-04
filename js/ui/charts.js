@@ -447,6 +447,8 @@
 
   /** Draw a chart into a 2D context of logical size W x H. */
   OX.drawChart = function (ctx, ch, data, W, H) {
+    // older chart objects kept options under `opts` ({stacked, colors})
+    if (ch.opts && !ch.subtype) ch = Object.assign({}, ch, { subtype: ch.opts.stacked ? 'stacked' : (ch.opts.percent ? 'percent' : undefined), colors: ch.colors || ch.opts.colors });
     const font = '-apple-system, "Segoe UI", system-ui, Helvetica, Arial, sans-serif';
     const S = STYLES[ch.style] || STYLES.style1;
     const type = ch.type === 'histogram' ? 'histogram' : ch.type;
