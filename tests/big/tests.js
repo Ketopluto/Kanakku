@@ -196,6 +196,13 @@
       const want = refSort(src, keys);
       eq(got, want, 'merged-run sort ' + JSON.stringify(keys));
       src = got;
+      // small windows on a permuted table use point reads; must agree with the bulk path
+      let mism = 0;
+      for (const st of [0, 777, 51234, 149980]) {
+        const w = (await bt.getRows(st, 20)).values;
+        for (let i = 0; i < w.length; i++) if (JSON.stringify(w[i]) !== JSON.stringify(got[st + i])) mism++;
+      }
+      eq(mism, 0, 'sparse getRows agrees with bulk read');
     }
     await store.config({ sortBudgetMB: 384 });
     await store.deleteTable(bi.id);

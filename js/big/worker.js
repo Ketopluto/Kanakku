@@ -176,13 +176,16 @@
       this.P = PR * es;          // page bytes
       this.SB = SUBR * es;       // sub-block bytes
       this.npages = 0;
+      this.pages = new Map();    // page index -> Page
+      this.lastIdx = -1; this.lastPage = null;
       this.dead = false;
     }
   }
   async function openCFile(dir, name, es) { return new CFile(await backend.open(dir, name), es, dir, name); }
 
-  const cache = { budget: 256 * 1048576, used: 0, map: new Map(), hits: 0, misses: 0 };
-  function pageKey(f, idx) { return f.uid * 16777216 + idx; }
+  // All cached pages in insertion order; eviction is second-chance (clock): a page touched since it was
+  // last considered gets moved to the back once instead of being evicted. Hits cost one Map lookup.
+  const cache = { budget: 256 * 1048576, used: 0, set: new Set(), hits: 0, misses: 0 };
 
   class Page {
     constructor(f, idx) {
@@ -195,30 +198,41 @@
   }
 
   function getPage(f, idx) {
-    const k = pageKey(f, idx);
-    let p = cache.map.get(k);
+    if (idx === f.lastIdx) { const q = f.lastPage; q.ref = 1; return q; }
+    let p = f.pages.get(idx);
     if (p) {
       cache.hits++;
-      if (cache.map.size > 8) { cache.map.delete(k); cache.map.set(k, p); }
+      p.ref = 1;
+      f.lastIdx = idx; f.lastPage = p;
       return p;
     }
     cache.misses++;
     p = new Page(f, idx);
-    cache.map.set(k, p);
+    p.ref = 0;
+    f.pages.set(idx, p);
+    cache.set.add(p);
     cache.used += f.P;
     f.npages++;
-    if (cache.used > cache.budget) evict();
+    f.lastIdx = idx; f.lastPage = p;
+    if (cache.used > cache.budget) evict(p);
     return p;
   }
-  function evict() {
-    const it = cache.map.entries();
-    while (cache.used > cache.budget && cache.map.size > 1) {
-      const e = it.next().value;
-      const p = e[1];
+  function unlinkPage(p) {
+    const f = p.f;
+    f.pages.delete(p.idx);
+    cache.set.delete(p);
+    cache.used -= f.P;
+    f.npages--;
+    if (f.lastPage === p) { f.lastIdx = -1; f.lastPage = null; }
+  }
+  function evict(keep) {
+    let guard = cache.set.size * 2 + 2;
+    for (const p of cache.set) {
+      if (cache.used <= cache.budget || cache.set.size <= 1 || guard-- <= 0) break;
+      if (p === keep) continue;
+      if (p.ref) { p.ref = 0; cache.set.delete(p); cache.set.add(p); continue; }
       writeBack(p);
-      cache.map.delete(e[0]);
-      cache.used -= p.f.P;
-      p.f.npages--;
+      unlinkPage(p);
     }
   }
   function readInto(f, u8, off) {
@@ -269,22 +283,22 @@
     p.dirty = 0;
   }
   function flushFile(f) {
-    if (f.npages) cache.map.forEach(function (p) { if (p.f === f && p.dirty) writeBack(p); });
+    if (f.npages) f.pages.forEach(function (p) { if (p.dirty) writeBack(p); });
     if (f.wrote) { f.h.flush(); f.wrote = false; }
   }
   function dropFile(f) {
     f.dead = true;
     if (!f.npages) return;
-    cache.map.forEach(function (p, k) { if (p.f === f) { cache.map.delete(k); cache.used -= f.P; } });
-    f.npages = 0;
+
+    Array.from(f.pages.values()).forEach(unlinkPage);
   }
   /** Bring every cached page of f (overlapping entries [e0, e1)) back to disk and out of the cache. */
   function uncache(f, e0, e1) {
     if (!f.npages) return;
     const p0 = Math.floor(e0 / PR), p1 = Math.floor((e1 - 1) / PR);
     for (let i = p0; i <= p1; i++) {
-      const k = pageKey(f, i), p = cache.map.get(k);
-      if (p) { writeBack(p); cache.map.delete(k); cache.used -= f.P; f.npages--; }
+      const p = f.pages.get(i);
+      if (p) { writeBack(p); unlinkPage(p); }
     }
   }
 
@@ -342,7 +356,7 @@
     let e = e0, o = 0;
     while (e < end) {
       const pi = Math.floor(e / PR), pe = Math.min(end, (pi + 1) * PR), cnt = pe - e;
-      const p = f.npages ? cache.map.get(pageKey(f, pi)) : undefined;
+      const p = f.npages ? f.pages.get(pi) : undefined;
       if (p) {
         const a = e - pi * PR, b = pe - pi * PR;
         loadSubs(p, a >>> 12, (b - 1) >>> 12);
@@ -798,6 +812,15 @@
     }
   }
 
+  // serial of Jan 1 and leap flag per year (for the ISO-date fast path); matches OX.dateToSerial for y >= 1901
+  const MDAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  const MOFF = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+  const yearCache = new Map();
+  function yearSerial(y) {
+    let r = yearCache.get(y);
+    if (!r) { const leap = OX.isLeapYear(y) ? 1 : 0; r = [OX.dateToSerial(y, 1, 1), leap]; yearCache.set(y, r); }
+    return r;
+  }
   function fnv(b, s, e) {
     let h = 2166136261;
     for (let k = s; k < e; k++) { h ^= b[k]; h = Math.imul(h, 16777619); }
@@ -810,25 +833,35 @@
       this.col = col; this.cf = cf;
       this.tags = new Uint8Array(PR); this.vals = new Float64Array(PR);
       this.hb = new Uint8Array(65536); this.hn = 0; this.hstart = col.heap || 0;
-      this.dict = new Map(); this.dOff = []; this.dA = []; this.arena = new Uint8Array(1 << 20); this.an = 0;
+      // dedup dictionary: open addressing on the FNV hash; slots hold entry index + 1
+      this.slots = new Int32Array(1 << 17); this.dHash = new Uint32Array(65536); this.dOff = new Float64Array(65536);
+      this.dA = new Int32Array(65536); this.dn = 0; this.arena = new Uint8Array(1 << 20); this.an = 0;
       this.fmts = new Map(); this.nums = 0;
       this.mask = 0;
     }
     heapFlush() {
       if (this.hn) { writeRange(this.cf.h, this.hstart, this.hb.subarray(0, this.hn)); this.hstart += this.hn; this.hn = 0; }
     }
-    /** Store bytes b[s..e) as text; returns heap offset (deduplicated for short repeated values). */
-    text(b, s, e) {
+    /** Store bytes b[s..e) as text; returns heap offset (deduplicated for short repeated values).
+     * h is the FNV-1a hash of the bytes, or -1 to compute it here. */
+    text(b, s, e, h) {
       const len = e - s;
-      let h = 0, di;
+      let slot = -1;
       if (len <= 48) {
-        h = fnv(b, s, e);
-        di = this.dict.get(h);
-        if (di !== undefined) {
-          const a = this.dA[di];
-          let same = this.arena[a] === len;
-          for (let k = 0; same && k < len; k++) if (this.arena[a + 1 + k] !== b[s + k]) same = false;
-          if (same) return this.dOff[di];
+        if (h < 0) h = fnv(b, s, e);
+        const slots = this.slots, mask = slots.length - 1;
+        let i = h & mask;
+        for (;;) {
+          const x = slots[i];
+          if (x === 0) { slot = i; break; }
+          const di = x - 1;
+          if (this.dHash[di] === h) {
+            const a = this.dA[di], ar = this.arena;
+            let same = ar[a] === len;
+            for (let k = 0; same && k < len; k++) if (ar[a + 1 + k] !== b[s + k]) same = false;
+            if (same) return this.dOff[di];
+          }
+          i = (i + 1) & mask;
         }
       }
       const need = 4 + len;
@@ -843,10 +876,14 @@
       o += 4;
       if (len < 32) { for (let k = s; k < e; k++) hb[o++] = b[k]; } else { hb.set(b.subarray(s, e), o); o += len; }
       this.hn = o;
-      if (len <= 48 && di === undefined && this.dOff.length < 65536 && this.an + len + 1 <= this.arena.length) {
-        this.dict.set(h, this.dOff.length);
-        this.dOff.push(off); this.dA.push(this.an);
-        this.arena[this.an] = len; this.arena.set(b.subarray(s, e), this.an + 1); this.an += len + 1;
+      if (slot >= 0 && this.dn < 65536 && this.an + len + 1 <= this.arena.length) {
+        const di = this.dn++;
+        this.slots[slot] = di + 1;
+        this.dHash[di] = h; this.dOff[di] = off; this.dA[di] = this.an;
+        const ar = this.arena;
+        ar[this.an] = len;
+        for (let k = 0; k < len; k++) ar[this.an + 1 + k] = b[s + k];
+        this.an += len + 1;
       }
       return off;
     }
@@ -915,18 +952,21 @@
             if (c < 0 || c > 9) { good = false; break; }
             if (q < 4) y = y * 10 + c; else if (q < 7) mo = mo * 10 + c; else d = d * 10 + c;
           }
-          if (good && mo >= 1 && mo <= 12 && d >= 1 && y >= 1900 && y <= 9999 && d <= OX.daysInMonth(y, mo)) {
-            w.num(i, OX.dateToSerial(y, mo, d), 'm/d/yyyy');
-            return;
+          if (good && mo >= 1 && mo <= 12 && d >= 1 && y >= 1900 && y <= 9999) {
+            const ys = yearSerial(y), leap = ys[1];
+            if (d <= (mo === 2 ? 28 + leap : MDAYS[mo - 1])) {
+              w.num(i, ys[0] + MOFF[mo - 1] + (mo > 2 ? leap : 0) + d - 1, 'm/d/yyyy');
+              return;
+            }
           }
         }
         // anything parseInput could turn into a non-text value contains a digit or is TRUE/FALSE/#ERR/'...
-        let need = false;
+        let need = false, h = 2166136261;
         const c0 = b[s];
         if (c0 === 39 || c0 === 35 || c0 === 32 || c0 === 9 || b[e - 1] === 32 || ((c0 | 32) === 116 || (c0 | 32) === 102) && e - s <= 5) need = true;
-        else for (let q = s; q < e; q++) { const c = b[q]; if (c >= 48 && c <= 57) { need = true; break; } }
+        else for (let q = s; q < e; q++) { const c = b[q]; if (c >= 48 && c <= 57) { need = true; break; } h = Math.imul(h ^ c, 16777619); }
         if (!need) {
-          w.tags[i] = T_TEXT; w.vals[i] = w.text(b, s, e); w.mask |= 4;
+          w.tags[i] = T_TEXT; w.vals[i] = w.text(b, s, e, h >>> 0); w.mask |= 4;
           return;
         }
       }
@@ -946,7 +986,7 @@
       const sv = String(v);
       let bs, be, bb;
       if (fl === 0 && !p.text && sv === str) { bb = b; bs = s; be = e; } else { bb = enc.encode(sv); bs = 0; be = bb.length; }
-      w.tags[i] = T_TEXT; w.vals[i] = w.text(bb, bs, be); w.mask |= 4;
+      w.tags[i] = T_TEXT; w.vals[i] = w.text(bb, bs, be, -1); w.mask |= 4;
     }
 
     function onRecord(b, nf) {
@@ -1067,6 +1107,95 @@
   // ---------------------------------------------------------------------------------------------
   // getRows / setCells
   // ---------------------------------------------------------------------------------------------
+  // ---- scattered access: point reads that don't allocate pages, and a sorted windowed gather ----
+  const ptBuf = new Uint8Array(256), ptF = new Float64Array(1), ptF8 = new Uint8Array(ptF.buffer);
+  function cachedSub(f, i) {
+    const pg = f.npages ? f.pages.get(i >>> 16) : undefined;
+    return pg && (pg.loaded & (1 << ((i >>> 12) & 15))) ? pg : null;
+  }
+  function ptTag(f, i) {
+    const pg = cachedSub(f, i);
+    if (pg) return pg.buf[i & 65535];
+    if (i >= f.size) return 0;
+    readInto(f, ptBuf.subarray(0, 1), i);
+    return ptBuf[0];
+  }
+  function ptF64(f, i) {
+    const pg = cachedSub(f, i);
+    if (pg) return pg.f64[i & 65535];
+    readInto(f, ptF8, i * 8);
+    return ptF[0];
+  }
+  function ptText(c, off) {
+    const memo = c.memo;
+    let s = memo.get(off);
+    if (s !== undefined) return s;
+    const pi = Math.floor(off / PR);
+    if (c.h.npages && (c.h.pages.get(pi) || c.h.pages.get(pi + 1))) return textOf(c, off);
+    readInto(c.h, ptBuf, off);
+    const len = (ptBuf[0] | (ptBuf[1] << 8) | (ptBuf[2] << 16) | (ptBuf[3] << 24)) >>> 0;
+    if (len + 4 <= ptBuf.length) s = utf8(ptBuf, 4, 4 + len);
+    else { if (c.h.npages) return textOf(c, off); const b = new Uint8Array(len); readInto(c.h, b, off + 4); s = utf8(b, 0, len); }
+    if (memo.size >= 65536) memo.clear();
+    memo.set(off, s);
+    return s;
+  }
+  /** Sort indices 0..n-1 by phys[i] (two 16-bit radix passes). */
+  function orderByPhys(phys, n) {
+    let a = new Uint32Array(n), b = new Uint32Array(n);
+    for (let i = 0; i < n; i++) a[i] = i;
+    const cnt = new Uint32Array(65536);
+    for (let sh = 0; sh <= 16; sh += 16) {
+      cnt.fill(0);
+      for (let i = 0; i < n; i++) cnt[(phys[a[i]] >>> sh) & 0xFFFF]++;
+      let sum = 0;
+      for (let d = 0; d < 65536; d++) { const c = cnt[d]; cnt[d] = sum; sum += c; }
+      for (let i = 0; i < n; i++) { const x = a[i]; b[cnt[(phys[x] >>> sh) & 0xFFFF]++] = x; }
+      const t = a; a = b; b = t;
+    }
+    return a;
+  }
+  /** Values of physical rows phys[0..n) for one column, read in physical order through 64K-entry windows. */
+  function gather(cf, phys, n, ord, wantText) {
+    const t = new Uint8Array(n), v = new Float64Array(n);
+    const W = PR;
+    const tb = new Uint8Array(W), vb = new Float64Array(W), vb8 = new Uint8Array(vb.buffer);
+    let ws = 0, we = 0, s = null;
+    for (let k = 0; k < n; k++) {
+      const i = ord[k], p = phys[i];
+      if (p >= we || p < ws) { ws = p; we = p + W; readRange(cf.t, ws, W, tb); readRange(cf.v, ws, W, vb8); }
+      t[i] = tb[p - ws]; v[i] = vb[p - ws];
+    }
+    if (wantText) {
+      // heap offsets mostly increase with the physical row (appended on import); repeats hit the memo
+      const HW = 1 << 20;
+      let hb = new Uint8Array(HW), hs = 0, he = 0;
+      const memo = new Map();
+      for (let k = 0; k < n; k++) {
+        const i = ord[k];
+        if (t[i] !== T_TEXT) continue;
+        const off = v[i];
+        let str = memo.get(off);
+        if (str === undefined) {
+          if (!(off >= hs && off + 4 <= he)) { hs = off; he = Math.min(off + hb.length, Math.max(cf.h.size, off + 4)); readRange(cf.h, hs, hb.length, hb); he = hs + hb.length; }
+          let o = off - hs;
+          let len = (hb[o] | (hb[o + 1] << 8) | (hb[o + 2] << 16) | (hb[o + 3] << 24)) >>> 0;
+          if (o + 4 + len > hb.length) {
+            if (4 + len > hb.length) hb = new Uint8Array(4 + len);
+            hs = off; readRange(cf.h, hs, hb.length, hb); he = hs + hb.length; o = 0;
+            len = (hb[0] | (hb[1] << 8) | (hb[2] << 16) | (hb[3] << 24)) >>> 0;
+          }
+          str = utf8(hb, o + 4, o + 4 + len);
+          if (memo.size > 65536) memo.clear();
+          memo.set(off, str);
+        }
+        if (!s) s = new Array(n);
+        s[i] = str;
+      }
+    }
+    return { t: t, v: v, s: s };
+  }
+
   function opGetRows(T, a) {
     const m = T.meta;
     const total = displayRows(m);
@@ -1077,6 +1206,10 @@
     const col0 = Math.max(0, a.col0 === undefined || a.col0 === null ? 0 : a.col0);
     const col1 = Math.min(ncols - 1, a.col1 === undefined || a.col1 === null ? ncols - 1 : a.col1);
     const phys = mapRows(T, row0, count, new Uint32Array(count));
+    // scattered rows (sorted/filtered views): point reads instead of pulling whole sub-blocks into the cache
+    const subs = new Set();
+    for (let i = 0; i < count; i++) subs.add(phys[i] >>> 12);
+    const sparse = subs.size * 8 > count;
     const cols = [], transfer = [];
     for (let j = col0; j <= col1; j++) {
       const c = T.cf.get(m.cols[j].sid);
@@ -1084,11 +1217,11 @@
       let s = null;
       for (let i = 0; i < count; i++) {
         const p = phys[i];
-        const tag = tagAt(c.t, p);
+        const tag = sparse ? ptTag(c.t, p) : tagAt(c.t, p);
         t[i] = tag;
         if (tag === T_BLANK) continue;
-        const x = f64At(c.v, p);
-        if (tag === T_TEXT) { if (!s) s = []; s[i] = textOf(c, x); } else v[i] = x;
+        const x = sparse ? ptF64(c.v, p) : f64At(c.v, p);
+        if (tag === T_TEXT) { if (!s) s = []; s[i] = sparse ? ptText(c, x) : textOf(c, x); } else v[i] = x;
       }
       cols.push({ t: t, v: v, s: s });
       transfer.push(t.buffer, v.buffer);
@@ -1172,8 +1305,9 @@
       if (hasOrder ? pos !== 0xFFFFFFFF : p < nTotal) { take[i] = 1; posArr[i] = pos; }
     }
     const tags = new Uint8Array(PR), vals = new Float64Array(PR), vu8 = new Uint8Array(vals.buffer), vu = new Uint32Array(vals.buffer);
-    const tmemo = new Map();
+    const mOff = new Float64Array(16384).fill(-1), mHi = new Uint32Array(16384), mLo = new Uint32Array(16384);
     for (let q = 0; q < keys.length; q++) {
+      mOff.fill(-1);
       const c = kc[q], asc = keys[q].asc !== false, w0 = 3 * q;
       let r = 0;
       for (let b0 = p0; b0 < p1; b0 += PR) {
@@ -1195,14 +1329,10 @@
             }
             case T_TEXT: {
               const off = vals[i];
-              let e = tmemo.get(off);
-              if (e === undefined) {
-                const fl = textKey(c, off);
-                e = [KH, KL, fl];
-                if (tmemo.size > 100000) tmemo.clear();
-                tmemo.set(off, e);
-              }
-              hi = e[0]; lo = e[1]; cls = 2; break;
+              const slot = ((off >>> 2) ^ (off >>> 15)) & 16383;
+              if (mOff[slot] === off) { hi = mHi[slot]; lo = mLo[slot]; }
+              else { textKey(c, off); hi = KH; lo = KL; mOff[slot] = off; mHi[slot] = hi; mLo[slot] = lo; }
+              cls = 2; break;
             }
             case T_BOOL: lo = vals[i] ? 1 : 0; cls = 4; break;
             case T_ERR: cls = 6; break;
@@ -2593,35 +2723,37 @@
     if (opts.bom) line = '﻿' + line;
     parts.push(line);
     let plen = line.length;
-    const B = 4096;
+    const B = 262144;
     const phys = new Uint32Array(B);
     const ncols = cols.length;
     const rowCells = new Array(ncols);
     for (let r = row0; r < row1; r += B) {
       const n = Math.min(B, row1 - r);
       mapRows(T, r, n, phys);
+      const ord = orderByPhys(phys, n);
+      const g = cfs.map(function (cf) { return gather(cf, phys, n, ord, true); });
       for (let i = 0; i < n; i++) {
-        const p = phys[i];
         for (let j = 0; j < ncols; j++) {
-          const cf = cfs[j];
-          const tag = tagAt(cf.t, p);
+          const gj = g[j];
+          const tag = gj.t[i];
           let s;
           if (tag === T_BLANK) s = '';
           else {
-            const v = f64At(cf.v, p);
+            const v = gj.v[i];
             if (tag === T_TEXT) {
               s = tq[j].get(v);
-              if (s === undefined) { s = q(textOf(cf, v)); if (tq[j].size > 65536) tq[j].clear(); tq[j].set(v, s); }
+              if (s === undefined) { s = q(gj.s[i]); if (tq[j].size > 65536) tq[j].clear(); tq[j].set(v, s); }
             } else if (tag === T_NUM) s = dns[j](v);
-            else s = q(displayText(cf, dns[j], tag, v));
+            else s = q(displayText(cfs[j], dns[j], tag, v));
           }
           rowCells[j] = s;
         }
         const ln = rowCells.join(delim) + '\r\n';
         parts.push(ln);
         plen += ln.length;
+        if (plen > 2000000) { await emit(parts.join('')); parts.length = 0; plen = 0; }
+        if ((i & 16383) === 16383) await ctx.tick({ phase: 'export', done: r + i - row0, total: row1 - row0 });
       }
-      if (plen > 2000000) { await emit(parts.join('')); parts.length = 0; plen = 0; }
       await ctx.tick({ phase: 'export', done: r + n - row0, total: row1 - row0 });
     }
     if (parts.length) await emit(parts.join(''));
@@ -2653,31 +2785,32 @@
         cf.t.h.truncate(0); cf.t.size = 0; cf.v.h.truncate(0); cf.v.size = 0; cf.h.h.truncate(0); cf.h.size = 0;
         const tmp = { heap: 0, mask: 0 };
         const ot = new Uint8Array(B), ov = new Float64Array(B);
-        const remap = new Map();
         let hb = new Uint8Array(1 << 20), hn = 0, hstart = 0;
+        const sdict = new Map();
         for (let r = 0; r < n; r += B) {
           const k = Math.min(B, n - r);
           if (of) readRange(of, r, k, ou8); else for (let i = 0; i < k; i++) ord[i] = r + i;
+          const g = gather(src, ord, k, orderByPhys(ord, k), true);
           for (let i = 0; i < k; i++) {
-            const p = ord[i];
-            const tag = tagAt(src.t, p);
+            const tag = g.t[i];
             ot[i] = tag;
             if (tag === T_BLANK) { ov[i] = 0; continue; }
-            let v = f64At(src.v, p);
+            let v = g.v[i];
             tmp.mask |= 1 << tag;
             if (tag === T_TEXT) {
-              let nv = remap.get(v);
+              const str = g.s[i];
+              let nv = sdict.get(str);
               if (nv === undefined) {
-                const len = heapRec(src.h, v);
+                const bytes = enc.encode(str), len = bytes.length;
                 if (hn + 4 + len > hb.length) {
                   if (hn) { writeRange(cf.h, hstart, hb.subarray(0, hn)); hstart += hn; hn = 0; }
                   if (4 + len > hb.length) hb = new Uint8Array((4 + len) * 2);
                 }
                 nv = hstart + hn;
                 hb[hn] = len & 255; hb[hn + 1] = (len >>> 8) & 255; hb[hn + 2] = (len >>> 16) & 255; hb[hn + 3] = (len >>> 24) & 255;
-                hb.set(HB.subarray(HS, HE), hn + 4);
+                hb.set(bytes, hn + 4);
                 hn += 4 + len;
-                if (len <= 64) { if (remap.size > 200000) remap.clear(); remap.set(v, nv); }
+                if (len <= 64) { if (sdict.size > 200000) sdict.clear(); sdict.set(str, nv); }
               }
               v = nv;
             }
@@ -2767,8 +2900,8 @@
 
   function opStats() {
     let dirty = 0;
-    cache.map.forEach(function (p) { if (p.dirty) dirty++; });
-    return { cacheMB: cache.budget / 1048576, usedMB: Math.round(cache.used / 1048576), pages: cache.map.size, dirtyPages: dirty, hits: cache.hits, misses: cache.misses };
+    cache.set.forEach(function (p) { if (p.dirty) dirty++; });
+    return { cacheMB: cache.budget / 1048576, usedMB: Math.round(cache.used / 1048576), pages: cache.set.size, dirtyPages: dirty, hits: cache.hits, misses: cache.misses };
   }
 
   async function getTable(id) {
