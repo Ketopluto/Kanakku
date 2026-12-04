@@ -1047,6 +1047,7 @@
         if (rt.axis === 'col') {
           const r = sel.find(function (x) { return x.r1 === 0 && x.r2 === OX.ROWS() - 1 && rt.index >= x.c1 && rt.index <= x.c2; });
           if (r) { targets = []; for (let c = r.c1; c <= r.c2; c++) targets.push(c); }
+          if (OX.BigUI && OX.BigUI.isBig(app.sheet)) { targets.forEach(function (c) { app.sheet.t.setColumnProps(c, { width: Math.max(16, s) }); }); setTimeout(function () { app.sheet.refreshInfo(); }, 30); return; }
           if (s === 0) OX.Ops.hide(app.wb, app.sheet, 'col', targets[0], targets[targets.length - 1], true);
           else { app.wb.tx('Column width', function () { targets.forEach(function (c) { app.wb.setMapValue(app.sheet.colWidths, c, s); if (app.sheet.hiddenCols.has(c)) app.wb.setSetMember(app.sheet.hiddenCols, c, false); }); }); }
         } else {
@@ -1061,6 +1062,7 @@
 
     startFillDrag(e) {
       const self = this, app = this.app;
+      if (OX.BigUI && OX.BigUI.isBig(app.sheet)) { app.toast('Use a formula in the column to fill a data table (it applies to every row).'); return; }
       const src = Object.assign({}, this.range);
       this.dragging = 'fill';
       let target = null;
@@ -1092,6 +1094,7 @@
 
     startMoveDrag(e) {
       const self = this, app = this.app;
+      if (OX.BigUI && OX.BigUI.isBig(app.sheet)) return;
       const src = Object.assign({}, this.range);
       const p0 = this.localXY(e);
       const h0 = this.hit(p0.x, p0.y);

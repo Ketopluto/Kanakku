@@ -406,6 +406,7 @@
   OX.Commands = {
     list: C,
     run: function (app, id, arg) {
+      if (OX.BigUI && OX.BigUI.route(app, id, arg)) return;   // data tables (large-data mode) handle their own commands
       const reg = OX.CommandRegistry && OX.CommandRegistry.get(id);
       const fn = (reg && reg.run) || C[id];
       if (reg && reg.enabled && !reg.enabled(app)) return;

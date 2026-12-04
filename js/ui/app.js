@@ -146,6 +146,7 @@
       this.sheet = wb.sheets[wb.activeSheet];
       wb.on(function (evt) { self.onWorkbookChange(evt); });
       wb.recalc();
+      if (OX.BigUI && wb.sheets.some(function (s) { return s.kind === 'table'; })) OX.BigUI.attach(this, wb);
       if (!initial && this.grid) {
         this.grid.sel = { ranges: [{ r1: 0, c1: 0, r2: 0, c2: 0 }], active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 } };
         this.grid.scrollY = 0; this.grid.scroller.scrollLeft = 0;
@@ -233,6 +234,7 @@
 
     updateStatus() {
       const sh = this.sheet, wb = this.wb;
+      if (OX.BigUI && OX.BigUI.isBig(sh)) { OX.BigUI.status(this); if (!this.editor || !this.editor.active) this.setStatus('Ready'); return; }
       let sum = 0, count = 0, numCount = 0, min = Infinity, max = -Infinity;
       let cells = 0;
       const self = this;
@@ -656,13 +658,14 @@
     // ----- clipboard -----
     bindClipboard() {
       const self = this;
-      document.addEventListener('copy', function (e) { if (self.isGridFocused(e)) { e.preventDefault(); self.doCopy(false, e.clipboardData); } });
+      document.addEventListener('copy', function (e) { if (self.isGridFocused(e)) { e.preventDefault(); if (OX.BigUI && OX.BigUI.isBig(self.sheet)) { OX.BigUI.copy(self); return; } self.doCopy(false, e.clipboardData); } });
       document.addEventListener('cut', function (e) { if (self.isGridFocused(e)) { e.preventDefault(); self.doCopy(true, e.clipboardData); } });
       document.addEventListener('paste', function (e) {
         if (!self.isGridFocused(e)) return;
         e.preventDefault();
         const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
         const values = self._pasteValuesNext; self._pasteValuesNext = false;
+        if (OX.BigUI && OX.BigUI.isBig(self.sheet)) { OX.BigUI.paste(self, text); return; }
         self.doPaste(text, values ? 'values' : 'all');
       });
     }
@@ -925,6 +928,11 @@
         self.toast('Opened ' + name + (warn ? ' — ' + warn + ' unsupported item(s) skipped (details in the browser console)' : ''));
       };
       reader.onerror = function () { self.alert('Could not read the file.'); };
+      // very large delimited files open as disk-backed data tables (no row limit)
+      if ((ext === 'csv' || ext === 'tsv' || ext === 'txt') && OX.BigUI && ((OX.Import && OX.Import.shouldUseBigTable) ? OX.Import.shouldUseBigTable(file) : file.size > 64 * 1048576)) {
+        OX.BigUI.importCSV(self, file);
+        return;
+      }
       if (ext === 'csv' || ext === 'tsv' || ext === 'txt') {
         reader.onload = function () {
           self.run(function () {
@@ -1115,7 +1123,7 @@
       if (navigator.clipboard && navigator.clipboard.writeText && this.lastCopyText !== null) navigator.clipboard.writeText(this.lastCopyText).catch(function () { /* ignore */ });
     }
 
-    openFilterMenu(c, x, y) { OX.Dialogs.filterMenu(this, c, x, y); }
+    openFilterMenu(c, x, y) { if (OX.BigUI && OX.BigUI.isBig(this.sheet)) { OX.BigUI.filterMenu(this, c, x, y); return; } OX.Dialogs.filterMenu(this, c, x, y); }
 
     cmd(id, arg) { return OX.Commands.run(this, id, arg); }
   }

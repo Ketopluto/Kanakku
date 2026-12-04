@@ -339,3 +339,7 @@ body.ribbon-collapsed #ribbon { display: none; }
 .cmd-empty { padding: 14px; color: var(--text-dim); }
 .cmd-hint { border-top: var(--border-w) solid var(--border); padding: 6px 14px; font-size: var(--fs-xs); color: var(--text-dim); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* data tables: progress */
+.progress-bar { height: 6px; border-radius: var(--radius-sm); background: var(--hover); overflow: hidden; }
+.progress-fill { height: 100%; width: 0; background: var(--accent); transition: width var(--dur-fast) linear; }
+.progress-label { font-size: var(--fs-sm); color: var(--text-dim); min-height: 18px; }

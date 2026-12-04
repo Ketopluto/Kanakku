@@ -287,6 +287,13 @@
       if (!this.active) return true;
       const app = this.app;
       let text = this.text;
+      if (OX.BigUI && OX.BigUI.isBig(this.sheet)) {
+        // data tables: values go to the columnar store; formulas become calculated columns
+        if (text !== this.original) OX.BigUI.commitEdit(app, this.sheet, this.r, this.c, text);
+        this.close();
+        if (move) app.moveAfterEntry(move);
+        return true;
+      }
       if ((text[0] === '+' || text[0] === '-') && text.length > 1 && !OX.isNumericString(text) && !OX.NumFmt.parseInput(text).fmt && typeof OX.NumFmt.parseInput(text).value === 'string') {
         // "+A1" style formula entry
         try { OX.Formula.parse('=' + text); text = '=' + text; } catch (e) { /* keep text */ }
