@@ -135,7 +135,7 @@
 
     /** Extent of used cells {r2, c2} (-1 if empty). */
     usedExtent() {
-      if (this._extentVer === this.wb.version && this._extent) return this._extent;
+      if (this._extent) return this._extent;
       let r2 = -1, c2 = -1;
       this.cells.forEach(function (cell, k) {
         if (!cellHasContent(cell)) return;
@@ -145,18 +145,34 @@
       });
       this.spillMap.forEach(function (a, k) { const r = Math.floor(k / 16384), c = k % 16384; if (r > r2) r2 = r; if (c > c2) c2 = c; });
       this._extent = { r2: r2, c2: c2 };
-      this._extentVer = this.wb.version;
       return this._extent;
     }
+    /** Keep cached extents current after a cell write (O(1)); a removal on the boundary forces a rescan. */
+    noteWrite(r, c, oldCell, newCell) {
+      const had = cellHasContent(oldCell), has = cellHasContent(newCell);
+      const e = this._extent;
+      if (e) {
+        if (has) { if (r > e.r2) e.r2 = r; if (c > e.c2) e.c2 = c; }
+        else if (had && (r === e.r2 || c === e.c2)) this._extent = null;
+      }
+      const f = this._fext;
+      if (f) {
+        if (newCell) { if (r > f.r2) f.r2 = r; if (c > f.c2) f.c2 = c; }
+        else if (oldCell && (r === f.r2 || c === f.c2)) this._fext = null;
+      }
+    }
+    invalidateExtents() { this._extent = null; this._fext = null; }
 
     /** Extent including formatted-but-empty cells. */
     formattedExtent() {
+      if (this._fext) return { r2: this._fext.r2, c2: this._fext.c2 };
       let r2 = -1, c2 = -1;
       this.cells.forEach(function (cell, k) {
         const r = Math.floor(k / 16384), c = k % 16384;
         if (r > r2) r2 = r;
         if (c > c2) c2 = c;
       });
+      this._fext = { r2: r2, c2: c2 };
       return { r2: r2, c2: c2 };
     }
 
@@ -221,8 +237,14 @@
       if (--tx.depth > 0) return;
       this._tx = null;
       if (tx.cells.size || tx.ops.length) {
+        // Undo history is bounded by memory weight (cells retained), not just step count, so editing
+        // very large workbooks can't exhaust memory through the undo stack.
+        tx.weight = tx.cells.size + tx.ops.reduce(function (a, o) { return a + (o.weight || 1); }, 0);
         this.undoStack.push(tx);
-        if (this.undoStack.length > 200) this.undoStack.shift();
+        this.undoWeight = (this.undoWeight || 0) + tx.weight;
+        while (this.undoStack.length > 1 && (this.undoStack.length > 200 || this.undoWeight > Workbook.UNDO_WEIGHT_LIMIT)) {
+          this.undoWeight -= this.undoStack.shift().weight || 0;
+        }
         this.redoStack = [];
       }
       this.version++;
@@ -234,7 +256,7 @@
       this.beginTx(label);
       try { return fn(); } finally { this.commitTx(); }
     }
-    recordOp(undo, redo) { if (this._tx) this._tx.ops.push({ undo: undo, redo: redo, seq: this._tx.cells.size + this._tx.ops.length }); }
+    recordOp(undo, redo, weight) { if (this._tx) this._tx.ops.push({ undo: undo, redo: redo, weight: weight || 1, seq: this._tx.cells.size + this._tx.ops.length }); }
 
     _put(sheet, key, cell) {
       const old = sheet.cells.get(key);
@@ -245,6 +267,7 @@
         else this._tx.cells.set(tk, { sheet: sheet, key: key, before: old || null, after: cell });
       }
       if (cell) sheet.cells.set(key, cell); else sheet.cells.delete(key);
+      sheet.noteWrite(Math.floor(key / 16384), key % 16384, old, cell);
     }
 
     canUndo() { return this.undoStack.length > 0; }
@@ -252,9 +275,12 @@
     undo() {
       const tx = this.undoStack.pop();
       if (!tx) return null;
+      this.undoWeight = (this.undoWeight || 0) - (tx.weight || 0);
       // ops in reverse; cells restored
       for (let i = tx.ops.length - 1; i >= 0; i--) tx.ops[i].undo();
+      this.sheets.forEach(function (sh) { sh.invalidateExtents(); });
       tx.cells.forEach(function (rec) { if (rec.before) rec.sheet.cells.set(rec.key, rec.before); else rec.sheet.cells.delete(rec.key); });
+      this.sheets.forEach(function (sh) { sh.invalidateExtents(); });
       this.redoStack.push(tx);
       this.version++;
       this.recalc(tx);
@@ -264,8 +290,10 @@
     redo() {
       const tx = this.redoStack.pop();
       if (!tx) return null;
+      this.undoWeight = (this.undoWeight || 0) + (tx.weight || 0);
       tx.cells.forEach(function (rec) { if (rec.after) rec.sheet.cells.set(rec.key, rec.after); else rec.sheet.cells.delete(rec.key); });
       for (let i = 0; i < tx.ops.length; i++) tx.ops[i].redo();
+      this.sheets.forEach(function (sh) { sh.invalidateExtents(); });
       this.undoStack.push(tx);
       this.version++;
       this.recalc(tx);
@@ -814,11 +842,10 @@
         }
         if (queue.length > 2000000) return false;
       }
-      // everything not dirty keeps its value for this pass
-      this.pass++;
+      // Everything not dirty keeps its value: stay on the current pass and invalidate only dirty cells.
       const pass = this.pass;
       this.circular = [];
-      this.sheets.forEach(function (sh) { sh.cells.forEach(function (cell) { if (cell.f && !dirty.has(cell)) { cell._pass = pass; cell._st = 0; } }); });
+      dirty.forEach(function (e) { e.cell._pass = -1; e.cell._st = 0; });
       // release old spill areas of dirty anchors
       oldSpill.forEach(function (o) {
         const r = Math.floor(o.key / 16384), c = o.key % 16384;
@@ -873,7 +900,6 @@
         const was = shapes.get(e.sheet.id + ':' + e.key) || null;
         if (now !== was) reshaped = true;
       });
-      this.sheets.forEach(function (sh) { sh._extent = null; });
       if (reshaped || this.circular.length) { this._fullRecalc(); }
       return true;
     }
@@ -1065,6 +1091,7 @@
       this.version++;
     }
   }
+  Workbook.UNDO_WEIGHT_LIMIT = 3000000; // retained cell records across the undo history
   OX.Workbook = Workbook;
 
   function validateSheetName(name) {

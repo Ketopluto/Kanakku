@@ -229,6 +229,7 @@
     'WEIBULL.DIST WORKDAY.INTL WRAPCOLS WRAPROWS XLOOKUP XMATCH XOR Z.TEST').split(' ');
   const XLFN_SET = {};
   XLFN.forEach(function (f) { XLFN_SET[f] = '_xlfn.' + f; });
+  XLFN_SET.ANCHORARRAY = '_xlfn.ANCHORARRAY';
   XLFN_SET.FILTER = '_xlfn._xlws.FILTER';
   XLFN_SET.SORT = '_xlfn._xlws.SORT';
 

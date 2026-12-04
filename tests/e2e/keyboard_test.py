@@ -2,8 +2,9 @@
 import base64, json, os, socket, struct, subprocess, sys, tempfile, time, urllib.request
 
 ROOT = sys.argv[1]
+WINDOWS = "--windows" in sys.argv  # emulate a Windows browser: Ctrl shortcuts, non-Mac code paths
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-PORT = 9333
+PORT = 9334 if WINDOWS else 9333
 prof = tempfile.mkdtemp()
 proc = subprocess.Popen([CHROME, "--headless=new", "--disable-gpu", f"--remote-debugging-port={PORT}", f"--user-data-dir={prof}",
                          "--window-size=1300,800", "file://" + os.path.join(ROOT, "index.html")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -67,7 +68,7 @@ try:
         r = call("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True})
         return r.get("result", {}).get("result", {}).get("value")
 
-    MOD = 4  # meta (Cmd) on mac
+    MOD = 2 if WINDOWS else 4  # Ctrl on Windows, Cmd on macOS
     def key(k, code=None, mods=0, text=None, vk=0, commands=None):
         p = {"type": "keyDown", "key": k, "modifiers": mods, "windowsVirtualKeyCode": vk}
         if commands: p["commands"] = commands
@@ -81,7 +82,12 @@ try:
             key(ch, text=ch, vk=ord(ch.upper()) if ch.isalnum() else 0)
 
     ENTER = lambda mods=0: key("Enter", "Enter", mods, "\r", 13)
+    if WINDOWS:
+        call("Emulation.setUserAgentOverride", {"userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "platform": "Win32"})
+        call("Page.reload", {"ignoreCache": True})
     time.sleep(1.0)
+    if WINDOWS:
+        print("platform:", ev("navigator.platform"), "isMac:", ev("OX.isMac"))
     results = []
     def check(name, got, want):
         ok = got == want
@@ -143,7 +149,18 @@ try:
     ev("OX.app.grid.select(1,3)")
     key("v", "KeyV", MOD, None, 86, ["paste"])
     check("paste translated formula", ev("OX.app.sheet.getInput(1,3)"), "=D1*2")
-    errs = ev("window.__errs ? window.__errs.length : 0")
+    if WINDOWS:
+        ev("OX.app.grid.select(20,0)")
+        typ("abc"); ENTER()
+        ev("OX.app.grid.select(20,0)")
+        key("Backspace", "Backspace", 0, None, 8)
+        check("win backspace enters edit mode empty", ev("OX.app.editor.active && OX.app.editor.text"), "")
+        ENTER()
+        check("win backspace+enter clears", ev("OX.app.sheet.getValue(20,0)"), None)
+        key("h", "KeyH", MOD, None, 72)
+        check("ctrl+h opens replace", ev("!!document.querySelector('.dialog') && document.querySelector('.dialog-title').textContent"), "Find and Replace")
+        key("Escape", "Escape", 0, None, 27)
+        check("shortcut labels use Ctrl", ev("OX.Ribbon && document.querySelector('[title*=\"Bold\"]').title"), "Bold (Ctrl+B)")
     print(f"{sum(results)}/{len(results)} passed")
 finally:
     proc.kill()

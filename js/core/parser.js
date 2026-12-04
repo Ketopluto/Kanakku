@@ -73,6 +73,11 @@
           // Disambiguate names like "TRUE", or a column range that is really a function e.g. LOG10( -> not matched since followed by digit/paren
           const up = rm[0].toUpperCase();
           if (up !== 'TRUE' && up !== 'FALSE') {
+            const after = i + rm[0].length;
+            // spill reference operator: A1#  (the whole dynamic array anchored at A1)
+            if (src[after] === '#' && rm[0].indexOf(':') < 0 && !/^#(N\/A|REF!|NAME\?|VALUE!|DIV\/0!|NUM!|NULL!|SPILL!|CALC!)/i.test(src.slice(after))) {
+              toks.push({ t: 'refstr', v: rm[0], spill: true }); i = after + 1; continue;
+            }
             toks.push({ t: 'refstr', v: rm[0] }); i += rm[0].length; continue;
           }
         }
@@ -131,6 +136,8 @@
     return node;
   }
 
+  function spillRef(ref) { return { t: 'fn', name: 'ANCHORARRAY', args: [ref] }; }
+
   // ---------- Parser (Pratt) ----------
   const BIN_BP = { '=': 10, '<>': 10, '<': 10, '>': 10, '<=': 10, '>=': 10, '&': 20, '+': 30, '-': 30, '*': 40, '/': 40, '^': 50, ':': 90 };
   const UNARY_BP = 60;
@@ -172,10 +179,10 @@
       case 'err':
         if (tk.v === '#REF!') return { t: 'referr', sheet: null };
         return { t: 'err', v: tk.v };
-      case 'refstr': return makeRef(tk.v, null);
+      case 'refstr': return tk.spill ? spillRef(makeRef(tk.v, null)) : makeRef(tk.v, null);
       case 'sheet': {
         const nx = this.next();
-        if (nx.t === 'refstr') return makeRef(nx.v, tk.v);
+        if (nx.t === 'refstr') return nx.spill ? spillRef(makeRef(nx.v, tk.v)) : makeRef(nx.v, tk.v);
         if (nx.t === 'err' && nx.v === '#REF!') return { t: 'referr', sheet: tk.v };
         if (nx.t === 'name') return { t: 'name', name: nx.v, sheet: tk.v };
         throw new ParseError('Bad sheet reference');
@@ -262,7 +269,9 @@
       case 'ref': return refToString(n);
       case 'referr': return (n.sheet ? OX.quoteSheetName(n.sheet) + '!' : '') + '#REF!';
       case 'name': return (n.sheet ? OX.quoteSheetName(n.sheet) + '!' : '') + n.name;
-      case 'fn': return n.name + '(' + n.args.map(toString).join(',') + ')';
+      case 'fn':
+        if (n.name === 'ANCHORARRAY' && n.args.length === 1 && n.args[0].t === 'ref' && n.args[0].kind === 'cell') return refToString(n.args[0]) + '#';
+        return n.name + '(' + n.args.map(toString).join(',') + ')';
       case 'bin': return toString(n.a) + n.op + toString(n.b);
       case 'un': return n.op + toString(n.a);
       case 'pct': return toString(n.a) + '%';

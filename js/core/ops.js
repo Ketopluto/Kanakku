@@ -482,7 +482,7 @@
     return { sheets: wb.sheets.map(function (sh) { return { sh: sh, s: snapshotSheet(sh) }; }), names: new Map(Array.from(wb.names.entries()).map(function (e) { return [e[0], Object.assign({}, e[1])]; })) };
   }
   function restoreAll(wb, snap) {
-    snap.sheets.forEach(function (x) { restoreSheet(x.sh, x.s); });
+    snap.sheets.forEach(function (x) { restoreSheet(x.sh, x.s); x.sh.invalidateExtents(); });
     wb.names = new Map(Array.from(snap.names.entries()).map(function (e) { return [e[0], Object.assign({}, e[1])]; }));
     wb._namesVer = (wb._namesVer || 0) + 1;
   }
@@ -492,7 +492,10 @@
       const before = snapshotAll(wb);
       fn();
       const after = snapshotAll(wb);
-      wb.recordOp(function () { restoreAll(wb, before); }, function () { restoreAll(wb, after); });
+      let weight = 0;
+      before.sheets.forEach(function (x) { weight += x.s.cells.size; });
+      after.sheets.forEach(function (x) { weight += x.s.cells.size; });
+      wb.recordOp(function () { restoreAll(wb, before); }, function () { restoreAll(wb, after); }, weight);
     });
   };
 
@@ -526,90 +529,144 @@
   }
 
   /** Insert (count>0) or delete (count<0) rows/columns at index `at`. */
-  Ops.shift = function (wb, sheet, axis, at, count) {
-    const label = (count > 0 ? 'Insert ' : 'Delete ') + (axis === 'row' ? 'rows' : 'columns');
-    Ops.structural(wb, label, function () {
-      const isRow = axis === 'row';
-      const max = isRow ? OX.MAX_ROWS : OX.MAX_COLS;
-      if (count > 0) {
-        // refuse if it would push content off the sheet
-        let lost = false;
-        sheet.cells.forEach(function (cell, k) { const i = isRow ? Math.floor(k / 16384) : k % 16384; if (i + count >= max && OX.cellHasContent(cell)) lost = true; });
-        if (lost) throw new Error('Cannot shift nonblank cells off of the worksheet.');
+  /**
+   * Core of insert (count>0) / delete (count<0) of rows/columns. When `collect` is given, it receives what
+   * an undo needs that cannot be recomputed: cells and per-row/col properties in a deleted band, and the
+   * original cells of formulas whose reference change is not exactly invertible (e.g. -> #REF!).
+   */
+  function shiftCore(wb, sheet, axis, at, count, inherit, collect) {
+    const isRow = axis === 'row';
+    const max = isRow ? OX.MAX_ROWS : OX.MAX_COLS;
+    const del = count < 0 ? -count : 0;
+    const spec = function (hs) { return { sheet: sheet.name, hostSheet: hs, axis: axis, at: at, count: count }; };
+    const inv = function (hs) { return { sheet: sheet.name, hostSheet: hs, axis: axis, at: at, count: -count }; };
+    const adjust = function (hsName, cell, origKey, store) {
+      const res = F.adjustForStructure(cell.f, spec(hsName));
+      if (!res.changed) return cell;
+      if (collect) {
+        const back = F.adjustForStructure(res.ast, inv(hsName)).ast;
+        if (F.toString(back) !== F.toString(cell.f)) store.push([origKey, cell]);
       }
-      // move cells
-      const cells = new Map();
+      return Object.assign({}, cell, { f: res.ast, _deps: null, _pass: undefined, val: undefined, arr: undefined });
+    };
+    // move cells of the target sheet (adjusting its own formulas on the way)
+    const cells = new Map();
+    const ownStore = collect ? (collect.orig[sheet.id] = collect.orig[sheet.id] || []) : null;
+    sheet.cells.forEach(function (cell, k) {
+      let r = Math.floor(k / 16384), c = k % 16384;
+      let i = isRow ? r : c;
+      if (count > 0) { if (i >= at) i += count; if (i >= max) return; }
+      else {
+        if (i >= at && i < at + del) { if (collect) collect.band.push([k, cell]); return; }
+        if (i >= at + del) i -= del;
+      }
+      if (isRow) r = i; else c = i;
+      cells.set(r * 16384 + c, cell.f ? adjust(sheet.name, cell, k, ownStore) : cell);
+    });
+    sheet.cells = cells;
+    // inserted rows/cols inherit formatting of the row/col before (Excel default)
+    if (inherit && count > 0 && at > 0) {
+      const srcIdx = at - 1;
+      const add = [];
       sheet.cells.forEach(function (cell, k) {
-        let r = Math.floor(k / 16384), c = k % 16384;
-        let i = isRow ? r : c;
-        if (count > 0) { if (i >= at) i += count; if (i >= max) return; }
-        else { const del = -count; if (i >= at && i < at + del) return; if (i >= at + del) i -= del; }
-        if (isRow) r = i; else c = i;
-        cells.set(r * 16384 + c, cell);
+        const r = Math.floor(k / 16384), c = k % 16384;
+        if ((isRow ? r : c) === srcIdx && cell.s) add.push([r, c, cell.s]);
       });
-      sheet.cells = cells;
-      // inserted rows/cols inherit formatting of the row/col before (Excel default)
-      if (count > 0 && at > 0) {
-        const srcIdx = at - 1;
-        const add = [];
-        sheet.cells.forEach(function (cell, k) {
-          const r = Math.floor(k / 16384), c = k % 16384;
-          if ((isRow ? r : c) === srcIdx && cell.s) add.push([r, c, cell.s]);
-        });
-        add.forEach(function (x) {
-          for (let n = 0; n < count; n++) {
-            const r = isRow ? at + n : x[0], c = isRow ? x[1] : at + n;
-            sheet.cells.set(r * 16384 + c, { s: x[2] });
-          }
-        });
-      }
-      if (isRow) {
-        sheet.rowHeights = shiftIndexMap(sheet.rowHeights, at, count);
-        sheet.hiddenRows = shiftIndexMap(sheet.hiddenRows, at, count, true);
-        sheet.filterHidden = shiftIndexMap(sheet.filterHidden, at, count, true);
-        sheet.rowStyles = shiftIndexMap(sheet.rowStyles, at, count);
-        if (sheet.freezeRows > at) sheet.freezeRows = Math.max(at, sheet.freezeRows + count);
-      } else {
-        sheet.colWidths = shiftIndexMap(sheet.colWidths, at, count);
-        sheet.hiddenCols = shiftIndexMap(sheet.hiddenCols, at, count, true);
-        sheet.colStyles = shiftIndexMap(sheet.colStyles, at, count);
-        if (sheet.freezeCols > at) sheet.freezeCols = Math.max(at, sheet.freezeCols + count);
-      }
-      sheet.merges = sheet.merges.map(function (m) { return shiftRect(m, axis, at, count); }).filter(function (m) { return m && (m.r1 !== m.r2 || m.c1 !== m.c2); });
-      const shiftRanges = function (list) {
-        return list.map(function (x) {
-          const ranges = x.ranges.map(function (r) { return shiftRect(r, axis, at, count); }).filter(Boolean);
-          return ranges.length ? Object.assign({}, x, { ranges: ranges }) : null;
-        }).filter(Boolean);
-      };
-      sheet.condFormats = shiftRanges(sheet.condFormats);
-      sheet.validations = shiftRanges(sheet.validations);
-      if (sheet.autoFilter) {
-        const nr = shiftRect(sheet.autoFilter, axis, at, count);
-        sheet.autoFilter = nr ? Object.assign({}, sheet.autoFilter, nr) : null;
-      }
-      sheet.charts.forEach(function (ch) {
-        if (ch.sheetRange && (!ch.dataSheet || ch.dataSheet === sheet.name)) {
-          const nr = shiftRect(ch.sheetRange, axis, at, count);
-          if (nr) ch.sheetRange = nr;
+      add.forEach(function (x) {
+        for (let n = 0; n < count; n++) {
+          const r = isRow ? at + n : x[0], c = isRow ? x[1] : at + n;
+          sheet.cells.set(r * 16384 + c, { s: x[2] });
         }
       });
-      // adjust formulas everywhere
-      wb.sheets.forEach(function (hs) {
-        hs.cells.forEach(function (cell, k) {
-          if (!cell.f) return;
-          const res = F.adjustForStructure(cell.f, { sheet: sheet.name, hostSheet: hs.name, axis: axis, at: at, count: count });
-          if (res.changed) hs.cells.set(k, Object.assign({}, cell, { f: res.ast, _deps: null, _pass: undefined, val: undefined, arr: undefined }));
+    }
+    const bandMaps = isRow ? ['rowHeights', 'hiddenRows', 'filterHidden', 'rowStyles'] : ['colWidths', 'hiddenCols', 'colStyles'];
+    bandMaps.forEach(function (name) {
+      const m = sheet[name], isSet = m instanceof Set;
+      if (collect && del) m.forEach(function (v, k) { const idx = isSet ? v : k; if (idx >= at && idx < at + del) collect.maps.push([name, idx, isSet ? true : v]); });
+      sheet[name] = shiftIndexMap(m, at, count, isSet);
+    });
+    if (isRow) { if (sheet.freezeRows > at) sheet.freezeRows = Math.max(at, sheet.freezeRows + count); }
+    else if (sheet.freezeCols > at) sheet.freezeCols = Math.max(at, sheet.freezeCols + count);
+    sheet.merges = sheet.merges.map(function (m) { return shiftRect(m, axis, at, count); }).filter(function (m) { return m && (m.r1 !== m.r2 || m.c1 !== m.c2); });
+    const shiftRanges = function (list) {
+      return list.map(function (x) {
+        const ranges = x.ranges.map(function (r) { return shiftRect(r, axis, at, count); }).filter(Boolean);
+        return ranges.length ? Object.assign({}, x, { ranges: ranges }) : null;
+      }).filter(Boolean);
+    };
+    sheet.condFormats = shiftRanges(sheet.condFormats);
+    sheet.validations = shiftRanges(sheet.validations);
+    if (sheet.autoFilter) {
+      const nr = shiftRect(sheet.autoFilter, axis, at, count);
+      sheet.autoFilter = nr ? Object.assign({}, sheet.autoFilter, nr) : null;
+    }
+    sheet.charts = sheet.charts.map(function (ch) {
+      const rr = OX.parseRange(String(ch.range || '').replace(/\$/g, ''));
+      const nr = rr && shiftRect(rr, axis, at, count);
+      return nr ? Object.assign({}, ch, { range: OX.rangeAddr(nr.r1, nr.c1, nr.r2, nr.c2) }) : ch;
+    });
+    // formulas on other sheets that point at this one
+    wb.sheets.forEach(function (hs) {
+      if (hs === sheet) return;
+      const store = collect ? (collect.orig[hs.id] = collect.orig[hs.id] || []) : null;
+      const upd = [];
+      hs.cells.forEach(function (cell, k) { if (cell.f) { const nc = adjust(hs.name, cell, k, store); if (nc !== cell) upd.push([k, nc]); } });
+      upd.forEach(function (x) { hs.cells.set(x[0], x[1]); });
+    });
+    wb.names.forEach(function (def, key) {
+      const res = F.adjustForStructure(def.ast, { sheet: sheet.name, hostSheet: def.sheet || sheet.name, axis: axis, at: at, count: count });
+      if (res.changed) wb.names.set(key, Object.assign({}, def, { ast: res.ast }));
+    });
+    wb._namesVer = (wb._namesVer || 0) + 1;
+    wb.sheets.forEach(function (hs) { hs.invalidateExtents(); });
+    wb.version++;
+  }
+
+  function smallState(wb, sheet) {
+    return {
+      merges: OX.deepClone(sheet.merges), condFormats: OX.deepClone(sheet.condFormats), validations: OX.deepClone(sheet.validations),
+      autoFilter: OX.deepClone(sheet.autoFilter), charts: OX.deepClone(sheet.charts), freezeRows: sheet.freezeRows, freezeCols: sheet.freezeCols,
+      names: new Map(Array.from(wb.names.entries()).map(function (e) { return [e[0], Object.assign({}, e[1])]; }))
+    };
+  }
+  function restoreSmall(wb, sheet, st) {
+    sheet.merges = OX.deepClone(st.merges); sheet.condFormats = OX.deepClone(st.condFormats); sheet.validations = OX.deepClone(st.validations);
+    sheet.autoFilter = OX.deepClone(st.autoFilter); sheet.charts = OX.deepClone(st.charts); sheet.freezeRows = st.freezeRows; sheet.freezeCols = st.freezeCols;
+    wb.names = new Map(Array.from(st.names.entries()).map(function (e) { return [e[0], Object.assign({}, e[1])]; }));
+    wb._namesVer = (wb._namesVer || 0) + 1;
+  }
+
+  /** Insert (count>0) or delete (count<0) rows/columns at index `at`, with a compact undo record. */
+  Ops.shift = function (wb, sheet, axis, at, count) {
+    const label = (count > 0 ? 'Insert ' : 'Delete ') + (axis === 'row' ? 'rows' : 'columns');
+    const isRow = axis === 'row';
+    const max = isRow ? OX.MAX_ROWS : OX.MAX_COLS;
+    if (count > 0) {
+      let lost = false;
+      sheet.cells.forEach(function (cell, k) { const i = isRow ? Math.floor(k / 16384) : k % 16384; if (i + count >= max && OX.cellHasContent(cell)) lost = true; });
+      if (lost) throw new Error('Cannot shift nonblank cells off of the worksheet.');
+    }
+    wb.tx(label, function () {
+      const before = smallState(wb, sheet);
+      const collect = { band: [], maps: [], orig: {} };
+      shiftCore(wb, sheet, axis, at, count, true, collect);
+      const after = smallState(wb, sheet);
+      let weight = collect.band.length + collect.maps.length + 1;
+      Object.keys(collect.orig).forEach(function (id) { weight += collect.orig[id].length; });
+      wb.recordOp(function undo() {
+        shiftCore(wb, sheet, axis, at, -count, false, null);
+        collect.band.forEach(function (x) { sheet.cells.set(x[0], x[1]); });
+        collect.maps.forEach(function (x) { const m = sheet[x[0]]; if (m instanceof Set) m.add(x[1]); else m.set(x[1], x[2]); });
+        Object.keys(collect.orig).forEach(function (id) {
+          const sh = wb.sheetById(parseInt(id, 10));
+          if (sh) collect.orig[id].forEach(function (x) { sh.cells.set(x[0], x[1]); });
         });
-        // conditional-format / validation formulas on other sheets are left as-is (relative to their ranges)
-      });
-      wb.names.forEach(function (def, key) {
-        const res = F.adjustForStructure(def.ast, { sheet: sheet.name, hostSheet: def.sheet || sheet.name, axis: axis, at: at, count: count });
-        if (res.changed) wb.names.set(key, Object.assign({}, def, { ast: res.ast }));
-      });
-      wb._namesVer = (wb._namesVer || 0) + 1;
-      // cell objects were moved without _put; register as changed for recalculation
-      wb.version++;
+        restoreSmall(wb, sheet, before);
+        wb.sheets.forEach(function (hs) { hs.invalidateExtents(); });
+      }, function redo() {
+        shiftCore(wb, sheet, axis, at, count, true, null);
+        restoreSmall(wb, sheet, after);
+      }, weight);
     });
   };
   Ops.insertRows = function (wb, sheet, at, n) { Ops.shift(wb, sheet, 'row', at, n || 1); };
@@ -636,6 +693,7 @@
       });
       sheet.cells = keep;
       moved.forEach(function (cell, k) { sheet.cells.set(k, cell); });
+      sheet.invalidateExtents();
       // reference adjustment: treat as a move of the shifted block
       let spec;
       if (dir === 'down') spec = { r1: rect.r1, c1: rect.c1, r2: OX.MAX_ROWS - 1 - h, c2: rect.c2, dr: h, dc: 0 };

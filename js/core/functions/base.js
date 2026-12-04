@@ -620,6 +620,17 @@
     for (let i = r.c1; i <= r.c2; i++) row.push(i + 1);
     return [row];
   }, { min: 0, max: 1 });
+  // A1# — the spill range of the dynamic array anchored at a cell
+  def('ANCHORARRAY', function (a) {
+    const r = a[0];
+    if (!(r instanceof OX.Ref) || !r.isCell()) throw Err.REF;
+    const wb = r.sheet.wb;
+    wb.cellValue(r.sheet, r.r1, r.c1); // make sure the anchor is calculated
+    const cell = r.sheet.getCell(r.r1, r.c1);
+    if (!cell || !cell.f || !cell.arr) throw Err.REF;
+    return new OX.Ref(r.sheet, r.r1, r.c1, r.r1 + cell.arr.length - 1, r.c1 + cell.arr[0].length - 1);
+  }, { min: 1, max: 1 });
+
   def('ROWS', function (a) { if (a[0] instanceof OX.FormulaError) throw a[0]; return FH.dims(a[0])[0]; }, { min: 1, max: 1 });
   def('COLUMNS', function (a) { if (a[0] instanceof OX.FormulaError) throw a[0]; return FH.dims(a[0])[1]; }, { min: 1, max: 1 });
 

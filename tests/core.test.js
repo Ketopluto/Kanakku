@@ -222,3 +222,15 @@ T.suite('formula transforms', function () {
   T.eq(st('=C1', { axis: 'col', at: 0, count: 1 }), '=D1');
   T.eq(st('=Other!C1', { axis: 'col', at: 0, count: 1 }), '=Other!C1');
 });
+
+T.suite('spill reference operator A1#', function () {
+  T.eq('=' + OX.Formula.toString(OX.Formula.parse('=SUM(A1#)')), '=SUM(A1#)');
+  T.eq('=' + OX.Formula.toString(OX.Formula.parse("='My Sheet'!$B$2#*2")), "='My Sheet'!$B$2#*2");
+  T.eq('=' + OX.Formula.toString(OX.Formula.parse('=_xlfn.ANCHORARRAY(C3)')), '=C3#');
+  T.eq('=' + OX.Formula.toString(OX.Formula.parse('=IF(A1=#N/A,1,2)')), '=IF(A1=#N/A,1,2)');
+  const wb = T.wb({ A1: '=SEQUENCE(4)', C1: '=SUM(A1#)', D1: '=ROWS(A1#)', E1: '=A1#*10', F1: '=SUM(B1#)', B1: '5' });
+  T.eq(T.val(wb, 'C1'), 10); T.eq(T.val(wb, 'D1'), 4); T.eq(T.val(wb, 'E4'), 40); T.eq(T.val(wb, 'F1'), '#REF!');
+  wb.tx('e', function () { wb.setInput(wb.sheets[0], 0, 0, '=SEQUENCE(6)'); });
+  T.eq(T.val(wb, 'C1'), 21); T.eq(T.val(wb, 'E6'), 60);
+  T.eq(OX.Formula.toString(OX.Formula.translate(OX.Formula.parse('=SUM(A1#)'), 1, 1)), 'SUM(B2#)');
+});

@@ -83,8 +83,8 @@
       this.grid.requestRender();
       this.focusGrid();
       window.addEventListener('beforeunload', function (e) {
-        self.autosaveNow();
-        if (self.dirty && !self.fileHandle) { /* autosaved; no prompt needed */ }
+        // Autosave is only a recovery copy: warn whenever there are changes not saved to a file.
+        if (self.dirty) { self.autosaveNow(); e.preventDefault(); e.returnValue = ''; return ''; }
       });
       if (window.matchMedia) {
         const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -100,9 +100,9 @@
           self.fileName = rec.fileName || 'Book1';
           self.fileFormat = rec.fileFormat || null;
           self.setWorkbook(wb);
-          self.dirty = false;
+          self.dirty = !!rec.dirty;
           self.updateTitle();
-          self.toast('Restored your previous session. Use File › New to start fresh.');
+          self.toast(rec.dirty ? 'Recovered unsaved changes from your previous session. Save them to a file to keep them.' : 'Restored your previous session. Use File › New to start fresh.');
         } catch (e) { console.warn('Autosave restore failed', e); }
       }).catch(function () { /* storage unavailable */ });
       setInterval(function () { self.tickVolatile(); }, 60000);
@@ -824,7 +824,7 @@
         const t0 = Date.now();
         const bytes = OX.Native.serializeBytes ? OX.Native.serializeBytes(this.wb) : OX.Native.serialize(this.wb);
         this._asCost = Date.now() - t0;
-        OX.Store.set(AUTOSAVE_KEY, { json: bytes, fileName: this.fileName, fileFormat: this.fileFormat, t: Date.now() })
+        OX.Store.set(AUTOSAVE_KEY, { json: bytes, fileName: this.fileName, fileFormat: this.fileFormat, dirty: this.dirty, t: Date.now() })
           .catch(function (e) { if (!self._asWarned) { self._asWarned = true; self.toast('Autosave unavailable (' + (e && e.name || 'storage error') + '). Save your file regularly.'); } });
       } catch (e) {
         // e.g. the browser's maximum string length for extremely large workbooks
