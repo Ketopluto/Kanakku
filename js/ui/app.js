@@ -298,8 +298,17 @@
       }
     }
 
-    undo() { if (this.editor.active) this.editor.cancel(); const tx = this.wb.undo(); if (tx) this.afterUndoRedo(tx); }
-    redo() { if (this.editor.active) return; const tx = this.wb.redo(); if (tx) this.afterUndoRedo(tx); }
+    undo() {
+      if (this.editor.active) this.editor.cancel();
+      // data tables keep their own edit history (values live in the columnar store)
+      if (OX.BigUI && OX.BigUI.isBig(this.sheet)) { OX.BigUI.undo(this, this.sheet, false); return; }
+      const tx = this.wb.undo(); if (tx) this.afterUndoRedo(tx);
+    }
+    redo() {
+      if (this.editor.active) return;
+      if (OX.BigUI && OX.BigUI.isBig(this.sheet)) { OX.BigUI.undo(this, this.sheet, true); return; }
+      const tx = this.wb.redo(); if (tx) this.afterUndoRedo(tx);
+    }
     afterUndoRedo(tx) {
       // select the changed cells on the current sheet when possible
       let r1 = Infinity, c1 = Infinity, r2 = -1, c2 = -1, sheet = null;
@@ -349,6 +358,11 @@
     /** Ctrl+Arrow: jump to edge of data region. */
     jump(r, c, dr, dc) {
       const sh = this.sheet;
+      // data tables are dense and paged from disk: Ctrl/Cmd+Arrow goes to the table edge
+      if (OX.BigUI && OX.BigUI.isBig(sh)) {
+        if (dr) return { r: dr > 0 ? sh.maxRows - 1 : (r > 1 ? 1 : 0), c: c };
+        return { r: r, c: dc > 0 ? Math.max(0, sh.ncols - 1) : 0 };
+      }
       const has = function (rr, cc) { return sh.getValue(rr, cc) !== null; };
       const maxR = OX.ROWS() - 1, maxC = OX.MAX_COLS - 1;
       const ext = sh.usedExtent();

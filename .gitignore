@@ -1,5 +1,7 @@
+__pycache__/
 .DS_Store
 .ui-test.html
 *.log
+*.pyc
 dist/
 node_modules/

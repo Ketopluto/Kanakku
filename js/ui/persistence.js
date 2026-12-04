@@ -436,11 +436,15 @@
   function startup(app) {
     J.app = app;
     setStatus('');
+    // Same-tab continuity: a reload keeps sessionStorage, so this tab's previous session is recognised at once
+    // (its "closing" heartbeat may not have been written before the page unloaded).
+    let prevSid = null;
+    try { prevSid = sessionStorage.getItem('opensheet.journal.sid'); sessionStorage.setItem('opensheet.journal.sid', J.sid); } catch (e) { prevSid = null; }
     const legacy = OX.Store ? OX.Store.get(LEGACY_KEY).catch(function () { return null; }) : Promise.resolve(null);
     const heads = Store.heads().catch(function (e) { storageFailed(e); return []; });
     Promise.all([heads, legacy]).then(function (res) {
       const now = Date.now();
-      const cands = (res[0] || []).filter(function (hd) { return hd && hd.sid !== J.sid && hd.baseSeq !== null && hd.baseSeq !== undefined && now - (hd.alive || 0) > staleMs(); })
+      const cands = (res[0] || []).filter(function (hd) { return hd && hd.sid !== J.sid && hd.baseSeq !== null && hd.baseSeq !== undefined && (hd.sid === prevSid || now - (hd.alive || 0) > staleMs()); })
         .map(function (hd) { return { head: hd }; });
       const rec = res[1];
       if (rec && rec.json) cands.push({ legacy: true, rec: rec, head: { fileName: rec.fileName, fileFormat: rec.fileFormat, dirty: !!rec.dirty, t: rec.t || 0 } });
