@@ -122,8 +122,12 @@
   step('pivot build', function () {
     app.cmd('insertSheet');
     type('A1', 'Region'); type('B1', 'Sales'); type('A2', 'East'); type('B2', '10'); type('A3', 'West'); type('B3', '5'); type('A4', 'East'); type('B4', '7');
-    OX.Dialogs.buildPivot(app, app.sheet, OX.parseRange('A1:B4'), 0, null, 1, 'SUM', 'new');
-    eq(val('B3'), 17, 'pivot East sum'); eq(val('B5'), 22, 'pivot total');
+    const pv = OX.PivotUI.create(app, OX.quoteSheetName(app.sheet.name) + '!$A$1:$B$4', 'new', { rows: ['Region'], values: [{ field: 'Sales', agg: 'sum' }] }, { openPanel: false });
+    ok(!!pv, 'pivot created');
+    const o = pv.out, sh = app.sheet;
+    const cells = []; for (let r = o.r1; r <= o.r2; r++) { const row = []; for (let c = o.c1; c <= o.c2; c++) row.push(sh.getValue(r, c)); cells.push(row); }
+    const find = function (label) { const row = cells.find(function (x) { return x[0] === label; }); return row ? row[row.length - 1] : undefined; };
+    eq(find('East'), 17, 'pivot East sum'); eq(find('Grand Total'), 22, 'pivot total');
   });
   step('file round trips', function () {
     if (OX.Native) { const wb2 = OX.Native.deserialize(OX.Native.serialize(app.wb)); eq(wb2.sheets[0].getValue(1, 1), 12, 'native roundtrip'); }
