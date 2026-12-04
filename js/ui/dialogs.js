@@ -133,10 +133,10 @@
   // ---------- Save As ----------
   D.saveAs = function (app) {
     const name = h('input', { type: 'text', value: app.fileName, style: { width: '100%' } });
-    const fmt = sel([['xlsx', 'Excel Workbook (*.xlsx)'], ['osheet', 'OpenSheet Workbook (*.osheet) — lossless'], ['csv', 'CSV UTF-8 (*.csv) — active sheet'], ['tsv', 'Text, tab-delimited (*.tsv) — active sheet'], ['html', 'Web Page (*.html) — active sheet']], app.fileFormat === 'osheet' ? 'osheet' : 'xlsx');
+    const fmt = sel([['xlsx', 'Excel Workbook (*.xlsx)'], ['osheet', 'OpenSheet Workbook (*.osheet) — lossless'], ['ods', 'OpenDocument Spreadsheet (*.ods)'], ['csv', 'CSV UTF-8 (*.csv) — active sheet'], ['json', 'JSON (*.json) — active sheet'], ['tsv', 'Text, tab-delimited (*.tsv) — active sheet'], ['html', 'Web Page (*.html) — active sheet']], app.fileFormat === 'osheet' || app.fileFormat === 'ods' ? app.fileFormat : 'xlsx');
     dialog({ title: 'Save As', width: 440, body: [field('File name', name), field('Save as type', fmt)],
       buttons: [{ label: 'Cancel' }, { label: 'Save', primary: true, action: function () {
-        const n = name.value.trim().replace(/\.(xlsx|osheet|csv|tsv|html)$/i, '') || 'Book1';
+        const n = name.value.trim().replace(/\.(xlsx|osheet|ods|csv|tsv|json|html)$/i, '') || 'Book1';
         app.saveAs(fmt.value, n, false);
       } }] });
   };
@@ -253,8 +253,12 @@
     const wrapCb = h('input', { type: 'checkbox', checked: !!st.wrap });
     const mergeCb = h('input', { type: 'checkbox', checked: app.isMergeSel() && !!app.sheet.mergeAt(app.range.r1, app.range.c1) });
     const mergeInit = mergeCb.checked;
+    const vertCb = h('input', { type: 'checkbox', checked: st.rot === 255 });
+    const rotInp = h('input', { type: 'number', min: -90, max: 90, step: 1, value: st.rot && st.rot !== 255 ? st.rot : 0, style: { width: '70px' }, disabled: st.rot === 255 });
+    vertCb.addEventListener('change', function () { rotInp.disabled = vertCb.checked; });
     addTab('align', 'Alignment', h('div', h('fieldset', h('legend', 'Text alignment'), field('Horizontal', ha), field('Indent', indent), field('Vertical', va)),
-      h('fieldset', h('legend', 'Text control'), h('label.check', wrapCb, ' Wrap text'), h('label.check', mergeCb, ' Merge cells'))));
+      h('fieldset', h('legend', 'Text control'), h('label.check', wrapCb, ' Wrap text'), h('label.check', mergeCb, ' Merge cells')),
+      h('fieldset', h('legend', 'Orientation'), field('Degrees (−90 to 90, counterclockwise)', rotInp), h('label.check', vertCb, ' Vertical (stacked) text'))));
 
     // --- Font ---
     const fontSel = h('input', { type: 'text', value: st.font || OX.DEFAULT_FONT, list: 'font-list' });
@@ -295,6 +299,11 @@
     pal.classList.add('inline');
     addTab('fill', 'Fill', h('div.two-col', pal, h('div', h('div.field-label', 'Sample'), fillPreview)));
 
+    // --- Protection ---
+    const lockCb = h('input', { type: 'checkbox', checked: !st.unlocked }), hideCb = h('input', { type: 'checkbox', checked: !!st.hideFormula });
+    addTab('protection', 'Protection', h('div', h('label.check', lockCb, ' Locked'), h('label.check', hideCb, ' Hidden (formula not shown in the formula bar)'),
+      h('p.hint', 'Locking cells or hiding formulas has no effect until you protect the worksheet (Review › Protect Sheet).')));
+
     tabs[startTab && tabs[startTab] ? startTab : 'number'].b.click();
     showOpts();
     if (initCat === 'Custom') { code.value = st.nf; rebuild(); }
@@ -319,6 +328,10 @@
       if (strikeCb.checked !== !!st.st) p.st = strikeCb.checked || null;
       if (fcolorTouched) p.color = fcolor.value.toUpperCase() === '#000000' ? null : fcolor.value.toUpperCase();
       if (fillTouched) p.fill = fillVal;
+      const rot = vertCb.checked ? 255 : Math.max(-90, Math.min(90, Math.round(parseFloat(rotInp.value) || 0)));
+      if ((rot || null) !== (st.rot || null)) p.rot = rot || null;
+      if (!lockCb.checked !== !!st.unlocked) p.unlocked = lockCb.checked ? null : true;
+      if (hideCb.checked !== !!st.hideFormula) p.hideFormula = hideCb.checked || null;
       app.run(function () {
         app.wb.tx('Format Cells', function () {
           if (Object.keys(p).length) app.sel.ranges.forEach(function (r) { Ops.applyStyle(app.wb, app.sheet, r, p); });
@@ -841,88 +854,7 @@
   };
 
   // ---------- PivotTable ----------
-  D.pivot = function (app) {
-    const sh = app.sheet;
-    const rect = OX.dataRect(app);
-    if (rect.r2 <= rect.r1) { D.alert('Select a range with a header row and at least one row of data.'); return; }
-    const src = h('input', { type: 'text', value: rangeStr(app, rect, true) });
-    const headers = [];
-    for (let c = rect.c1; c <= rect.c2; c++) { const v = sh.getValue(rect.r1, c); headers.push([String(c - rect.c1), v === null ? 'Column ' + OX.colToName(c) : OX.NumFmt.format(v).text]); }
-    const none = [['', '(none)']];
-    const rowF = sel(headers, '0'), colF = sel(none.concat(headers), ''), valF = sel(headers, String(Math.min(headers.length - 1, 1)));
-    const agg = sel([['SUM', 'Sum'], ['COUNT', 'Count'], ['AVERAGE', 'Average'], ['MAX', 'Max'], ['MIN', 'Min']], 'SUM');
-    const dest = sel([['new', 'New Worksheet'], ['here', 'Existing Worksheet (to the right of the data)']], 'new');
-    dialog({ title: 'Create PivotTable', width: 460, body: [field('Table/Range', src), field('Rows', rowF), field('Columns', colF), field('Values', valF), field('Summarize by', agg), field('Location', dest)],
-      buttons: [{ label: 'Cancel' }, { label: 'OK', primary: true, action: function () {
-        const p = parseRangeInput(app, src.value);
-        buildPivot(app, p.sheet, p.rect, parseInt(rowF.value, 10), colF.value === '' ? null : parseInt(colF.value, 10), parseInt(valF.value, 10), agg.value, dest.value);
-      } }] });
-  };
-  function buildPivot(app, sh, rect, rf, cf, vf, agg, dest) {
-    const keyOf = function (v) { return v === null ? '(blank)' : OX.NumFmt.format(v, (sh.styleAt(rect.r1 + 1, rect.c1 + rf) || {}).nf).text; };
-    const rows = new Map(), cols = new Map(), cells = new Map();
-    const rowVals = [], colVals = [];
-    for (let r = rect.r1 + 1; r <= rect.r2; r++) {
-      if (sh.isRowFiltered(r)) continue;
-      const rvRaw = sh.getValue(r, rect.c1 + rf);
-      const rk = keyOf(rvRaw);
-      const ck = cf === null ? '' : keyOf(sh.getValue(r, rect.c1 + cf));
-      if (!rows.has(rk)) { rows.set(rk, rvRaw); rowVals.push(rk); }
-      if (!cols.has(ck)) { cols.set(ck, cf === null ? null : sh.getValue(r, rect.c1 + cf)); colVals.push(ck); }
-      const v = sh.getValue(r, rect.c1 + vf);
-      const k = rk + '\u0000' + ck;
-      let acc = cells.get(k);
-      if (!acc) cells.set(k, acc = { sum: 0, n: 0, cnt: 0, min: Infinity, max: -Infinity });
-      if (v !== null) acc.cnt++;
-      if (typeof v === 'number') { acc.sum += v; acc.n++; acc.min = Math.min(acc.min, v); acc.max = Math.max(acc.max, v); }
-    }
-    const sortKeys = function (arr, map) { return arr.sort(function (a, b) { return OX.sortCompare(map.get(a), map.get(b)); }); };
-    sortKeys(rowVals, rows); sortKeys(colVals, cols);
-    const fin = function (acc) {
-      if (!acc) return null;
-      switch (agg) { case 'SUM': return acc.sum; case 'COUNT': return acc.cnt; case 'AVERAGE': return acc.n ? acc.sum / acc.n : OX.Err.DIV0; case 'MAX': return acc.n ? acc.max : 0; case 'MIN': return acc.n ? acc.min : 0; }
-      return null;
-    };
-    const merge = function (a, b) { if (!b) return a; return { sum: a.sum + b.sum, n: a.n + b.n, cnt: a.cnt + b.cnt, min: Math.min(a.min, b.min), max: Math.max(a.max, b.max) }; };
-    const zero = function () { return { sum: 0, n: 0, cnt: 0, min: Infinity, max: -Infinity }; };
-    const hdr = function (c) { const v = sh.getValue(rect.r1, rect.c1 + c); return v === null ? 'Column ' + (c + 1) : OX.NumFmt.format(v).text; };
-    const aggName = { SUM: 'Sum', COUNT: 'Count', AVERAGE: 'Average', MAX: 'Max', MIN: 'Min' }[agg] + ' of ' + hdr(vf);
-    app.run(function () {
-      app.wb.tx('PivotTable', function () {
-        let out, R = 0, C = 0;
-        if (dest === 'new') { out = app.wb.addSheet(app.wb.uniqueSheetName('Pivot'), app.wb.sheets.indexOf(sh)); }
-        else { out = sh; R = rect.r1; C = rect.c2 + 2; }
-        const put = function (r, c, v, style) { app.wb.putCell(out, R + r, C + c, { v: v, f: undefined, s: style ? OX.Style.intern(style) : undefined }); };
-        const bold = { b: true, fill: '#DDEBF7' };
-        put(0, 0, aggName, bold);
-        put(1, 0, hdr(rf), bold);
-        if (cf !== null) { put(0, 1, hdr(cf), bold); colVals.forEach(function (ck, j) { put(1, j + 1, cols.get(ck) === null ? '(blank)' : cols.get(ck), bold); }); put(1, colVals.length + 1, 'Grand Total', bold); }
-        else put(1, 1, aggName, bold);
-        const nc = cf === null ? 1 : colVals.length;
-        const colTotals = colVals.map(zero);
-        let grand = zero();
-        rowVals.forEach(function (rk, i) {
-          put(i + 2, 0, rows.get(rk) === null ? '(blank)' : rows.get(rk));
-          let rowAcc = zero();
-          colVals.forEach(function (ck, j) {
-            const acc = cells.get(rk + '\u0000' + ck);
-            if (acc) { rowAcc = merge(rowAcc, acc); colTotals[j] = merge(colTotals[j], acc); }
-            put(i + 2, j + 1, fin(acc));
-          });
-          grand = merge(grand, rowAcc);
-          if (cf !== null) put(i + 2, nc + 1, fin(rowAcc), { b: true });
-        });
-        const tr = rowVals.length + 2;
-        put(tr, 0, 'Grand Total', bold);
-        colTotals.forEach(function (acc, j) { put(tr, j + 1, fin(acc), bold); });
-        if (cf !== null) put(tr, nc + 1, fin(grand), bold);
-        app.wb.setMapValue(out.colWidths, C, 140);
-        if (dest === 'new') app._activateAfter = app.wb.sheets.indexOf(out);
-      });
-    });
-    if (app._activateAfter !== undefined) { app.activateSheet(app._activateAfter); app._activateAfter = undefined; }
-  }
-  D.buildPivot = buildPivot;
+  // D.pivot (Insert PivotTable dialog) and D.buildPivot are provided by js/ui/pivot.js (live PivotTables).
 
   D.textToColumns = function (app) {
     const r = app.range;

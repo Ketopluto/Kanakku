@@ -236,7 +236,9 @@
         { label: 'Export', items: [
           { icon: 'save', label: 'Excel Workbook (.xlsx)', cmd: 'exportXlsx' },
           { icon: 'save', label: 'CSV (active sheet)', cmd: 'exportCsv' },
-          { icon: 'save', label: 'OpenSheet (.osheet)', cmd: 'exportOsheet' }
+          { icon: 'save', label: 'OpenSheet (.osheet)', cmd: 'exportOsheet' },
+          { icon: 'save', label: 'OpenDocument (.ods)', cmd: 'exportOds' },
+          { icon: 'save', label: 'JSON (active sheet)', cmd: 'exportJson' }
         ] },
         { label: 'Print', items: [{ big: true, icon: 'print', label: 'Print / PDF', cmd: 'print', title: 'Print or save as PDF (' + mod + 'P)' }] }
       ] },
@@ -244,7 +246,7 @@
         { label: 'Clipboard', items: [
           { big: true, icon: 'paste', label: 'Paste', cmd: 'paste', menu: function () { return [
             { label: 'Paste', action: c('paste') }, { label: 'Paste Values', action: c('pasteValues') }, { label: 'Paste Formulas', action: c('pasteFormulas') },
-            { label: 'Paste Formatting', action: c('pasteFormats') }, { label: 'Transpose', action: c('pasteTranspose') }]; } },
+            { label: 'Paste Formatting', action: c('pasteFormats') }, { label: 'Transpose', action: c('pasteTranspose') }, { sep: true }, { label: 'Paste Special…', action: c('pasteSpecial') }]; } },
           { stack: [
             { icon: 'cut', label: 'Cut', cmd: 'cut', title: 'Cut (' + mod + 'X)' },
             { icon: 'copy', label: 'Copy', cmd: 'copy', title: 'Copy (' + mod + 'C)' },
@@ -342,14 +344,15 @@
         ] }
       ] },
       { id: 'insert', label: 'Insert', groups: [
-        { label: 'Tables', items: [{ big: true, icon: 'pivot', label: 'PivotTable', cmd: 'pivot' }] },
+        { label: 'Tables', items: [{ big: true, icon: 'pivot', label: 'PivotTable', cmd: 'pivot' }, { big: true, icon: 'pv_recommend', label: 'Recommended PivotTables', cmd: 'pivot.recommended' }] },
         { label: 'Charts', items: [
-          { big: true, icon: 'chartColumn', label: 'Column', cmd: 'chart', arg: 'column' },
-          { big: true, icon: 'chartBar', label: 'Bar', cmd: 'chart', arg: 'bar' },
-          { big: true, icon: 'chartLine', label: 'Line', cmd: 'chart', arg: 'line' },
-          { big: true, icon: 'chartArea', label: 'Area', cmd: 'chart', arg: 'area' },
-          { big: true, icon: 'chartPie', label: 'Pie', cmd: 'chart', arg: 'pie', menu: function () { return [{ label: 'Pie', action: function () { app.cmd('chart', 'pie'); } }, { label: 'Doughnut', action: function () { app.cmd('chart', 'doughnut'); } }]; } },
-          { big: true, icon: 'chartScatter', label: 'Scatter', cmd: 'chart', arg: 'scatter' }
+          { big: true, icon: 'ch_recommend', label: 'Recommended Charts', cmd: 'chart.recommended' },
+          { big: true, icon: 'chartColumn', label: 'Column', cmd: 'chart', arg: 'column', menu: function () { return chartMenu(app, ['column', 'column-stacked', 'column-percent']); } },
+          { big: true, icon: 'chartBar', label: 'Bar', cmd: 'chart', arg: 'bar', menu: function () { return chartMenu(app, ['bar', 'bar-stacked', 'bar-percent']); } },
+          { big: true, icon: 'chartLine', label: 'Line', cmd: 'chart', arg: 'line', menu: function () { return chartMenu(app, ['line', 'line-markers', 'area', 'area-stacked']); } },
+          { big: true, icon: 'chartPie', label: 'Pie', cmd: 'chart', arg: 'pie', menu: function () { return chartMenu(app, ['pie', 'doughnut']); } },
+          { big: true, icon: 'chartScatter', label: 'Scatter', cmd: 'chart', arg: 'scatter', menu: function () { return chartMenu(app, ['scatter', 'scatter-lines', 'bubble']); } },
+          { stack: [{ icon: 'ch_combo', label: 'Combo', cmd: 'chart', arg: 'combo' }, { icon: 'ch_histogram', label: 'Histogram', cmd: 'chart', arg: 'histogram' }, { icon: 'chartArea', label: 'Area', cmd: 'chart', arg: 'area-stacked' }] }
         ] },
         { label: 'Cells', items: [
           { big: true, icon: 'insertRow', label: 'Rows', cmd: 'insertRows' },
@@ -395,7 +398,7 @@
         ] }
       ] },
       { id: 'data', label: 'Data', groups: [
-        { label: 'Get Data', items: [{ big: true, icon: 'open', label: 'From Text/CSV', cmd: 'open' }] },
+        { label: 'Get Data', items: [{ big: true, icon: 'open', label: 'From Text/CSV', cmd: 'importText' }, { big: true, icon: 'open', label: 'From JSON', cmd: 'importJSON' }] },
         { label: 'Sort & Filter', items: [
           { stack: [{ icon: 'sortAsc', label: 'Sort A→Z', cmd: 'sortAsc' }, { icon: 'sortDesc', label: 'Sort Z→A', cmd: 'sortDesc' }] },
           { big: true, icon: 'sortAsc', label: 'Sort', cmd: 'customSort' },
@@ -439,6 +442,12 @@
         ] }
       ] }
     ];
+  }
+
+  function chartMenu(app, ids) {
+    const V = (OX.ChartKit && OX.ChartKit.VARIANTS) || [];
+    return ids.map(function (id) { const v = V.find(function (x) { return x[0] === id; }); return { label: v ? v[1] : id, action: function () { app.cmd('chart', id); } }; })
+      .concat([{ sep: true }, { label: 'More Charts…', action: function () { app.cmd('chart.recommended'); } }]);
   }
 
   function borderMenu(app) {

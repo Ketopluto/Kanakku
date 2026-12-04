@@ -366,7 +366,8 @@
     const x = {
       numFmtId: this.numFmt(s.nf), fontId: this.font(s),
       fillId: hexColor(s.fill) ? this.fill(hexColor(s.fill)) : 0,
-      borderId: this.border(s), align: alignOf(s), quote: !!quote
+      borderId: this.border(s), align: alignOf(s), quote: !!quote,
+      prot: OX.XLSXExtras ? OX.XLSXExtras.styleProtection(s) : null
     };
     const k = JSON.stringify(x);
     let i = this.xfIdx.get(k);
@@ -440,10 +441,12 @@
       if (f.borderId) s += ' applyBorder="1"';
       if (f.align) s += ' applyAlignment="1"';
       if (f.quote) s += ' quotePrefix="1"';
-      if (!f.align) return s + '/>';
+      if (f.prot) s += ' applyProtection="1"';
+      if (!f.align && !f.prot) return s + '/>';
+      if (!f.align) return s + '><protection' + f.prot + '/></xf>';
       let a = '<alignment';
       for (const k in f.align) a += ' ' + k + '="' + f.align[k] + '"';
-      return s + '>' + a + '/></xf>';
+      return s + '>' + a + '/>' + (f.prot ? '<protection' + f.prot + '/>' : '') + '</xf>';
     }).join('') + '</cellXfs>';
     x += '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>';
     const self = this;
@@ -481,6 +484,188 @@
     if (v instanceof OX.FormulaError) return { t: 'e', v: v.code };
     if (sst) return { t: 's', v: String(sst(String(v))) };
     return { t: 'str', v: String(v) };
+  }
+
+  // ---------- Page setup / print settings (sheet.pageSetup) ----------
+  const PAPER_CODES = { letter: 1, tabloid: 3, legal: 5, executive: 7, a3: 8, a4: 9, a5: 11, b4: 12, b5: 13 };
+  const PAPER_BY_CODE = {};
+  Object.keys(PAPER_CODES).forEach(function (k) { PAPER_BY_CODE[PAPER_CODES[k]] = k; });
+  const HF_TO_XL = { Page: 'P', Pages: 'N', Date: 'D', Time: 'T', File: 'F', Path: 'Z', Tab: 'A' };
+  const HF_FROM_XL = { P: 'Page', N: 'Pages', D: 'Date', T: 'Time', F: 'File', Z: 'Path', A: 'Tab' };
+  function defaultPageSetup() {
+    return {
+      orientation: 'portrait', paper: 'letter', margins: { top: 0.75, bottom: 0.75, left: 0.7, right: 0.7, header: 0.3, footer: 0.3 },
+      scale: 100, fitToPage: false, fitWidth: 1, fitHeight: 1, printArea: null, titleRows: null, titleCols: null,
+      rowBreaks: [], colBreaks: [], gridlines: false, headings: false, centerH: false, centerV: false,
+      header: { left: '', center: '', right: '' }, footer: { left: '', center: '', right: '' }, pageOrder: 'downThenOver', firstPageNumber: null
+    };
+  }
+  /** Model header/footer section text -> SpreadsheetML (&P, &N, ..., literal & doubled). */
+  function hfSectionXl(s) {
+    return String(s || '').replace(/&\[(Page|Pages|Date|Time|File|Path|Tab)\]|&/g, function (m, code) { return code ? '&' + HF_TO_XL[code] : '&&'; });
+  }
+  function hfXl(sec) {
+    if (!sec) return '';
+    let out = '';
+    if (sec.left) out += '&L' + hfSectionXl(sec.left);
+    if (sec.center) out += '&C' + hfSectionXl(sec.center);
+    if (sec.right) out += '&R' + hfSectionXl(sec.right);
+    return out;
+  }
+  /** SpreadsheetML header/footer string -> {left, center, right, formatted} (formatting codes are dropped). */
+  function hfParse(str) {
+    const out = { left: '', center: '', right: '', formatted: false };
+    let sec = 'center';
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch !== '&') { out[sec] += ch; continue; }
+      const nx = s[i + 1];
+      if (nx === undefined) break;
+      i++;
+      if (nx === '&') out[sec] += '&';
+      else if (nx === 'L') sec = 'left';
+      else if (nx === 'C') sec = 'center';
+      else if (nx === 'R') sec = 'right';
+      else if (HF_FROM_XL[nx]) out[sec] += '&[' + HF_FROM_XL[nx] + ']';
+      else if (nx === '"') { const e = s.indexOf('"', i + 1); i = e < 0 ? s.length : e; out.formatted = true; }
+      else if (/\d/.test(nx)) { while (/\d/.test(s[i + 1] || '')) i++; out.formatted = true; }
+      else if (nx === 'K') { i += /^[0-9A-Fa-f]{6}/.test(s.slice(i + 1)) ? 6 : (/^\d\d[+-]\d\d\d/.test(s.slice(i + 1)) ? 6 : 0); out.formatted = true; }
+      else if (/[BIUESXYOHG]/.test(nx)) out.formatted = true; // bold, italic, underline, strike, super/subscript, outline, shadow, picture
+      else out[sec] += '&' + nx; // not a code: a lone '&' some writers leave unescaped
+    }
+    return out;
+  }
+  function num(v, d) { const n = parseFloat(v); return isFinite(n) ? n : d; }
+  function marginStr(v) { return String(Math.round(v * 10000) / 10000); }
+  /** printOptions, pageMargins, pageSetup, headerFooter, rowBreaks, colBreaks (CT_Worksheet order). */
+  function pageSetupXml(ps) {
+    const d = defaultPageSetup();
+    const m = Object.assign({}, d.margins, ps.margins || {});
+    let x = '';
+    if (ps.gridlines || ps.headings || ps.centerH || ps.centerV) {
+      x += '<printOptions' + (ps.centerH ? ' horizontalCentered="1"' : '') + (ps.centerV ? ' verticalCentered="1"' : '') +
+        (ps.headings ? ' headings="1"' : '') + (ps.gridlines ? ' gridLines="1"' : '') + '/>';
+    }
+    x += '<pageMargins left="' + marginStr(m.left) + '" right="' + marginStr(m.right) + '" top="' + marginStr(m.top) + '" bottom="' + marginStr(m.bottom) +
+      '" header="' + marginStr(m.header) + '" footer="' + marginStr(m.footer) + '"/>';
+    const scale = Math.max(10, Math.min(400, Math.round(ps.scale || 100)));
+    const fp = ps.firstPageNumber !== null && ps.firstPageNumber !== undefined && isFinite(ps.firstPageNumber);
+    x += '<pageSetup paperSize="' + (PAPER_CODES[ps.paper] || 1) + '"' + (scale !== 100 ? ' scale="' + scale + '"' : '') +
+      (fp ? ' firstPageNumber="' + Math.round(ps.firstPageNumber) + '"' : '') +
+      (ps.fitToPage ? ' fitToWidth="' + Math.max(0, Math.round(ps.fitWidth === undefined || ps.fitWidth === null ? 1 : ps.fitWidth)) + '" fitToHeight="' + Math.max(0, Math.round(ps.fitHeight === undefined || ps.fitHeight === null ? 1 : ps.fitHeight)) + '"' : '') +
+      (ps.pageOrder === 'overThenDown' ? ' pageOrder="overThenDown"' : '') +
+      ' orientation="' + (ps.orientation === 'landscape' ? 'landscape' : 'portrait') + '"' + (fp ? ' useFirstPageNumber="1"' : '') + '/>';
+    const hh = hfXl(ps.header), ff = hfXl(ps.footer);
+    if (hh || ff) x += '<headerFooter>' + (hh ? '<oddHeader>' + esc(hh) + '</oddHeader>' : '') + (ff ? '<oddFooter>' + esc(ff) + '</oddFooter>' : '') + '</headerFooter>';
+    const brks = function (tag, list, max, lim) {
+      const ids = (list || []).filter(function (v) { return v > 0 && v < lim; }).map(Math.round).sort(function (a, b) { return a - b; })
+        .filter(function (v, i, a) { return i === 0 || a[i - 1] !== v; });
+      if (!ids.length) return '';
+      return '<' + tag + ' count="' + ids.length + '" manualBreakCount="' + ids.length + '">' + ids.map(function (id) { return '<brk id="' + id + '" max="' + max + '" man="1"/>'; }).join('') + '</' + tag + '>';
+    };
+    x += brks('rowBreaks', ps.rowBreaks, OX.MAX_COLS - 1, OX.MAX_ROWS) + brks('colBreaks', ps.colBreaks, OX.MAX_ROWS - 1, OX.MAX_COLS);
+    return x;
+  }
+  /** _xlnm.Print_Area / _xlnm.Print_Titles defined names for a sheet. */
+  function printNamesXml(sh, i) {
+    const ps = sh.pageSetup;
+    if (!ps) return [];
+    const q = OX.quoteSheetName(sh.name) + '!';
+    const abs = function (r) { return '$' + OX.colToName(r.c1) + '$' + (r.r1 + 1) + ':$' + OX.colToName(r.c2) + '$' + (r.r2 + 1); };
+    const out = [];
+    const areas = (ps.printArea || []).filter(function (r) { return r && r.r2 >= r.r1 && r.c2 >= r.c1; });
+    if (areas.length) out.push('<definedName name="_xlnm.Print_Area" localSheetId="' + i + '">' + esc(areas.map(function (r) { return q + abs(r); }).join(',')) + '</definedName>');
+    const t = [];
+    if (ps.titleCols) t.push(q + '$' + OX.colToName(ps.titleCols.c1) + ':$' + OX.colToName(ps.titleCols.c2));
+    if (ps.titleRows) t.push(q + '$' + (ps.titleRows.r1 + 1) + ':$' + (ps.titleRows.r2 + 1));
+    if (t.length) out.push('<definedName name="_xlnm.Print_Titles" localSheetId="' + i + '">' + esc(t.join(',')) + '</definedName>');
+    return out;
+  }
+  /** Read print settings from a worksheet node into a pageSetup object (null when everything is default). */
+  function readPageSetup(sheet, ws, warn) {
+    const ps = defaultPageSetup();
+    const pr = kid(ws, 'sheetPr');
+    const psp = kid(pr, 'pageSetUpPr');
+    if (psp && truthy(at(psp, 'fitToPage'), false)) ps.fitToPage = true;
+    const po = kid(ws, 'printOptions');
+    if (po) {
+      ps.gridlines = truthy(at(po, 'gridLines'), false);
+      ps.headings = truthy(at(po, 'headings'), false);
+      ps.centerH = truthy(at(po, 'horizontalCentered'), false);
+      ps.centerV = truthy(at(po, 'verticalCentered'), false);
+    }
+    const pm = kid(ws, 'pageMargins');
+    if (pm) ['left', 'right', 'top', 'bottom', 'header', 'footer'].forEach(function (k) { ps.margins[k] = num(at(pm, k), ps.margins[k]); });
+    const pg = kid(ws, 'pageSetup');
+    if (pg) {
+      const code = at(pg, 'paperSize');
+      if (code !== undefined) {
+        if (PAPER_BY_CODE[+code]) ps.paper = PAPER_BY_CODE[+code];
+        else warn('Sheet "' + sheet.name + '": paper size code ' + code + ' is not supported; using Letter');
+      }
+      if (at(pg, 'orientation') === 'landscape') ps.orientation = 'landscape';
+      if (at(pg, 'scale') !== undefined) ps.scale = Math.max(10, Math.min(400, Math.round(num(at(pg, 'scale'), 100))));
+      if (at(pg, 'fitToWidth') !== undefined) ps.fitWidth = Math.max(0, Math.round(num(at(pg, 'fitToWidth'), 1)));
+      if (at(pg, 'fitToHeight') !== undefined) ps.fitHeight = Math.max(0, Math.round(num(at(pg, 'fitToHeight'), 1)));
+      if (at(pg, 'pageOrder') === 'overThenDown') ps.pageOrder = 'overThenDown';
+      if (truthy(at(pg, 'useFirstPageNumber'), false) && at(pg, 'firstPageNumber') !== undefined) ps.firstPageNumber = Math.round(num(at(pg, 'firstPageNumber'), 1));
+    }
+    const hf = kid(ws, 'headerFooter');
+    if (hf) {
+      let formatted = false;
+      [['oddHeader', 'header'], ['oddFooter', 'footer']].forEach(function (p) {
+        const e = kid(hf, p[0]);
+        if (!e) return;
+        const r = hfParse(e.t);
+        if (r.formatted) formatted = true;
+        ps[p[1]] = { left: r.left, center: r.center, right: r.right };
+      });
+      if (formatted) warn('Sheet "' + sheet.name + '": header/footer font formatting (fonts, sizes, bold, colors, pictures) was not imported');
+      const has = function (n) { const e = kid(hf, n); return !!(e && e.t); };
+      const extra = (truthy(at(hf, 'differentFirst'), false) || has('firstHeader') || has('firstFooter') ? 1 : 0) +
+        (truthy(at(hf, 'differentOddEven'), false) || has('evenHeader') || has('evenFooter') ? 2 : 0);
+      if (extra) warn('Sheet "' + sheet.name + '": ' + (extra & 1 ? 'first-page ' : '') + (extra === 3 ? 'and ' : '') + (extra & 2 ? 'even-page ' : '') + 'headers/footers are not supported; the odd-page header/footer is used for every page');
+    }
+    const brks = function (tag) {
+      const out = [];
+      kids(kid(ws, tag), 'brk').forEach(function (b) { const id = Math.round(num(at(b, 'id'), 0)); if (id > 0 && truthy(at(b, 'man'), false) && out.indexOf(id) < 0) out.push(id); });
+      return out.sort(function (a, b) { return a - b; });
+    };
+    ps.rowBreaks = brks('rowBreaks');
+    ps.colBreaks = brks('colBreaks');
+    if (JSON.stringify(ps) !== JSON.stringify(defaultPageSetup())) sheet.pageSetup = ps;
+  }
+  /** Apply _xlnm.Print_Area / _xlnm.Print_Titles to the scoped sheet. Returns true when handled. */
+  function readPrintName(name, text, sheet, warn) {
+    const kind = /^_xlnm\.Print_Area$/i.test(name) ? 'area' : /^_xlnm\.Print_Titles$/i.test(name) ? 'titles' : null;
+    if (!kind) return false;
+    if (!sheet) { warn('Skipped ' + name + ' without a sheet scope'); return true; }
+    // split on commas outside quotes
+    const parts = [];
+    let cur = '', inQ = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (ch === "'") inQ = !inQ;
+      if (ch === ',' && !inQ) { parts.push(cur); cur = ''; } else cur += ch;
+    }
+    parts.push(cur);
+    const ps = sheet.pageSetup || defaultPageSetup();
+    let ok = false;
+    parts.forEach(function (p) {
+      p = p.trim();
+      const bang = p.lastIndexOf('!');
+      const ref = (bang >= 0 ? p.slice(bang + 1) : p).replace(/\$/g, '');
+      const r = OX.parseRange(ref);
+      if (!r) { warn('Skipped ' + name.replace(/^_xlnm\./, '') + ' part ' + p + ' on sheet "' + sheet.name + '"'); return; }
+      ok = true;
+      if (kind === 'area') { ps.printArea = (ps.printArea || []).concat([r]); return; }
+      if (/^\d+:\d+$/.test(ref)) ps.titleRows = { r1: r.r1, r2: r.r2 };
+      else if (/^[A-Za-z]+:[A-Za-z]+$/.test(ref)) ps.titleCols = { c1: r.c1, c2: r.c2 };
+      else { ps.titleRows = { r1: r.r1, r2: r.r2 }; } // unusual: a cell range -> its rows
+    });
+    if (ok) sheet.pageSetup = ps;
+    return true;
   }
 
   // ---------- filters & tables ----------
@@ -615,7 +800,8 @@
     const parts = OX.Utf8.builder();
     parts.push(XML_HEAD + '<worksheet xmlns="' + NS_MAIN + '" xmlns:r="' + NS_R + '">');
     const tab = hexColor(sheet.tabColor);
-    if (tab) parts.push('<sheetPr><tabColor rgb="FF' + tab + '"/></sheetPr>');
+    const fitPr = !!(sheet.pageSetup && sheet.pageSetup.fitToPage);
+    if (tab || fitPr) parts.push('<sheetPr>' + (tab ? '<tabColor rgb="FF' + tab + '"/>' : '') + (fitPr ? '<pageSetUpPr fitToPage="1"/>' : '') + '</sheetPr>');
     const ext = sheet.formattedExtent ? sheet.formattedExtent() : { r2: -1, c2: -1 };
     let r2 = ext.r2, c2 = ext.c2;
     sheet.spillMap.forEach(function (a, k) { r2 = Math.max(r2, OX.keyRow(k)); c2 = Math.max(c2, OX.keyCol(k)); });
@@ -727,6 +913,8 @@
       parts.push(rx + '>' + cx.join('') + '</row>');
     });
     parts.push('</sheetData>');
+    const extras = OX.XLSXExtras ? OX.XLSXExtras.writeSheet(wb, sheet, si, ctx) : null; // protection, hyperlinks, threaded comments, drawing
+    if (extras && extras.protection) parts.push(extras.protection);
     // autofilter
     if (sheet.autoFilter) {
       const af = sheet.autoFilter;
@@ -772,12 +960,16 @@
         return x + '</dataValidation>';
       }).join('') + '</dataValidations>');
     }
-    parts.push('<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>');
+    if (extras && extras.hyperlinks) parts.push(extras.hyperlinks);
+    if (sheet.pageSetup) parts.push(pageSetupXml(sheet.pageSetup));
+    else parts.push('<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>');
     // comments
     const notes = [];
     sheet.cells.forEach(function (cell, k) { if (cell.n) notes.push({ r: OX.keyRow(k), c: OX.keyCol(k), text: String(cell.n) }); });
+    if (extras) extras.notes.forEach(function (x) { notes.push(x); });
     notes.sort(function (a, b) { return a.r - b.r || a.c - b.c; });
-    const rels = [];
+    const rels = extras ? extras.rels.slice() : [];
+    if (extras && extras.drawing) parts.push(extras.drawing);
     if (notes.length) {
       const n = ++ctx.commentSeq;
       rels.push({ id: 'rId1', type: REL + 'comments', target: '../comments' + n + '.xml' });
@@ -853,9 +1045,11 @@
   }
 
   function commentsXml(notes, author) {
-    let x = XML_HEAD + '<comments xmlns="' + NS_MAIN + '"><authors><author>' + escStr(author || 'Author') + '</author></authors><commentList>';
+    const authors = [author || 'Author'];
+    notes.forEach(function (n) { if (n.author && authors.indexOf(n.author) < 0) authors.push(n.author); });
+    let x = XML_HEAD + '<comments xmlns="' + NS_MAIN + '"><authors>' + authors.map(function (a) { return '<author>' + escStr(a) + '</author>'; }).join('') + '</authors><commentList>';
     notes.forEach(function (n) {
-      x += '<comment ref="' + OX.addr(n.r, n.c) + '" authorId="0"><text><r><rPr><sz val="9"/><rFont val="Tahoma"/><family val="2"/></rPr>' + tEl(n.text) + '</r></text></comment>';
+      x += '<comment ref="' + OX.addr(n.r, n.c) + '" authorId="' + (n.author ? authors.indexOf(n.author) : 0) + '"><text><r><rPr><sz val="9"/><rFont val="Tahoma"/><family val="2"/></rPr>' + tEl(n.text) + '</r></text></comment>';
     });
     return x + '</commentList></comments>';
   }
@@ -876,7 +1070,7 @@
 
   function relsXml(rels) {
     return XML_HEAD + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + rels.map(function (r) {
-      return '<Relationship Id="' + r.id + '" Type="' + r.type + '" Target="' + escA(r.target) + '"/>';
+      return '<Relationship Id="' + r.id + '" Type="' + r.type + '" Target="' + escA(r.target) + '"' + (r.external ? ' TargetMode="External"' : '') + '/>';
     }).join('') + '</Relationships>';
   }
 
@@ -901,6 +1095,7 @@
     });
     // workbook
     let wx = XML_HEAD + '<workbook xmlns="' + NS_MAIN + '" xmlns:r="' + NS_R + '"><workbookPr/>';
+    if (OX.XLSXExtras) wx += OX.XLSXExtras.writeWorkbook(wb, ctx); // workbookProtection (+ persons part)
     wx += '<bookViews><workbookView xWindow="0" yWindow="0" windowWidth="28800" windowHeight="16000"' + (wb.activeSheet ? ' activeTab="' + wb.activeSheet + '"' : '') + '/></bookViews><sheets>';
     wb.sheets.forEach(function (sh, i) {
       wx += '<sheet name="' + escA(sh.name) + '" sheetId="' + (i + 1) + '"' + (sh.hidden ? ' state="hidden"' : '') + ' r:id="rId' + (i + 1) + '"/>';
@@ -914,6 +1109,7 @@
       try { text = astToXlsx(def.ast, qualify); } catch (e) { return; }
       names.push('<definedName name="' + escA(def.name) + '"' + (idx >= 0 ? ' localSheetId="' + idx + '"' : '') + '>' + esc(text) + '</definedName>');
     });
+    wb.sheets.forEach(function (sh, i) { printNamesXml(sh, i).forEach(function (x) { names.push(x); }); });
     wb.sheets.forEach(function (sh, i) {
       if (sh.autoFilter) {
         const af = sh.autoFilter;
@@ -924,6 +1120,7 @@
     if (names.length) wx += '<definedNames>' + names.join('') + '</definedNames>';
     wx += '<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>';
     const wbRels = wb.sheets.map(function (sh, i) { return { id: 'rId' + (i + 1), type: REL + 'worksheet', target: 'worksheets/sheet' + (i + 1) + '.xml' }; });
+    (ctx.wbRels || []).forEach(function (r) { wbRels.push(r); });
     let rid = wb.sheets.length;
     wbRels.push({ id: 'rId' + (++rid), type: REL + 'styles', target: 'styles.xml' });
     wbRels.push({ id: 'rId' + (++rid), type: REL + 'sharedStrings', target: 'sharedStrings.xml' });
@@ -1036,7 +1233,7 @@
     const root = kid(doc, 'Relationships');
     kids(root, 'Relationship').forEach(function (r) {
       const ext = at(r, 'TargetMode') === 'External';
-      out.push({ id: at(r, 'Id'), type: at(r, 'Type') || '', target: ext ? null : resolvePath(part, at(r, 'Target') || ''), external: ext });
+      out.push({ id: at(r, 'Id'), type: at(r, 'Type') || '', target: ext ? null : resolvePath(part, at(r, 'Target') || ''), external: ext, raw: at(r, 'Target') || '' });
     });
     return out;
   };
@@ -1195,6 +1392,7 @@
         const rot = +at(al, 'textRotation');
         if (rot) s.rot = rot === 255 ? 255 : rot > 90 ? -(rot - 90) : rot;
       }
+      if (OX.XLSXExtras) OX.XLSXExtras.readStyleProtection(x, s);
       res.xfs.push(OX.Style.intern(s));
       res.quote.push(truthy(at(x, 'quotePrefix'), false));
     });
@@ -1366,6 +1564,7 @@
         if (cell.s) sheet.cells.set(k, { s: cell.s }); else sheet.cells.delete(k);
       }
     });
+    readPageSetup(sheet, ws, warn);
     // merges
     kids(kid(ws, 'mergeCells'), 'mergeCell').forEach(function (m) {
       const r = OX.parseRange((at(m, 'ref') || '').replace(/\$/g, ''));
@@ -1462,6 +1661,7 @@
       });
       for (const k in byRef) notes[k] = byRef[k];
     });
+    if (OX.XLSXExtras) OX.XLSXExtras.readSheet(wb, sheet, pkg, part, ws, rels, ctx, notes); // protection, hyperlinks, threads, drawings
     for (const k in notes) {
       const key = +k;
       const cell = sheet.cells.get(key);
@@ -1579,6 +1779,7 @@
     // defined names
     kids(kid(wroot, 'definedNames'), 'definedName').forEach(function (dn) {
       const name = at(dn, 'name') || '';
+      if (/^_xlnm\.Print_(Area|Titles)$/i.test(name)) { readPrintName(name, dn.t.trim(), at(dn, 'localSheetId') !== undefined ? sheetByIndex[+at(dn, 'localSheetId')] : null, warn); return; }
       if (/^_xlnm\./i.test(name)) return;
       let scope = null;
       if (at(dn, 'localSheetId') !== undefined) {
@@ -1602,6 +1803,7 @@
       if (cr) wb.props.author = cr.t;
       if (cd && cd.t) wb.props.created = cd.t.trim();
     }
+    if (OX.XLSXExtras) OX.XLSXExtras.readWorkbook(wb, wroot);
     wb.importWarnings = warnings;
     wb.undoStack = []; wb.redoStack = [];
     wb.version++;

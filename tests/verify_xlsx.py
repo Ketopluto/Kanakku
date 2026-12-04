@@ -412,8 +412,106 @@ def verify_import():
     eq(c2['C1']['v'], 42, '1904 plain number unchanged')
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# (c) print settings (sheet.pageSetup) in both directions
+# ---------------------------------------------------------------------------------------------------------------------
+PRINT_EXPORT_DRIVER = r"""
+(function () {
+  var wb = T.wb({ A1: 'Title', A2: '1', 'Data Sheet!A1': 'x' }, ['Sheet1', 'Data Sheet']);
+  wb.sheets[1].pageSetup = {
+    orientation: 'landscape', paper: 'a4', margins: { top: 1, bottom: 0.9, left: 0.5, right: 0.6, header: 0.4, footer: 0.35 },
+    scale: 85, fitToPage: true, fitWidth: 1, fitHeight: 0,
+    printArea: [{ r1: 0, c1: 0, r2: 19, c2: 3 }, { r1: 0, c1: 5, r2: 4, c2: 6 }],
+    titleRows: { r1: 0, r2: 1 }, titleCols: { c1: 0, c2: 1 }, rowBreaks: [10, 25], colBreaks: [4],
+    gridlines: true, headings: false, centerH: true, centerV: false,
+    header: { left: 'R&D', center: '&[Tab]', right: 'Page &[Page] of &[Pages]' }, footer: { left: '', center: '&[File]', right: '' },
+    pageOrder: 'overThenDown', firstPageNumber: null
+  };
+  print('@@OUT@@' + OX.Base64.encode(OX.XLSX.write(wb)));
+})();
+"""
+
+PRINT_IMPORT_DRIVER = r"""
+(function () {
+  var wb = OX.XLSX.read(read(PATH, 'binary'));
+  print('@@OUT@@' + JSON.stringify({ warnings: wb.importWarnings, ps: wb.sheets.map(function (s) { return s.pageSetup || null; }) }));
+})();
+"""
+
+
+def verify_print_settings():
+    print('(c) print settings both ways')
+    path = os.path.join(OUT, 'print_export.xlsx')
+    with open(path, 'wb') as f:
+        f.write(base64.b64decode(run_jsc(PRINT_EXPORT_DRIVER, 'print_export_driver.js')))
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter('always')
+        wb = openpyxl.load_workbook(path)
+    eq([str(x.message) for x in w], [], 'openpyxl load warnings (print)')
+    ws = wb['Data Sheet']
+    check(not wb['Sheet1'].print_area, 'no print area on default sheet')
+    eq((ws.page_setup.orientation, str(ws.page_setup.paperSize), str(ws.page_setup.scale)), ('landscape', '9', '85'), 'orientation/paper/scale')
+    eq((str(ws.page_setup.fitToWidth), str(ws.page_setup.fitToHeight)), ('1', '0'), 'fitTo width/height')
+    check(ws.sheet_properties.pageSetUpPr is not None and ws.sheet_properties.pageSetUpPr.fitToPage, 'fitToPage flag')
+    m = ws.page_margins
+    eq((m.top, m.bottom, m.left, m.right, m.header, m.footer), (1.0, 0.9, 0.5, 0.6, 0.4, 0.35), 'margins')
+    eq(ws.page_setup.pageOrder, 'overThenDown', 'page order')
+    check(ws.print_options.gridLines and ws.print_options.horizontalCentered, 'print options')
+    eq(ws.print_area, "'Data Sheet'!$A$1:$D$20,'Data Sheet'!$F$1:$G$5", 'print area')
+    eq((ws.print_title_rows, ws.print_title_cols), ('$1:$2', '$A:$B'), 'print titles')
+    eq([b.id for b in ws.row_breaks.brk], [10, 25], 'row breaks')
+    eq([b.id for b in ws.col_breaks.brk], [4], 'col breaks')
+    eq((ws.oddHeader.left.text, ws.oddHeader.center.text, ws.oddHeader.right.text), ('R&&D', '&A', 'Page &P of &N'), 'header sections')
+    eq(ws.oddFooter.center.text, '&F', 'footer')
+
+    # openpyxl -> OpenSheet
+    wb2 = openpyxl.Workbook()
+    s = wb2.active
+    s.title = 'Report'
+    s['A1'] = 'x'
+    s.page_setup.orientation = 'landscape'
+    s.page_setup.paperSize = s.PAPERSIZE_LEGAL
+    s.page_setup.fitToWidth = 2
+    s.page_setup.fitToHeight = 0
+    s.sheet_properties.pageSetUpPr.fitToPage = True
+    s.page_margins.left = 0.25
+    s.page_margins.right = 0.25
+    s.page_margins.top = 0.75
+    s.page_margins.bottom = 0.75
+    s.page_margins.header = 0.3
+    s.page_margins.footer = 0.3
+    s.print_area = 'A1:F30'
+    s.print_title_rows = '1:3'
+    s.print_title_cols = 'A:A'
+    s.print_options.headings = True
+    from openpyxl.worksheet.pagebreak import Break  # noqa: E402
+    s.row_breaks.append(Break(id=15))
+    s.col_breaks.append(Break(id=3))
+    s.oddHeader.center.text = 'Sales & Co'
+    s.oddFooter.right.text = 'Page &P of &N'
+    p2 = os.path.join(OUT, 'openpyxl_print.xlsx')
+    wb2.save(p2)
+    with zipfile.ZipFile(p2) as z:
+        sx = z.read('xl/worksheets/sheet1.xml').decode()
+    rel = os.path.relpath(p2, ROOT)
+    res = json.loads(run_jsc('var PATH = ' + json.dumps(rel) + ';\n' + PRINT_IMPORT_DRIVER, 'print_import_driver.js'))
+    ps = res['ps'][0]
+    check(ps is not None, 'pageSetup imported')
+    eq((ps['orientation'], ps['paper'], ps['fitToPage'], ps['fitWidth'], ps['fitHeight']), ('landscape', 'legal', True, 2, 0), 'openpyxl page setup')
+    eq((ps['margins']['left'], ps['margins']['top']), (0.25, 0.75), 'openpyxl margins')
+    eq(ps['printArea'], [{'r1': 0, 'c1': 0, 'r2': 29, 'c2': 5}], 'openpyxl print area')
+    eq((ps['titleRows'], ps['titleCols']), ({'r1': 0, 'r2': 2}, {'c1': 0, 'c2': 0}), 'openpyxl print titles')
+    eq(ps['headings'], True, 'openpyxl headings')
+    eq(res['warnings'], [], 'openpyxl print import warnings (empty even/first headers ignored)')
+    # openpyxl writes <brk id="15" .../>; man attribute decides whether it is a manual break
+    want_rb = [15] if 'man="1"' in sx else []
+    eq((ps['rowBreaks'], ps['colBreaks']), (want_rb, [3] if want_rb else []), 'openpyxl breaks (brk id == first row of the new page, 0-based)')
+    eq((ps['header']['center'], ps['footer']['right']), ('Sales & Co', 'Page &[Page] of &[Pages]'), 'openpyxl header/footer')
+
+
 if __name__ == '__main__':
     verify_export()
     verify_import()
+    verify_print_settings()
     print('verify_xlsx: %d checks, %d failed' % (checks, len(failures)))
     sys.exit(1 if failures else 0)

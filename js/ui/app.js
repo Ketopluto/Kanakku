@@ -100,8 +100,9 @@
         if (mq.addEventListener) mq.addEventListener('change', upd); else if (mq.addListener) mq.addListener(upd);
       }
       this.updateTitle();
-      // restore the autosaved session (IndexedDB: no fixed size cap, only the browser's disk quota)
-      OX.Store.get(AUTOSAVE_KEY).then(function (rec) {
+      // restore the autosaved session / offer crash recovery (journal in IndexedDB: see persistence.js)
+      if (OX.Persistence) OX.Persistence.startup(this);
+      else OX.Store.get(AUTOSAVE_KEY).then(function (rec) {
         if (!rec || !rec.json || !OX.Native || self.dirty) return;
         try {
           const wb = OX.Native.deserialize(rec.json);
@@ -145,6 +146,7 @@
       if (wb.activeSheet === undefined || wb.activeSheet >= wb.sheets.length) wb.activeSheet = 0;
       this.sheet = wb.sheets[wb.activeSheet];
       wb.on(function (evt) { self.onWorkbookChange(evt); });
+      if (OX.Persistence) OX.Persistence.onWorkbook(this, wb, initial);
       wb.recalc();
       if (OX.BigUI && wb.sheets.some(function (s) { return s.kind === 'table'; })) OX.BigUI.attach(this, wb);
       if (!initial && this.grid) {
@@ -664,9 +666,10 @@
         if (!self.isGridFocused(e)) return;
         e.preventDefault();
         const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+        const html = e.clipboardData ? e.clipboardData.getData('text/html') : '';
         const values = self._pasteValuesNext; self._pasteValuesNext = false;
         if (OX.BigUI && OX.BigUI.isBig(self.sheet)) { OX.BigUI.paste(self, text); return; }
-        self.doPaste(text, values ? 'values' : 'all');
+        self.doPaste(text, values ? 'values' : 'all', html);
       });
     }
     isGridFocused(e) { return document.activeElement === this.keysink && !this.editor.active && !(e.target && e.target.closest && e.target.closest('.dialog')); }
@@ -686,7 +689,7 @@
       this.grid.requestRender();
     }
 
-    doPaste(text, mode) {
+    doPaste(text, mode, html) {
       const self = this;
       const target = this.range;
       const norm = function (s) { return (s || '').replace(/\r\n/g, '\n').replace(/\n$/, ''); };
@@ -699,7 +702,14 @@
         });
         return;
       }
+      // rich tables from Excel / Google Sheets / web pages, then large non-tab delimited text (import preview)
+      if (html && mode !== 'values' && OX.Import && OX.Import.pasteHTML) {
+        let done = false;
+        this.run(function () { done = OX.Import.pasteHTML(self, html, text, target); });
+        if (done) { this.grid.copyRect = null; this.clip = null; return; }
+      }
       if (!text) return;
+      if (mode !== 'values' && OX.Import && OX.Import.maybeImportPaste && OX.Import.maybeImportPaste(this, text, target)) { this.grid.copyRect = null; this.clip = null; return; }
       const rows = Ops.parseTSV(text);
       this.grid.copyRect = null; this.clip = null;
       this.run(function () {
@@ -854,6 +864,7 @@
 
     // ----- autosave -----
     scheduleAutosave() {
+      if (OX.Persistence) return;   // the journal listens to workbook changes itself
       const self = this;
       clearTimeout(this._asTimer);
       // big workbooks take longer to serialise: back off so autosave never makes editing sluggish
@@ -861,6 +872,7 @@
       this._asTimer = setTimeout(function () { self.autosaveNow(); }, delay);
     }
     autosaveNow() {
+      if (OX.Persistence) { OX.Persistence.flush(); return; }
       if (!OX.Native) return;
       const self = this;
       try {
@@ -874,7 +886,7 @@
         if (!this._asWarned) { this._asWarned = true; this.toast('This workbook is too large to autosave in the browser. Save to a file regularly.'); }
       }
     }
-    clearAutosave() { OX.Store.del(AUTOSAVE_KEY).catch(function () { /* ignore */ }); }
+    clearAutosave() { if (OX.Persistence) OX.Persistence.discardCurrent(); OX.Store.del(AUTOSAVE_KEY).catch(function () { /* ignore */ }); }
 
     // ----- files -----
     newWorkbook() {
@@ -895,7 +907,7 @@
     open() {
       const self = this;
       if (window.showOpenFilePicker) {
-        window.showOpenFilePicker({ types: [{ description: 'Spreadsheets', accept: { 'application/octet-stream': ['.xlsx', '.xlsm', '.csv', '.tsv', '.txt', '.osheet'] } }], multiple: false })
+        window.showOpenFilePicker({ types: [{ description: 'Spreadsheets', accept: { 'application/octet-stream': ['.xlsx', '.xlsm', '.ods', '.csv', '.tsv', '.txt', '.json', '.osheet'] } }], multiple: false })
           .then(function (hs) { const h = hs[0]; return h.getFile().then(function (f) { self.openFile(f, h); }); })
           .catch(function (e) { if (e && e.name !== 'AbortError') self.fallbackOpen(); });
         return;
@@ -918,14 +930,15 @@
       const done = function (wb, fmt) {
         self.fileName = name.replace(/\.[^.]+$/, '');
         self.fileFormat = fmt;
-        self.fileHandle = fmt === 'xlsx' || fmt === 'osheet' ? (handle || null) : null;
+        self.fileHandle = fmt === 'xlsx' || fmt === 'osheet' || fmt === 'ods' ? (handle || null) : null;
         self.setWorkbook(wb);
         self.dirty = false;
         self.updateTitle();
         self.autosaveNow();
         const warn = wb.importWarnings && wb.importWarnings.length;
         if (warn) console.warn('Import warnings:', wb.importWarnings);
-        self.toast('Opened ' + name + (warn ? ' — ' + warn + ' unsupported item(s) skipped (details in the browser console)' : ''));
+        if (warn && OX.Persistence) OX.Persistence.showNotes('Opened ' + name + '. Some content was skipped or changed:', wb.importWarnings, 'opening the file');
+        self.toast('Opened ' + name + (warn ? ' — ' + warn + ' compatibility note(s); see the Compatibility Notes panel' : ''));
       };
       reader.onerror = function () { self.alert('Could not read the file.'); };
       // very large delimited files open as disk-backed data tables (no row limit)
@@ -933,6 +946,8 @@
         OX.BigUI.importCSV(self, file);
         return;
       }
+      // CSV/TSV/TXT (import preview), JSON and ODS are handled by import.js
+      if (OX.Import && OX.Import.openFile && OX.Import.openFile(self, file, ext, done, handle)) return;
       if (ext === 'csv' || ext === 'tsv' || ext === 'txt') {
         reader.onload = function () {
           self.run(function () {
@@ -963,7 +978,7 @@
 
     save(forceDialog) {
       if (this.editor.active && !this.editor.commit()) return;
-      const fmt = this.fileFormat === 'osheet' || this.fileFormat === 'xlsx' ? this.fileFormat : null;
+      const fmt = this.fileFormat === 'osheet' || this.fileFormat === 'xlsx' || this.fileFormat === 'ods' ? this.fileFormat : null;
       if (!fmt || forceDialog) { OX.Dialogs.saveAs(this); return; }
       this.saveAs(fmt, this.fileName, !forceDialog);
     }
@@ -977,6 +992,8 @@
         if (OX.CSV.toBytes) return { data: OX.CSV.toBytes(rows, fmt === 'tsv' ? '\t' : ',', { bom: true }), mime: 'text/csv', ext: fmt };
         return { data: '﻿' + OX.CSV.stringify(rows, fmt === 'tsv' ? '\t' : ','), mime: 'text/csv', ext: fmt };
       }
+      if (fmt === 'ods') return { data: OX.ODS.write(this.wb), mime: 'application/vnd.oasis.opendocument.spreadsheet', ext: 'ods' };
+      if (fmt === 'json') return { data: OX.JSONIO.toBytes(this.sheet, {}), mime: 'application/json', ext: 'json' };
       if (fmt === 'html') return { data: OX.Print.toHTMLDocument(this), mime: 'text/html', ext: 'html' };
       throw new Error('Unknown format ' + fmt);
     }
@@ -985,15 +1002,22 @@
       const self = this;
       let out;
       try { out = this.buildFile(fmt); } catch (e) { console.error(e); this.alert('Could not save: ' + e.message); return; }
+      // read the produced file back and compare before writing it (never silently write a corrupt file)
+      if (OX.Persistence && (fmt === 'xlsx' || fmt === 'ods') && !this._exportChecked) {
+        const check = OX.Persistence.validateExport(this.wb, fmt, out.data);
+        if (!check.ok) { OX.Persistence.confirmExport(this, fmt, check, function () { self._exportChecked = true; try { self.saveAs(fmt, name, reuseHandle); } finally { self._exportChecked = false; } }); return; }
+      }
+      if (OX.Persistence) OX.Persistence.setStatus('saving');
       const filename = (name || this.fileName) + '.' + out.ext;
       const blob = new Blob([out.data], { type: out.mime });
       const finish = function () {
-        if (fmt === 'xlsx' || fmt === 'osheet') { self.fileFormat = fmt; self.fileName = (name || self.fileName); self.dirty = false; self.updateTitle(); }
+        if (fmt === 'xlsx' || fmt === 'osheet' || fmt === 'ods') { self.fileFormat = fmt; self.fileName = (name || self.fileName); self.dirty = false; self.updateTitle(); }
+        if (OX.Persistence) { if (self.dirty) OX.Persistence.setStatus('unsaved'); else OX.Persistence.onSaved(self); }
         self.toast('Saved ' + filename + (fmt === 'csv' || fmt === 'tsv' ? ' (active sheet only)' : ''));
       };
       if (reuseHandle && this.fileHandle && this.fileHandle.createWritable) {
         this.fileHandle.createWritable().then(function (w) { return w.write(blob).then(function () { return w.close(); }); })
-          .then(finish).catch(function (e) { self.alert('Could not save: ' + e.message); });
+          .then(finish).catch(function (e) { if (OX.Persistence) OX.Persistence.setStatus('unsaved'); self.alert('Could not save: ' + e.message); });
         return;
       }
       if (window.showSaveFilePicker) {
@@ -1001,11 +1025,11 @@
         window.showSaveFilePicker({ suggestedName: filename, types: [{ description: out.ext.toUpperCase() + ' file', accept: accept }] })
           .then(function (h) {
             return h.createWritable().then(function (w) { return w.write(blob).then(function () { return w.close(); }); }).then(function () {
-              if (fmt === 'xlsx' || fmt === 'osheet') { self.fileHandle = h; name = (h.name || filename).replace(/\.[^.]+$/, ''); }
+              if (fmt === 'xlsx' || fmt === 'osheet' || fmt === 'ods') { self.fileHandle = h; name = (h.name || filename).replace(/\.[^.]+$/, ''); }
               finish();
             });
           })
-          .catch(function (e) { if (e && e.name !== 'AbortError') { self.download(blob, filename); finish(); } });
+          .catch(function (e) { if (e && e.name !== 'AbortError') { self.download(blob, filename); finish(); } else if (OX.Persistence) OX.Persistence.setStatus(self.dirty ? 'unsaved' : (self.fileFormat ? 'saved' : '')); });
         return;
       }
       this.download(blob, filename);
@@ -1076,7 +1100,8 @@
         { label: 'Cut', shortcut: OX.isMac ? '⌘X' : 'Ctrl+X', action: function () { self.doCopy(true, null); self.copyToSystem(); } },
         { label: 'Copy', shortcut: OX.isMac ? '⌘C' : 'Ctrl+C', action: function () { self.doCopy(false, null); self.copyToSystem(); } },
         { label: 'Paste', shortcut: OX.isMac ? '⌘V' : 'Ctrl+V', action: function () { self.pasteFromSystem('all'); } },
-        { label: 'Paste Special', submenu: pasteSub },
+        { label: 'Paste Special…', shortcut: OX.isMac ? '⌃⌘V' : 'Ctrl+Alt+V', action: c('pasteSpecial') },
+        { label: 'Paste Options', submenu: pasteSub },
         { sep: true }
       ];
       if (area === 'colhdr') {
@@ -1115,6 +1140,7 @@
           { label: 'Define Name…', action: c('defineName') }
         ].filter(Boolean));
       }
+      (OX.contextMenuHooks || []).forEach(function (fn) { try { items = fn(items, area, self) || items; } catch (e) { console.error(e); } }); // feature modules add items
       OX.Menu.open(items, x, y);
     }
 

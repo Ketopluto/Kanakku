@@ -58,7 +58,7 @@
   </footer>
 </div>
 <textarea id="keysink" aria-label="Spreadsheet keyboard input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
-<input type="file" id="file-input" accept=".xlsx,.xlsm,.csv,.tsv,.txt,.osheet" hidden>
+<input type="file" id="file-input" accept=".xlsx,.xlsm,.ods,.csv,.tsv,.txt,.json,.osheet" hidden>
 <div id="print-root"></div>
 <div id="a11y-status" class="sr-only" role="status" aria-live="polite"></div>
 <div id="a11y-alert" class="sr-only" role="alert" aria-live="assertive"></div>
@@ -83,11 +83,16 @@
 <script src="js/core/ops.js"></script>
 <script src="js/core/tables.js"></script>
 <script src="js/core/flashfill.js"></script>
+<script src="js/core/pivot.js"></script>
 <!-- File formats -->
 <script src="js/io/zip.js"></script>
 <script src="js/io/xlsx.js"></script>
+<script src="js/io/xlsx-extras.js"></script>
 <script src="js/io/csv.js"></script>
 <script src="js/io/native.js"></script>
+<script src="js/io/textimport.js"></script>
+<script src="js/io/json.js"></script>
+<script src="js/io/ods.js"></script>
 <!-- Data tables (100M+ rows): disk-backed columnar store in a Web Worker -->
 <script src="js/big/worker-bundle.js"></script>
 <script src="js/big/client.js"></script>
@@ -97,13 +102,25 @@
 <script src="js/ui/ribbon.js"></script>
 <script src="js/ui/commands.js"></script>
 <script src="js/ui/framework.js"></script>
+<script src="js/ui/pagelayout.js"></script>
+<script src="js/ui/import.js"></script>
+<script src="js/ui/persistence.js"></script>
 <script src="js/ui/bigsheet.js"></script>
 <script src="js/ui/dialogs.js"></script>
 <script src="js/ui/charts.js"></script>
+<script src="js/ui/pivot.js"></script>
 <script src="js/ui/print.js"></script>
 <script src="js/ui/fnhelp.js"></script>
 <script src="js/ui/formula-ide.js"></script>
 <script src="js/ui/audit.js"></script>
+<!-- Review, objects, cell styles, extensions -->
+<script src="js/ui/protection.js"></script>
+<script src="js/ui/review.js"></script>
+<script src="js/ui/links.js"></script>
+<script src="js/ui/objects.js"></script>
+<script src="js/ui/cellstyles.js"></script>
+<script src="js/ui/extensions.js"></script>
+<script src="js/ui/newwindow.js"></script>
 <script src="js/ui/tables.js"></script>
 <script src="js/ui/datatools.js"></script>
 <script src="js/ui/app.js"></script>
