@@ -334,7 +334,16 @@
    *         axis: 'row'|'col', at: index, count: n (positive insert, negative delete) }
    */
   function adjustForStructure(ast, spec) {
-    let changed = false;
+    let changed = false, lossy = false;
+    // fast path: nothing to do unless some reference to the target sheet reaches index >= at
+    const tl = spec.sheet.toLowerCase(), isRowAx = spec.axis === 'row';
+    let touches = false;
+    walk(ast, function (n) {
+      if (touches || n.t !== 'ref') return;
+      if ((n.sheet || spec.hostSheet).toLowerCase() !== tl) return;
+      if (isRowAx ? n.kind !== 'cols' && n.r2 >= spec.at : n.kind !== 'rows' && n.c2 >= spec.at) touches = true;
+    });
+    if (!touches) return { ast: ast, changed: false, lossy: false };
     const out = map(ast, function (n) {
       if (n.t !== 'ref') return undefined;
       const target = n.sheet || spec.hostSheet;
@@ -348,25 +357,27 @@
       if (cnt > 0) {
         if (lo >= at) lo += cnt;
         if (hi >= at) hi += cnt;
-        if (lo >= max) { changed = true; return { t: 'referr', sheet: n.sheet }; }
-        if (hi >= max) hi = max - 1;
+        if (lo >= max) { changed = true; lossy = true; return { t: 'referr', sheet: n.sheet }; }
+        if (hi >= max) { hi = max - 1; lossy = true; }
       } else {
         const del = -cnt, end = at + del - 1;
-        if (lo >= at && hi <= end) { changed = true; return { t: 'referr', sheet: n.sheet }; }
+        if (lo >= at && hi <= end) { changed = true; lossy = true; return { t: 'referr', sheet: n.sheet }; }
+        // an endpoint inside the deleted band can't be restored by re-inserting
+        if ((lo >= at && lo <= end) || (hi >= at && hi <= end)) lossy = true;
         const shift = function (x, isHi) {
           if (x > end) return x - del;
           if (x >= at) return isHi ? at - 1 : at;
           return x;
         };
         lo = shift(lo, false); hi = shift(hi, true);
-        if (hi < lo) { changed = true; return { t: 'referr', sheet: n.sheet }; }
+        if (hi < lo) { changed = true; lossy = true; return { t: 'referr', sheet: n.sheet }; }
       }
       const m = Object.assign({}, n, { a: n.a.slice() });
       if (isRow) { m.r1 = lo; m.r2 = hi; } else { m.c1 = lo; m.c2 = hi; }
       if (m.r1 !== n.r1 || m.r2 !== n.r2 || m.c1 !== n.c1 || m.c2 !== n.c2) changed = true;
       return m;
     });
-    return { ast: out, changed: changed };
+    return { ast: changed ? out : ast, changed: changed, lossy: lossy };
   }
 
   /** Move references that point into a moved block (cut & paste). */

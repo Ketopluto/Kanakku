@@ -539,14 +539,10 @@
     const max = isRow ? OX.MAX_ROWS : OX.MAX_COLS;
     const del = count < 0 ? -count : 0;
     const spec = function (hs) { return { sheet: sheet.name, hostSheet: hs, axis: axis, at: at, count: count }; };
-    const inv = function (hs) { return { sheet: sheet.name, hostSheet: hs, axis: axis, at: at, count: -count }; };
     const adjust = function (hsName, cell, origKey, store) {
       const res = F.adjustForStructure(cell.f, spec(hsName));
       if (!res.changed) return cell;
-      if (collect) {
-        const back = F.adjustForStructure(res.ast, inv(hsName)).ast;
-        if (F.toString(back) !== F.toString(cell.f)) store.push([origKey, cell]);
-      }
+      if (collect && res.lossy) store.push([origKey, cell]);
       return Object.assign({}, cell, { f: res.ast, _deps: null, _pass: undefined, val: undefined, arr: undefined });
     };
     // move cells of the target sheet (adjusting its own formulas on the way)
