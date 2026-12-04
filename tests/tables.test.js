@@ -376,6 +376,17 @@
     wb.tx('dup', function () { TB.copyTables(wb, sh, dst); });
     T.eq(dst.tables[0].name, 'Table2');
     T.eq(dst.getInput(0, 6), '=SUM(Table2[Qty])');
+    T.eq(dst.getValue(2, 3), 60, 'calculated column works on the copy');
+    wb.undo();
+    T.eq(dst.tables.length, 0, 'undo copyTables');
+    wb.redo();
+    T.eq(dst.tables[0].name, 'Table2'); T.eq(dst.getInput(0, 6), '=SUM(Table2[Qty])', 'redo keeps renamed refs');
+    // two tables copied -> distinct sequential names
+    const w2 = T.wb({ A1: 'a', A2: '1', C1: 'b', C2: '2' }), s2 = w2.sheets[0];
+    TB.create(w2, s2, { r1: 0, c1: 0, r2: 1, c2: 0 }, { hasHeaders: true }); TB.create(w2, s2, { r1: 0, c1: 2, r2: 1, c2: 2 }, { hasHeaders: true });
+    const d2 = w2.addSheet('D');
+    w2.tx('dup', function () { TB.copyTables(w2, s2, d2); });
+    T.eq(d2.tables.map(function (t) { return t.name; }).join(','), 'Table3,Table4', 'sequential names');
   });
 
   T.suite('tables: styles', function () {

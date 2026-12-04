@@ -152,6 +152,7 @@
         sh.freezeRows = src.freezeRows; sh.freezeCols = src.freezeCols; sh.defaultColWidth = src.defaultColWidth; sh.defaultRowHeight = src.defaultRowHeight;
         sh.charts = OX.deepClone(src.charts).map(function (c) { c.id = 'c' + Math.random().toString(36).slice(2); return c; });
         sh.autoFilter = OX.deepClone(src.autoFilter);
+        if (OX.Tables) OX.Tables.copyTables(wb, src, sh); // copied tables get new names (Table1 -> Table2)
       });
     });
     app.activateSheet(wb.sheets.indexOf(src) + 1);

@@ -951,23 +951,28 @@
   T.copyTables = function (wb, src, dst) {
     if (!src.tables || !src.tables.length) return;
     const map = {};
-    const tables = src.tables.map(function (t) {
+    const old = dst.tables;
+    dst.tables = [];
+    src.tables.forEach(function (t) {
+      // one at a time so each new name is taken before the next is chosen (Table3, Table4, ...)
       const nt = OX.deepClone(t);
-      nt.id = nextId(wb) + Object.keys(map).length;
+      nt.id = nextId(wb);
       nt.name = T.uniqueName(wb, t.name.replace(/\d+$/, '') || 'Table');
-      while (Object.keys(map).some(function (k) { return map[k] === nt.name; })) nt.name = nt.name + '_';
       map[t.name.toLowerCase()] = nt.name;
-      return nt;
+      dst.tables = dst.tables.concat([nt]);
     });
-    dst.tables = tables;
+    const upd = [];
     dst.cells.forEach(function (cell, k) {
       if (!cell.f || !hasSref(cell.f)) return;
       const ast = F.map(cell.f, function (n) {
         if (n.t === 'sref' && n.table && map[n.table.toLowerCase()]) return Object.assign({}, n, { table: map[n.table.toLowerCase()] });
+        if (n.t === 'name' && !n.sheet && map[n.name.toLowerCase()]) return { t: 'name', name: map[n.name.toLowerCase()] };
         return undefined;
       });
-      dst.cells.set(k, Object.assign({}, cell, { f: ast, _deps: null }));
+      upd.push([k, Object.assign({}, cell, { f: ast, _deps: null })]);
     });
+    upd.forEach(function (x) { wb._put(dst, x[0], x[1]); });
+    void old;
     const tbl = dst.tables;
     wb.recordOp(function () { dst.tables = []; bump(wb); }, function () { dst.tables = tbl; bump(wb); });
     bump(wb);
