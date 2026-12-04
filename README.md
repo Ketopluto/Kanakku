@@ -39,7 +39,9 @@ npm run dist:win     # build an installer (run on Windows)
 | Data | Sort (multi-level), AutoFilter (values and conditions), find & replace (sheet or workbook, wildcards), Go To / Go To Special, remove duplicates, text to columns, data validation (lists with drop-downs, numbers, dates, text length, custom), fill series (numbers, dates, months, weekdays, "Item 1"…) |
 | Tables & data tools | Excel tables (Insert › Table, Ctrl/⌘+T or Ctrl/⌘+L) with structured references (`Table1[Col]`, `[@Col]`, `Table1[#Totals]`…), 12 table styles, totals row, calculated columns, auto-expansion, independent per-table filters (text, number, date, color, top 10) and sort by color; Flash Fill (Ctrl/⌘+E), Advanced Filter, data cleanup (trim, clean, change case, remove blank rows, text → numbers), split column with live preview |
 | Conditional formatting | Highlight rules, top/bottom, above/below average, duplicates, formulas, color scales, data bars, icon sets, rules manager |
-| Insert | Charts (column, bar, line, area, pie, doughnut, scatter), pivot tables, notes, sheets |
+| Insert | Charts (column, bar, line, area, pie, doughnut, scatter), pivot tables, pictures, shapes, text boxes, hyperlinks (Ctrl/⌘+K), notes, sheets |
+| Review | Threaded comments with replies and resolve, notes (show all, next/previous, convert to comments), sheet and workbook protection with locked/hidden cells and passwords |
+| Styles & extensions | Cell Styles gallery (Good/Bad/Neutral, headings, accents, number styles, custom styles), text orientation, plugins ([docs/PLUGINS.md](docs/PLUGINS.md)), LAMBDA custom functions, a JavaScript automation console, View › New Window |
 | Clipboard | Copy/cut/paste within the app (formulas adjust), paste values/formulas/formats/transpose, and plain-text exchange with Excel, Google Sheets, Numbers and other apps |
 | Files | `.xlsx` read/write, CSV/TSV (auto-detected delimiters, UTF-8 with BOM), `.osheet` (lossless), HTML export, print / Save as PDF, drag-and-drop to open, autosave of your session |
 | Undo | Undo/redo (up to 200 steps) for every operation, including structural changes |
@@ -57,9 +59,14 @@ See **Help › Keyboard Shortcuts** in the app for the full list.
 - defined names
 - AutoFilter, data validation and conditional formatting
 - notes, tab colors and hidden sheets
+- threaded comments (with replies, authors and resolved state; older Excel versions see them as notes)
+- hyperlinks (web, email and links to places in the workbook)
+- sheet and workbook protection, including passwords (SHA-512, compatible with Excel) and locked/hidden cells
+- pictures (PNG, JPEG, GIF, BMP), shapes and text boxes
 
-These are **not** written to `.xlsx` yet: charts, images, hyperlinks, sheet protection and print setup. Charts
-are preserved in `.osheet`. When an imported file contains something unsupported, the app says so after
+These are **not** written to `.xlsx` yet: charts and print setup. Charts are preserved in `.osheet`. SVG and WebP
+pictures are kept in `.osheet` only. Custom cell style names and comment descriptions of custom functions are also
+`.osheet`-only, but the formatting itself is written. When an imported file contains something unsupported, the app says so after
 opening it, and the browser console lists each item.
 
 Legacy binary `.xls` files are not supported. Save them as `.xlsx` first.
@@ -82,8 +89,8 @@ and backs off automatically for very large workbooks.
 
 ## Known differences from Excel
 
-- **Not included:** VBA/macros, Power Query, external data connections, the `A1#` spill-reference operator, threaded comments, sheet protection,
-  sparklines, slicers, real-time collaboration.
+- **Not included:** VBA/macros, Power Query, external data connections, the `A1#` spill-reference operator,
+  sparklines, @mentions in comments, split panes (use View › New Window), slicers, real-time collaboration.
 - **Partly different:**
   - Pivot tables are created as static summaries.
   - Charts cover the common types only.

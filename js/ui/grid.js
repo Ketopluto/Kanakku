@@ -583,6 +583,7 @@
         ctx.beginPath(); ctx.arc(cx, cy, 5 * z, 0, Math.PI * 2); ctx.fill();
         iconW = 14 * z;
       }
+      if (st && st.rot && !this.showFormulas && this.drawRotatedText && !t.offscreen) { this.drawRotatedText(t, text, font, fontPx, color, ha, va, st); return; } // text orientation (cellstyles.js)
       if (st && st.wrap && !t.offscreen) {
         const lines = this.wrapLines(String(text), font, w - pad * 2 - indent - iconW);
         const lh = fontPx * 1.2;
