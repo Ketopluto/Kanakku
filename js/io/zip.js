@@ -2,7 +2,7 @@
  *  OX.Utf8.encode(str) -> Uint8Array, OX.Utf8.decode(bytes) -> str
  *  OX.Base64.encode(bytes) -> str,     OX.Base64.decode(str) -> Uint8Array
  *  OX.Zip.crc32(bytes), OX.Zip.deflateRaw(bytes, level), OX.Zip.inflateRaw(bytes, expectedSize)
- *  OX.Zip.write([{name, data}], {level}) -> Uint8Array
+ *  OX.Zip.write([{name, data, store?}], {level}) -> Uint8Array  (store: true keeps that entry uncompressed)
  *  OX.Zip.read(bytes) -> { name: Uint8Array } (synchronous) */
 (function (OX) {
   'use strict';
@@ -546,7 +546,7 @@
 
   function setU64(v, o, x) { v.setUint32(o, x % 4294967296, true); v.setUint32(o + 4, Math.floor(x / 4294967296), true); }
 
-  /** files: [{name, data: Uint8Array|string}] -> Uint8Array zip archive.
+  /** files: [{name, data: Uint8Array|string, store?: true (never compress this entry)}] -> Uint8Array zip archive.
    * opts: {level (0-9, default 6), date, zip64: force ZIP64 records}. ZIP64 is used automatically past 4 GB / 65535 entries. */
   function write(files, opts) {
     opts = opts || {};
@@ -561,7 +561,7 @@
       const data = toBytes(f.data);
       const crc = crc32(data);
       let method = 0, comp = data;
-      if (level > 0 && data.length > 0) {
+      if (level > 0 && data.length > 0 && !f.store) {
         const d = deflateRaw(data, level);
         if (d.length < data.length) { method = 8; comp = d; }
       }
