@@ -368,11 +368,11 @@
       if (sh.freezeRows || sh.freezeCols) { Ops.freeze(app.wb, sh, 0, 0); return; }
       const a = app.sel.active;
       const fr = app.grid.firstVisibleRow(), fc = app.grid.firstVisibleCol();
-      app.grid.scroller.scrollTop = 0; app.grid.scroller.scrollLeft = 0;
+      app.grid.scrollY = 0; app.grid.scroller.scrollLeft = 0;
       void fr; void fc;
       Ops.freeze(app.wb, sh, a.r, a.c);
     },
-    freezeTopRow: function (app) { app.grid.scroller.scrollTop = 0; Ops.freeze(app.wb, app.sheet, 1, 0); },
+    freezeTopRow: function (app) { app.grid.scrollY = 0; Ops.freeze(app.wb, app.sheet, 1, 0); },
     freezeFirstCol: function (app) { app.grid.scroller.scrollLeft = 0; Ops.freeze(app.wb, app.sheet, 0, 1); },
     unfreeze: function (app) { Ops.freeze(app.wb, app.sheet, 0, 0); },
     gridlines: function (app) { app.wb.tx('Gridlines', function () { app.wb.setProp(app.sheet, 'showGrid', app.sheet.showGrid === false); }); },

@@ -148,7 +148,7 @@
       wb.recalc();
       if (!initial && this.grid) {
         this.grid.sel = { ranges: [{ r1: 0, c1: 0, r2: 0, c2: 0 }], active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 } };
-        this.grid.scroller.scrollTop = 0; this.grid.scroller.scrollLeft = 0;
+        this.grid.scrollY = 0; this.grid.scroller.scrollLeft = 0;
         this.grid.copyRect = null; this.clip = null;
         this.grid.axisKey = null;
         this.renderTabs();
@@ -193,7 +193,7 @@
         const st = this.sheet.styleAt(a.r, a.c);
         const txt = v === null ? 'blank' : OX.NumFmt.format(v, st && st.nf).text;
         const multi = !(r.r1 === r.r2 && r.c1 === r.c2);
-        OX.announce(OX.addr(a.r, a.c) + ', ' + txt + (multi ? ', ' + OX.rangeAddr(r.r1, r.c1, Math.min(r.r2, OX.MAX_ROWS - 1), Math.min(r.c2, OX.MAX_COLS - 1)) + ' selected' : ''));
+        OX.announce(OX.addr(a.r, a.c) + ', ' + txt + (multi ? ', ' + OX.rangeAddr(r.r1, r.c1, Math.min(r.r2, OX.ROWS() - 1), Math.min(r.c2, OX.MAX_COLS - 1)) + ' selected' : ''));
       }
       const single = r.r1 === r.r2 && r.c1 === r.c2 || (this.sheet.mergeAt(a.r, a.c) && this.sel.ranges.length === 1 && (function (m) { return m.r1 === r.r1 && m.c1 === r.c1 && m.r2 === r.r2 && m.c2 === r.c2; })(this.sheet.mergeAt(a.r, a.c)));
       if (document.activeElement !== this.nameBox) {
@@ -331,7 +331,7 @@
       else if (dir === 'up') r = r - 1;
       else if (dir === 'right') c = (m ? m.c2 : c) + 1;
       else if (dir === 'left') c = c - 1;
-      if (dir === 'down' || dir === 'up') { while (r > 0 && r < OX.MAX_ROWS - 1 && this.sheet.isRowHidden(r)) r += dir === 'down' ? 1 : -1; }
+      if (dir === 'down' || dir === 'up') { while (r > 0 && r < OX.ROWS() - 1 && this.sheet.isRowHidden(r)) r += dir === 'down' ? 1 : -1; }
       if (dir === 'down' && this._tabStartCol !== undefined) { c = this._tabStartCol; this._tabStartCol = undefined; }
       if (dir === 'right' || dir === 'left') { if (this._tabStartCol === undefined && dir === 'right') this._tabStartCol = s.active.c; }
       this.grid.select(r, c);
@@ -346,7 +346,7 @@
     jump(r, c, dr, dc) {
       const sh = this.sheet;
       const has = function (rr, cc) { return sh.getValue(rr, cc) !== null; };
-      const maxR = OX.MAX_ROWS - 1, maxC = OX.MAX_COLS - 1;
+      const maxR = OX.ROWS() - 1, maxC = OX.MAX_COLS - 1;
       const ext = sh.usedExtent();
       let nr = r, nc = c;
       const step = function () { nr += dr; nc += dc; return nr >= 0 && nc >= 0 && nr <= maxR && nc <= maxC; };
@@ -372,10 +372,10 @@
         if (jump) { const p = this.jump(fr, fc, dr, dc); fr = p.r; fc = p.c; }
         else {
           fr += dr; fc += dc;
-          while (dr && fr > 0 && fr < OX.MAX_ROWS - 1 && this.sheet.isRowHidden(fr)) fr += dr;
+          while (dr && fr > 0 && fr < OX.ROWS() - 1 && this.sheet.isRowHidden(fr)) fr += dr;
           while (dc && fc > 0 && fc < OX.MAX_COLS - 1 && this.sheet.hiddenCols.has(fc)) fc += dc;
         }
-        fr = Math.max(0, Math.min(OX.MAX_ROWS - 1, fr)); fc = Math.max(0, Math.min(OX.MAX_COLS - 1, fc));
+        fr = Math.max(0, Math.min(OX.ROWS() - 1, fr)); fc = Math.max(0, Math.min(OX.MAX_COLS - 1, fc));
         this.grid.select(fr, fc, true);
         this.grid.scrollTo(fr, fc);
         return;
@@ -386,10 +386,10 @@
       else {
         if (m) { if (dr > 0) r = m.r2; if (dc > 0) c = m.c2; }
         r += dr; c += dc;
-        while (dr && r > 0 && r < OX.MAX_ROWS - 1 && this.sheet.isRowHidden(r)) r += dr;
+        while (dr && r > 0 && r < OX.ROWS() - 1 && this.sheet.isRowHidden(r)) r += dr;
         while (dc && c > 0 && c < OX.MAX_COLS - 1 && this.sheet.hiddenCols.has(c)) c += dc;
       }
-      r = Math.max(0, Math.min(OX.MAX_ROWS - 1, r)); c = Math.max(0, Math.min(OX.MAX_COLS - 1, c));
+      r = Math.max(0, Math.min(OX.ROWS() - 1, r)); c = Math.max(0, Math.min(OX.MAX_COLS - 1, c));
       this._tabStartCol = undefined;
       this.grid.select(r, c);
       this.grid.scrollTo(r, c);
@@ -423,7 +423,7 @@
       if (this.editor.active && !this.editor.isFormula()) { if (!this.editor.commit()) return; }
       if (i < 0 || i >= this.wb.sheets.length) return;
       const sh = this.wb.sheets[i];
-      if (this.sheet) this.sheet._sel = { sel: OX.deepClone(this.grid.sel), st: this.grid.scroller.scrollTop, sl: this.grid.scroller.scrollLeft };
+      if (this.sheet) this.sheet._sel = { sel: OX.deepClone(this.grid.sel), st: this.grid.scrollY, sl: this.grid.scroller.scrollLeft };
       this.wb.activeSheet = i;
       this.sheet = sh;
       this.grid.axisKey = null;
@@ -432,7 +432,7 @@
       else this.grid.sel = { ranges: [{ r1: 0, c1: 0, r2: 0, c2: 0 }], active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 } };
       this.grid.extraRows = 0; this.grid.extraCols = 0;
       this.grid.updateSpacer();
-      this.grid.scroller.scrollTop = saved ? saved.st : 0;
+      this.grid.scrollY = saved ? saved.st : 0;
       this.grid.scroller.scrollLeft = saved ? saved.sl : 0;
       this.renderTabs();
       this.onSelectionChange();
@@ -589,7 +589,7 @@
           case '!': if (e.shiftKey) { handled(); this.setNumFmt('#,##0.00'); return; } break;
           case '~': if (e.shiftKey) { handled(); this.setNumFmt('General'); return; } break;
           case '@': case '2': if (e.shiftKey) { handled(); this.setNumFmt('h:mm AM/PM'); return; } break;
-          case ' ': handled(); { const r = this.range; this.grid.selectRect({ r1: 0, c1: r.c1, r2: OX.MAX_ROWS - 1, c2: r.c2 }, this.sel.active); } return;
+          case ' ': handled(); { const r = this.range; this.grid.selectRect({ r1: 0, c1: r.c1, r2: OX.ROWS() - 1, c2: r.c2 }, this.sel.active); } return;
           case 'Home': handled(); this.grid.select(sh.freezeRows, sh.freezeCols, e.shiftKey); this.grid.scrollTo(0, 0); return;
           case 'End': { handled(); const ext = sh.usedExtent(); this.grid.select(Math.max(0, ext.r2), Math.max(0, ext.c2), e.shiftKey); this.grid.scrollTo(Math.max(0, ext.r2), Math.max(0, ext.c2)); return; }
           case 'PageDown': handled(); this.activateSheet(Math.min(this.wb.sheets.length - 1, this.wb.activeSheet + 1)); return;
@@ -624,7 +624,7 @@
           const n = this.grid.visibleRowCount() * (k === 'PageDown' ? 1 : -1);
           if (e.altKey) { this.moveSelection(0, Math.sign(n) * 10, e.shiftKey, false); return; }
           this.moveSelection(n, 0, e.shiftKey, false);
-          this.grid.scroller.scrollTop += n * this.grid.rowAxis.def;
+          this.grid.scrollY += n * this.grid.rowAxis.def;
           return;
         }
         case 'F2': handled(); if (e.shiftKey) { this.cmd('insertNote'); return; } this.editor.start(sh.getInput(this.sel.active.r, this.sel.active.c), 'edit'); return;
@@ -817,7 +817,7 @@
       const r = this.range, sh = this.sheet;
       // find the extent of the adjacent column's data
       let col = r.c1 - 1, last = -1;
-      const probe = function (c) { let rr = r.r2 + 1; while (rr < OX.MAX_ROWS && sh.getValue(rr, c) !== null) rr++; return rr - 1; };
+      const probe = function (c) { let rr = r.r2 + 1; while (rr < OX.ROWS() && sh.getValue(rr, c) !== null) rr++; return rr - 1; };
       if (col >= 0 && sh.getValue(r.r2 + 1, col) !== null) last = probe(col);
       else if (sh.getValue(r.r2 + 1, r.c2 + 1) !== null) last = probe(r.c2 + 1);
       if (last <= r.r2) return;

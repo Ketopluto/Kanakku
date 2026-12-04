@@ -117,7 +117,7 @@
       this.axisKey = key;
       const z = this.zoom;
       const scale = function (m) { const o = new Map(); m.forEach(function (v, k) { o.set(k, Math.round(v * z)); }); return o; };
-      this.rowAxis = new Axis(Math.round(sh.defaultRowHeight * z), scale(sh.rowHeights), sh.hiddenRows, sh.filterHidden, OX.MAX_ROWS);
+      this.rowAxis = new Axis(Math.round(sh.defaultRowHeight * z), scale(sh.rowHeights), sh.hiddenRows, sh.filterHidden, OX.ROWS());
       this.colAxis = new Axis(Math.round(sh.defaultColWidth * z), scale(sh.colWidths), sh.hiddenCols, null, OX.MAX_COLS);
       const maxRowDigits = String(Math.max(1000, this.lastVisibleRowGuess || 0)).length;
       this.rowHeaderW = this.showHeaders ? Math.max(36, Math.round((maxRowDigits * 8 + 14) * Math.max(0.8, Math.min(z, 1.5)))) : 0;
@@ -137,7 +137,7 @@
     screenY(r) {
       const sh = this.sheet;
       if (r < sh.freezeRows) return this.headerH + this.rowY(r);
-      return this.headerH + this.frozenH + this.rowY(r) - this.rowY(sh.freezeRows) - this.scroller.scrollTop;
+      return this.headerH + this.frozenH + this.rowY(r) - this.rowY(sh.freezeRows) - this.scrollY;
     }
     /** Hit test: returns {r, c, area: 'cell'|'colhdr'|'rowhdr'|'corner'} */
     hit(x, y) {
@@ -152,8 +152,8 @@
       if (xx < this.frozenW) c = this.colAxis.indexAt(xx);
       else c = this.colAxis.indexAt(this.colX(sh.freezeCols) + xx - this.frozenW + this.scroller.scrollLeft);
       if (yy < this.frozenH) r = this.rowAxis.indexAt(yy);
-      else r = this.rowAxis.indexAt(this.rowY(sh.freezeRows) + yy - this.frozenH + this.scroller.scrollTop);
-      return { r: Math.max(0, Math.min(OX.MAX_ROWS - 1, r)), c: Math.max(0, Math.min(OX.MAX_COLS - 1, c)), area: area };
+      else r = this.rowAxis.indexAt(this.rowY(sh.freezeRows) + yy - this.frozenH + this.scrollY);
+      return { r: Math.max(0, Math.min(OX.ROWS() - 1, r)), c: Math.max(0, Math.min(OX.MAX_COLS - 1, c)), area: area };
     }
 
     updateSpacer() {
@@ -161,19 +161,59 @@
       const sh = this.sheet;
       const ext = sh.formattedExtent ? sh.usedExtent() : { r2: 0, c2: 0 };
       const a = this.sel.active;
-      const lastR = Math.min(OX.MAX_ROWS - 1, Math.max(ext.r2 + 60, a.r + 60, (this.extraRows || 0), 100));
+      const lastR = Math.min(OX.ROWS() - 1, Math.max(ext.r2 + 60, a.r + 60, (this.extraRows || 0), 100));
       const lastC = Math.min(OX.MAX_COLS - 1, Math.max(ext.c2 + 20, a.c + 20, (this.extraCols || 0), 30));
       this.lastVisibleRowGuess = lastR;
       const w = this.rowHeaderW + this.frozenW + this.colX(lastC + 1) - this.colX(sh.freezeCols);
-      const h = this.headerH + this.frozenH + this.rowY(lastR + 1) - this.rowY(sh.freezeRows);
+      let h = this.headerH + this.frozenH + this.rowY(lastR + 1) - this.rowY(sh.freezeRows);
+      if (sh.maxRows) h = this.headerH + this.frozenH + this.rowY(sh.maxRows) - this.rowY(sh.freezeRows) + 40;
       this.spacer.style.width = w + 'px';
-      this.spacer.style.height = h + 'px';
+      const viewH = Math.max(1, this.scroller.clientHeight || this.cssH);
+      const LIMIT = Grid.SCALE_LIMIT;
+      const wasScaled = this.scaled;
+      if (h > LIMIT) {
+        const keep = this.scrollY;
+        this.scaled = true;
+        this.spacer.style.height = LIMIT + 'px';
+        this.maxScrollY = Math.max(0, h - viewH);
+        this.scaleRatio = this.maxScrollY / Math.max(1, LIMIT - viewH);
+        if (!wasScaled) this._vy = Math.min(keep || 0, this.maxScrollY);
+      } else {
+        const keep = wasScaled ? this._vy : null;
+        this.scaled = false;
+        this.maxScrollY = undefined;
+        this.spacer.style.height = h + 'px';
+        if (keep !== null) this.scroller.scrollTop = keep;
+      }
+    }
+
+    /**
+     * Vertical scroll offset in content pixels. Browsers cap element sizes (~16-33M px), so sheets taller than
+     * SCALE_LIMIT use a scaled scrollbar: dragging the thumb maps proportionally, while wheel/keyboard scrolling
+     * stays pixel-exact via this virtual offset.
+     */
+    get scrollY() { return this.scaled ? this._vy : this.scroller.scrollTop; }
+    set scrollY(v) {
+      v = Math.max(0, Math.min(v, this.maxScrollY !== undefined ? this.maxScrollY : v));
+      if (!this.scaled) { this.scroller.scrollTop = v; return; }
+      this._vy = v;
+      this._ignoreScroll = true;
+      this.scroller.scrollTop = this.scaleRatio ? v / this.scaleRatio : 0;
+      this.requestRender();
+      if (this.app.onGridScroll) this.app.onGridScroll();
     }
 
     onScroll() {
-      // grow the scrollable area as the user approaches the end (like Excel)
       const s = this.scroller;
-      if (s.scrollTop + s.clientHeight > s.scrollHeight - 200) { this.extraRows = (this.extraRows || 100) + 200; this.updateSpacer(); }
+      if (this.scaled) {
+        if (this._ignoreScroll) { this._ignoreScroll = false; }
+        else this._vy = Math.min(this.maxScrollY, s.scrollTop * this.scaleRatio);
+        this.requestRender();
+        if (this.app.onGridScroll) this.app.onGridScroll();
+        return;
+      }
+      // grow the scrollable area as the user approaches the end (like Excel)
+      if (!this.sheet.maxRows && s.scrollTop + s.clientHeight > s.scrollHeight - 200) { this.extraRows = (this.extraRows || 100) + 200; this.updateSpacer(); }
       if (s.scrollLeft + s.clientWidth > s.scrollWidth - 200) { this.extraCols = (this.extraCols || 30) + 20; this.updateSpacer(); }
       this.requestRender();
       this.app.onGridScroll && this.app.onGridScroll();
@@ -195,8 +235,8 @@
       }
       if (r >= sh.freezeRows) {
         const y0 = this.rowY(r) - this.rowY(sh.freezeRows), y1 = y0 + this.rowAxis.sizeOf(r);
-        if (y0 < s.scrollTop) s.scrollTop = y0;
-        else if (y1 > s.scrollTop + viewH) s.scrollTop = Math.min(y0, y1 - viewH);
+        if (y0 < this.scrollY) this.scrollY = y0;
+        else if (y1 > this.scrollY + viewH) this.scrollY = Math.min(y0, y1 - viewH);
       }
       this.requestRender();
     }
@@ -227,7 +267,7 @@
       return r;
     }
     select(r, c, extend, add) {
-      r = Math.max(0, Math.min(OX.MAX_ROWS - 1, r));
+      r = Math.max(0, Math.min(OX.ROWS() - 1, r));
       c = Math.max(0, Math.min(OX.MAX_COLS - 1, c));
       const s = this.sel;
       if (extend) {
@@ -264,7 +304,7 @@
       this.cf = OX.Ops.condFormatEvaluator(this.wb, sh);
 
       const X0 = this.rowHeaderW, Y0 = this.headerH;
-      const sl = this.scroller.scrollLeft, st = this.scroller.scrollTop;
+      const sl = this.scroller.scrollLeft, st = this.scrollY;
       // visible column / row lists for frozen + scrolled parts
       const colsFrozen = [], colsMain = [], rowsFrozen = [], rowsMain = [];
       for (let c = 0; c < sh.freezeCols; c++) { const w = this.colAxis.sizeOf(c); if (w > 0) colsFrozen.push({ c: c, x: X0 + this.colX(c), w: w }); }
@@ -281,7 +321,7 @@
       }
       let r = this.rowAxis.indexAt(baseY + st);
       if (r < sh.freezeRows) r = sh.freezeRows;
-      for (; r < OX.MAX_ROWS; r++) {
+      for (; r < OX.ROWS(); r++) {
         const y = mainY0 + this.rowY(r) - baseY - st;
         if (y > this.cssH) break;
         const h = this.rowAxis.sizeOf(r);
@@ -674,7 +714,7 @@
       const ranges = this.sel.ranges;
       for (let i = 0; i < ranges.length; i++) {
         const rr = ranges[i];
-        const rc = this.cellRectScreen(rr.r1, rr.c1, Math.min(rr.r2, OX.MAX_ROWS - 1), Math.min(rr.c2, OX.MAX_COLS - 1));
+        const rc = this.cellRectScreen(rr.r1, rr.c1, Math.min(rr.r2, OX.ROWS() - 1), Math.min(rr.c2, OX.MAX_COLS - 1));
         const isSingle = rr.r1 === rr.r2 && rr.c1 === rr.c2 || (sh.mergeAt(rr.r1, rr.c1) && (function () { const m = sh.mergeAt(rr.r1, rr.c1); return m.r1 === rr.r1 && m.c1 === rr.c1 && m.r2 === rr.r2 && m.c2 === rr.c2; })());
         if (!isSingle || ranges.length > 1) {
           ctx.fillStyle = theme.selFill;
@@ -730,7 +770,7 @@
       for (let i = 0; i < this.refHighlights.length; i++) {
         const h = this.refHighlights[i];
         if (h.sheetId !== sh.id) continue;
-        const rc = this.cellRectScreen(h.r1, h.c1, Math.min(h.r2, OX.MAX_ROWS - 1), Math.min(h.c2, OX.MAX_COLS - 1));
+        const rc = this.cellRectScreen(h.r1, h.c1, Math.min(h.r2, OX.ROWS() - 1), Math.min(h.c2, OX.MAX_COLS - 1));
         ctx.strokeStyle = h.color; ctx.lineWidth = 2; ctx.setLineDash(h.dashed ? [4, 3] : []);
         ctx.strokeRect(rc.x + 1, rc.y + 1, rc.w - 2, rc.h - 2);
         ctx.setLineDash([]);
@@ -755,7 +795,7 @@
       const sel = this.sel.ranges;
       const colSel = function (c) { return sel.some(function (r) { return c >= r.c1 && c <= r.c2; }); };
       const rowSel = function (r) { return sel.some(function (x) { return r >= x.r1 && r <= x.r2; }); };
-      const fullCol = function (c) { return sel.some(function (r) { return r.r1 === 0 && r.r2 === OX.MAX_ROWS - 1 && c >= r.c1 && c <= r.c2; }); };
+      const fullCol = function (c) { return sel.some(function (r) { return r.r1 === 0 && r.r2 === OX.ROWS() - 1 && c >= r.c1 && c <= r.c2; }); };
       const fullRow = function (rr) { return sel.some(function (x) { return x.c1 === 0 && x.c2 === OX.MAX_COLS - 1 && rr >= x.r1 && rr <= x.r2; }); };
       ctx.font = HEADER_FONT;
       ctx.textBaseline = 'middle';
@@ -809,7 +849,13 @@
       sc.addEventListener('dblclick', function (e) { self.onDblClick(e); });
       sc.addEventListener('contextmenu', function (e) { self.onContextMenu(e); });
       sc.addEventListener('wheel', function (e) {
-        if (e.ctrlKey || e.metaKey) { e.preventDefault(); self.app.zoomBy(e.deltaY < 0 ? 0.1 : -0.1); }
+        if (e.ctrlKey || e.metaKey) { e.preventDefault(); self.app.zoomBy(e.deltaY < 0 ? 0.1 : -0.1); return; }
+        if (self.scaled) {
+          e.preventDefault();
+          const unit = e.deltaMode === 1 ? self.rowAxis.def : e.deltaMode === 2 ? self.cssH : 1;
+          self.scrollY = self.scrollY + e.deltaY * unit;
+          if (e.deltaX) self.scroller.scrollLeft += e.deltaX * unit;
+        }
       }, { passive: false });
     }
 
@@ -872,7 +918,7 @@
         const h = this.hit(p.x, p.y);
         const inSel = this.sel.ranges.some(function (r) { return h.r >= r.r1 && h.r <= r.r2 && h.c >= r.c1 && h.c <= r.c2; });
         if (!inSel && h.area === 'cell') this.select(h.r, h.c);
-        else if (!inSel && h.area === 'colhdr') this.selectRect({ r1: 0, c1: h.c, r2: OX.MAX_ROWS - 1, c2: h.c }, { r: this.firstVisibleRow(), c: h.c });
+        else if (!inSel && h.area === 'colhdr') this.selectRect({ r1: 0, c1: h.c, r2: OX.ROWS() - 1, c2: h.c }, { r: this.firstVisibleRow(), c: h.c });
         else if (!inSel && h.area === 'rowhdr') this.selectRect({ r1: h.r, c1: 0, r2: h.r, c2: OX.MAX_COLS - 1 }, { r: h.r, c: this.firstVisibleCol() });
         return;
       }
@@ -911,18 +957,18 @@
       if (ed.active) { if (!ed.commit()) return; }
       app.focusGrid();
       const extend = e.shiftKey, add = (e.metaKey || e.ctrlKey) && !e.shiftKey;
-      if (h.area === 'corner') { this.selectRect({ r1: 0, c1: 0, r2: OX.MAX_ROWS - 1, c2: OX.MAX_COLS - 1 }, { r: this.firstVisibleRow(), c: this.firstVisibleCol() }); return; }
+      if (h.area === 'corner') { this.selectRect({ r1: 0, c1: 0, r2: OX.ROWS() - 1, c2: OX.MAX_COLS - 1 }, { r: this.firstVisibleRow(), c: this.firstVisibleCol() }); return; }
       if (h.area === 'colhdr') {
         const startC = extend ? this.sel.anchor.c : h.c;
         const setCols = function (c) {
-          const rect = { r1: 0, c1: Math.min(startC, c), r2: OX.MAX_ROWS - 1, c2: Math.max(startC, c) };
+          const rect = { r1: 0, c1: Math.min(startC, c), r2: OX.ROWS() - 1, c2: Math.max(startC, c) };
           if (add) { self.sel.ranges.push(rect); } else self.sel.ranges = [rect];
           if (!extend) { self.sel.active = { r: self.firstVisibleRow(), c: startC }; self.sel.anchor = { r: self.sel.active.r, c: startC }; }
           app.onSelectionChange(); self.requestRender();
         };
         setCols(h.c);
         this.dragging = 'cols';
-        const move = function (ev) { const q = self.localXY(ev); const hh = self.hit(q.x, Math.max(q.y, self.headerH + 1)); self.sel.ranges.pop(); const rect = { r1: 0, c1: Math.min(startC, hh.c), r2: OX.MAX_ROWS - 1, c2: Math.max(startC, hh.c) }; self.sel.ranges.push(rect); app.onSelectionChange(); self.requestRender(); self.autoScroll(q); };
+        const move = function (ev) { const q = self.localXY(ev); const hh = self.hit(q.x, Math.max(q.y, self.headerH + 1)); self.sel.ranges.pop(); const rect = { r1: 0, c1: Math.min(startC, hh.c), r2: OX.ROWS() - 1, c2: Math.max(startC, hh.c) }; self.sel.ranges.push(rect); app.onSelectionChange(); self.requestRender(); self.autoScroll(q); };
         const up = function () { self.dragging = null; window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); self.stopAutoScroll(); };
         window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
         return;
@@ -954,13 +1000,13 @@
     autoScroll(q) {
       const self = this;
       const dx = q.x > this.scroller.clientWidth - 10 ? 20 : (q.x < this.rowHeaderW + this.frozenW && this.scroller.scrollLeft > 0 ? -20 : 0);
-      const dy = q.y > this.scroller.clientHeight - 10 ? 20 : (q.y < this.headerH + this.frozenH && this.scroller.scrollTop > 0 ? -20 : 0);
+      const dy = q.y > this.scroller.clientHeight - 10 ? 20 : (q.y < this.headerH + this.frozenH && this.scrollY > 0 ? -20 : 0);
       this.stopAutoScroll();
-      if (dx || dy) this.autoTimer = setInterval(function () { self.scroller.scrollLeft += dx; self.scroller.scrollTop += dy; }, 40);
+      if (dx || dy) this.autoTimer = setInterval(function () { self.scroller.scrollLeft += dx; self.scrollY += dy; }, 40);
     }
     stopAutoScroll() { if (this.autoTimer) { clearInterval(this.autoTimer); this.autoTimer = null; } }
 
-    firstVisibleRow() { this.ensureAxes(); return this.rowAxis.indexAt(this.rowY(this.sheet.freezeRows) + this.scroller.scrollTop); }
+    firstVisibleRow() { this.ensureAxes(); return this.rowAxis.indexAt(this.rowY(this.sheet.freezeRows) + this.scrollY); }
     firstVisibleCol() { this.ensureAxes(); return this.colAxis.indexAt(this.colX(this.sheet.freezeCols) + this.scroller.scrollLeft); }
     visibleRowCount() { this.ensureAxes(); return Math.max(1, Math.floor((this.cssH - this.headerH - this.frozenH) / (this.rowAxis.def || 20)) - 1); }
 
@@ -999,7 +1045,7 @@
         let targets = [rt.index];
         const sel = self.sel.ranges;
         if (rt.axis === 'col') {
-          const r = sel.find(function (x) { return x.r1 === 0 && x.r2 === OX.MAX_ROWS - 1 && rt.index >= x.c1 && rt.index <= x.c2; });
+          const r = sel.find(function (x) { return x.r1 === 0 && x.r2 === OX.ROWS() - 1 && rt.index >= x.c1 && rt.index <= x.c2; });
           if (r) { targets = []; for (let c = r.c1; c <= r.c2; c++) targets.push(c); }
           if (s === 0) OX.Ops.hide(app.wb, app.sheet, 'col', targets[0], targets[targets.length - 1], true);
           else { app.wb.tx('Column width', function () { targets.forEach(function (c) { app.wb.setMapValue(app.sheet.colWidths, c, s); if (app.sheet.hiddenCols.has(c)) app.wb.setSetMember(app.sheet.hiddenCols, c, false); }); }); }
@@ -1144,6 +1190,7 @@
       return max;
     }
   }
+  Grid.SCALE_LIMIT = 8000000; // px; beyond this the vertical scrollbar is scaled
   OX.Grid = Grid;
   OX.gridDecorators = OX.gridDecorators || [];
   OX.cellIndicators = OX.cellIndicators || [];

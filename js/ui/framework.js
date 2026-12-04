@@ -3,6 +3,9 @@
 (function (OX) {
   'use strict';
 
+  /** Row count of the active sheet (data tables can exceed Excel's 1,048,576). */
+  OX.ROWS = function () { const sh = OX.app && OX.app.sheet; return (sh && sh.maxRows) || OX.MAX_ROWS; };
+
   // ---------- Event bus ----------
   const handlers = new Map();
   OX.events = {
