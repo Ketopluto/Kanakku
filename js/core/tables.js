@@ -1034,7 +1034,8 @@
   };
   /** Union the rows hidden by each table's filters into `hidden`. */
   T.addHiddenRows = function (sheet, hidden) {
-    sheet.tables.forEach(function (t) {
+    if (sheet.advFilter && OX.DataTools) OX.DataTools.advancedHidden(sheet, hidden);
+    (sheet.tables || []).forEach(function (t) {
       const fs = t.filters;
       const offs = fs ? Object.keys(fs) : [];
       if (!offs.length) return;

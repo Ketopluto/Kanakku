@@ -556,6 +556,7 @@
 
   // ---------- AutoFilter dropdown ----------
   D.filterMenu = function (app, c, x, y) {
+    if (OX.TablesUI) return OX.TablesUI.filterMenu(app, c, x, y); // shared dropdown: text/number/date/color filters
     const sh = app.sheet, af = sh.autoFilter;
     const off = c - af.c1;
     const cur = af.filters[off] || null;

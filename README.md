@@ -37,6 +37,7 @@ npm run dist:win     # build an installer (run on Windows)
 | Functions | Math & trig, statistical (incl. distributions and regression), financial (incl. bonds), text, date & time, lookup & reference, logical, information, engineering, dynamic arrays and LAMBDA helpers |
 | Formatting | Fonts, sizes, bold/italic/underline/strike, colors, fills, borders, alignment, indent, number formats (General, number, currency, accounting, date/time, percent, fraction, scientific, text, and custom format codes with sections, colors and conditions) |
 | Data | Sort (multi-level), AutoFilter (values and conditions), find & replace (sheet or workbook, wildcards), Go To / Go To Special, remove duplicates, text to columns, data validation (lists with drop-downs, numbers, dates, text length, custom), fill series (numbers, dates, months, weekdays, "Item 1"…) |
+| Tables & data tools | Excel tables (Insert › Table, Ctrl/⌘+T or Ctrl/⌘+L) with structured references (`Table1[Col]`, `[@Col]`, `Table1[#Totals]`…), 12 table styles, totals row, calculated columns, auto-expansion, independent per-table filters (text, number, date, color, top 10) and sort by color; Flash Fill (Ctrl/⌘+E), Advanced Filter, data cleanup (trim, clean, change case, remove blank rows, text → numbers), split column with live preview |
 | Conditional formatting | Highlight rules, top/bottom, above/below average, duplicates, formulas, color scales, data bars, icon sets, rules manager |
 | Insert | Charts (column, bar, line, area, pie, doughnut, scatter), pivot tables, notes, sheets |
 | Clipboard | Copy/cut/paste within the app (formulas adjust), paste values/formulas/formats/transpose, and plain-text exchange with Excel, Google Sheets, Numbers and other apps |
@@ -81,8 +82,7 @@ and backs off automatically for very large workbooks.
 
 ## Known differences from Excel
 
-- **Not included:** VBA/macros, Power Query, external data connections, table objects with structured
-  references (`Table1[Col]`), the `A1#` spill-reference operator, threaded comments, sheet protection,
+- **Not included:** VBA/macros, Power Query, external data connections, the `A1#` spill-reference operator, threaded comments, sheet protection,
   sparklines, slicers, real-time collaboration.
 - **Partly different:**
   - Pivot tables are created as static summaries.

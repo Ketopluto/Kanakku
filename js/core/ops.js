@@ -771,9 +771,9 @@
     });
   };
 
-  /** Effective fill or font color of a cell (style + table style; '' if none). */
+  /** Explicit fill or font color of a cell ('' if none; table banding doesn't count, like Excel). */
   Ops.cellColor = function (sheet, r, c, by) {
-    const st = sheet.displayStyle(r, c);
+    const st = sheet.styleAt(r, c);
     return String((st && (by === 'font' ? st.color : st.fill)) || '').toUpperCase();
   };
 
@@ -833,7 +833,7 @@
       }
     }
     // each table filters its own rows independently
-    if (OX.Tables && sheet.tables && sheet.tables.length) OX.Tables.addHiddenRows(sheet, hidden);
+    if (OX.Tables) OX.Tables.addHiddenRows(sheet, hidden); // + advanced filter in place
     wb.setProp(sheet, 'filterHidden', hidden);
   };
   /** Does row r pass column filter f (values list and/or condition)? Extended by js/core/tables.js. */
