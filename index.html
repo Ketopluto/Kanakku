@@ -18,8 +18,10 @@
     <div id="quick-access"></div>
     <div id="doc-title" class="doc-title">Book1</div>
     <div class="titlebar-spacer"></div>
+    <input id="cmd-search" class="title-search" type="search" readonly aria-label="Search commands" autocomplete="off">
+    <span id="save-status" class="save-status" aria-live="polite"></span>
   </header>
-  <nav id="ribbon-tabs" role="tablist"></nav>
+  <nav id="ribbon-tabs" role="tablist" aria-label="Ribbon"></nav>
   <div id="ribbon"></div>
   <div id="formula-bar">
     <div class="namebox-wrap">
@@ -34,7 +36,10 @@
     <textarea id="formula-input" rows="1" spellcheck="false" aria-label="Formula Bar" autocomplete="off"></textarea>
     <button id="formula-expand" type="button" title="Expand formula bar" aria-label="Expand formula bar">⌄</button>
   </div>
-  <main id="grid-host" aria-label="Spreadsheet grid"></main>
+  <div id="workspace">
+    <main id="grid-host" aria-label="Spreadsheet grid" role="application" aria-roledescription="spreadsheet"></main>
+    <aside id="side-panel" hidden></aside>
+  </div>
   <footer id="bottom">
     <div class="sheet-bar">
       <button id="add-sheet" type="button" title="New sheet (Shift+F11)" aria-label="New sheet">+</button>
@@ -55,6 +60,8 @@
 <textarea id="keysink" aria-label="Spreadsheet keyboard input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
 <input type="file" id="file-input" accept=".xlsx,.xlsm,.csv,.tsv,.txt,.osheet" hidden>
 <div id="print-root"></div>
+<div id="a11y-status" class="sr-only" role="status" aria-live="polite"></div>
+<div id="a11y-alert" class="sr-only" role="alert" aria-live="assertive"></div>
 <noscript><p style="padding:2em">OpenSheet needs JavaScript enabled.</p></noscript>
 
 <!-- Core engine (pure JS, no DOM) -->
@@ -83,6 +90,7 @@
 <script src="js/ui/editor.js"></script>
 <script src="js/ui/ribbon.js"></script>
 <script src="js/ui/commands.js"></script>
+<script src="js/ui/framework.js"></script>
 <script src="js/ui/dialogs.js"></script>
 <script src="js/ui/charts.js"></script>
 <script src="js/ui/print.js"></script>

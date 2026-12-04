@@ -312,6 +312,12 @@
         if (sh.freezeRows) { ctx.moveTo(X0, mainY0 + 0.5); ctx.lineTo(this.cssW, mainY0 + 0.5); }
         ctx.stroke();
       }
+      // feature decorators (trace arrows, highlights, ...) draw over the cells, under the headers
+      if (OX.gridDecorators && OX.gridDecorators.length) {
+        ctx.save(); ctx.beginPath(); ctx.rect(X0, Y0, this.cssW - X0, this.cssH - Y0); ctx.clip();
+        for (let i = 0; i < OX.gridDecorators.length; i++) { try { OX.gridDecorators[i](ctx, this); } catch (e) { console.error(e); } }
+        ctx.restore();
+      }
       if (this.showHeaders) this.drawHeaders(colsFrozen.concat(colsMain), rowsFrozen.concat(rowsMain));
       this.app.onGridRendered && this.app.onGridRendered();
     }
@@ -1132,5 +1138,7 @@
     }
   }
   OX.Grid = Grid;
+  OX.gridDecorators = OX.gridDecorators || [];
+  OX.Grid.addDecorator = function (fn) { OX.gridDecorators.push(fn); if (OX.app && OX.app.grid) OX.app.grid.requestRender(); return fn; };
   OX.REF_COLORS = REF_COLORS;
 })(globalThis.OX = globalThis.OX || {});

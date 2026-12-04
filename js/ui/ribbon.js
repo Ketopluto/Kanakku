@@ -423,6 +423,10 @@
             { label: 'Freeze Top Row', action: c('freezeTopRow') }, { label: 'Freeze First Column', action: c('freezeFirstCol') }]; } }
         ] },
         { label: 'Appearance', items: [
+          { big: true, icon: 'fill', label: 'Accent Color', menu: function () { return [
+            ['#217346', 'Green (default)'], ['#2B579A', 'Blue'], ['#7719AA', 'Purple'], ['#C43E1C', 'Orange'], ['#B7472A', 'Red'], ['#038387', 'Teal'], ['#5C5C5C', 'Graphite'], ['#E3008C', 'Pink']
+          ].map(function (c) { return { label: c[1], color: c[0], checked: (OX.Settings.get('accent') || '#217346') === c[0], action: function () { app.cmd('accent', c[0]); } }; })
+            .concat([{ sep: true }, { label: 'Custom…', action: function () { const i = document.createElement('input'); i.type = 'color'; i.value = OX.Settings.get('accent') || '#217346'; i.addEventListener('change', function () { app.cmd('accent', i.value); }); i.click(); } }]); } },
           { big: true, icon: 'grid', label: 'Theme', menu: function () { return [
             { label: 'Use System Setting', action: function () { app.cmd('theme', 'auto'); } }, { label: 'Light', action: function () { app.cmd('theme', 'light'); } }, { label: 'Dark', action: function () { app.cmd('theme', 'dark'); } }]; } }
         ] }
@@ -477,11 +481,43 @@
   }
 
   // ---------- Build ----------
+  // Extension points: feature modules / plugins add tabs and groups (before or after build).
+  const extTabs = [];   // {def, after}
+  const extGroups = []; // {tab, group, before}
   const Ribbon = {
+    /** def: {id, label, groups:[...], contextual?: (app) => bool, color?} ; opts.after: tab id to insert after */
+    registerTab: function (def, opts) {
+      extTabs.push({ def: def, after: opts && opts.after });
+      if (Ribbon.app) Ribbon.build(Ribbon.app);
+    },
+    /** Add a group to an existing tab (by id). group: {label, items:[...]} */
+    addGroup: function (tabId, group, opts) {
+      extGroups.push({ tab: tabId, group: group, before: opts && opts.before });
+      if (Ribbon.app) Ribbon.build(Ribbon.app);
+    },
+    defs: function (app) {
+      const defs = tabs(app);
+      extTabs.forEach(function (x) {
+        const d = typeof x.def === 'function' ? x.def(app) : x.def;
+        const i = x.after ? defs.findIndex(function (t) { return t.id === x.after; }) : -1;
+        const existing = defs.findIndex(function (t) { return t.id === d.id; });
+        if (existing >= 0) defs.splice(existing, 1);
+        if (i >= 0) defs.splice(i + 1, 0, d); else { const help = defs.findIndex(function (t) { return t.id === 'help'; }); defs.splice(help >= 0 ? help : defs.length, 0, d); }
+      });
+      extGroups.forEach(function (x) {
+        const t = defs.find(function (d) { return d.id === x.tab; });
+        if (!t) return;
+        const g = typeof x.group === 'function' ? x.group(app) : x.group;
+        const bi = x.before ? t.groups.findIndex(function (gg) { return gg.label === x.before; }) : -1;
+        if (bi >= 0) t.groups.splice(bi, 0, g); else t.groups.push(g);
+      });
+      return defs;
+    },
     build: function (app) {
       const tabBar = document.getElementById('ribbon-tabs');
       const body = document.getElementById('ribbon');
-      const defs = tabs(app);
+      const defs = Ribbon.defs(app);
+      Ribbon.tabDefs = defs;
       Ribbon.app = app;
       Ribbon.toggles = [];
       Ribbon.selects = {};
@@ -490,9 +526,12 @@
       let current = null;
       defs.forEach(function (t) {
         const btn = document.createElement('button');
-        btn.className = 'rtab' + (t.id === 'file' ? ' file' : '');
+        btn.className = 'rtab' + (t.id === 'file' ? ' file' : '') + (t.contextual ? ' contextual' : '');
         btn.textContent = t.label;
         btn.type = 'button';
+        btn.setAttribute('role', 'tab');
+        btn.dataset.tab = t.id;
+        if (t.contextual) { btn.hidden = true; if (t.color) btn.style.setProperty('--ctx-color', t.color); }
         const panel = document.createElement('div');
         panel.className = 'rpanel';
         panel.dataset.tab = t.id;
@@ -500,7 +539,9 @@
         body.appendChild(panel);
         btn.addEventListener('click', function () {
           if (current) { current.btn.classList.remove('active'); current.panel.classList.remove('active'); }
+          if (current) current.btn.setAttribute('aria-selected', 'false');
           btn.classList.add('active'); panel.classList.add('active');
+          btn.setAttribute('aria-selected', 'true');
           current = { btn: btn, panel: panel };
           try { localStorage.setItem('opensheet.tab', t.id); } catch (e) { /* ignore */ }
           Ribbon.refresh(app);
@@ -562,6 +603,15 @@
         lab.appendChild(cb); lab.appendChild(document.createTextNode(' ' + it.check));
         Ribbon.toggles.push({ el: cb, check: it.get });
         return lab;
+      }
+      if (it.cmd && OX.CommandRegistry) {
+        const reg = OX.CommandRegistry.get(it.cmd);
+        if (reg) {
+          const sc = OX.CommandRegistry.shortcutText(reg);
+          if (!it.title) it = Object.assign({}, it, { title: (it.label || reg.label) + (sc ? ' (' + sc + ')' : '') });
+          if (!it.label && !it.icon) it = Object.assign({}, it, { label: reg.label });
+          if (!it.icon && reg.icon) it = Object.assign({}, it, { icon: reg.icon });
+        }
       }
       const wrap = document.createElement('div');
       wrap.className = 'rbtn-wrap' + (it.big ? ' big' : '') + (it.small ? ' small' : '');
@@ -632,8 +682,24 @@
       return wrap;
     },
 
+    /** Show/hide contextual tabs for the current selection; activate a newly shown one like Office does. */
+    updateContextual: function (app) {
+      if (!Ribbon.tabDefs) return;
+      Ribbon.tabDefs.forEach(function (t) {
+        if (!t.contextual) return;
+        const btn = t._btn;
+        let on = false;
+        try { on = !!t.contextual(app); } catch (e) { on = false; }
+        if (btn && btn.hidden === on) {
+          btn.hidden = !on;
+          if (on && t.autoActivate !== false && !Ribbon._userPickedTab) btn.click();
+          if (!on && btn.classList.contains('active')) { const home = Ribbon.tabDefs.find(function (d) { return d.id === 'home'; }); if (home && home._btn) home._btn.click(); }
+        }
+      });
+    },
     refresh: function (app) {
       if (!Ribbon.toggles || !app.grid) return;
+      Ribbon.updateContextual(app);
       const st = app.activeStyle();
       Ribbon.toggles.forEach(function (t) {
         if (t.check) { t.el.checked = !!t.check(); return; }

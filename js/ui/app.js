@@ -72,7 +72,15 @@
       this.grid = new OX.Grid(this, this.gridHost);
       this.editor = new OX.Editor(this, this.gridHost, this.formulaInput);
       this.charts = new OX.Charts(this);
+      OX.registerBuiltinCommands();
+      OX.events.emit('init', this);  // feature modules register commands / ribbon groups here
+      if (OX.Settings.get('ribbonCollapsed')) document.body.classList.add('ribbon-collapsed');
       OX.Ribbon.build(this);
+      const search = document.getElementById('cmd-search');
+      if (search) {
+        search.placeholder = 'Search (' + (OX.isMac ? '⌥Q' : 'Alt+Q') + ')';
+        search.addEventListener('focus', function () { search.blur(); OX.Palette.open(self); });
+      }
       this.bindKeys();
       this.bindClipboard();
       this.bindFormulaBar();
@@ -113,7 +121,21 @@
       try { mode = localStorage.getItem('opensheet.theme') || 'auto'; } catch (e) { mode = 'auto'; }
       const dark = mode === 'dark' || (mode === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-      this.theme = dark ? THEMES.dark : THEMES.light;
+      // accent color drives chrome (CSS tokens) and the canvas selection colors
+      const accent = (OX.Settings && OX.Settings.get('accent')) || '#217346';
+      const rgb = [1, 3, 5].map(function (i) { return parseInt(accent.slice(i, i + 2), 16); });
+      const shade = function (f) { return '#' + rgb.map(function (v) { return Math.max(0, Math.min(255, Math.round(v * f))).toString(16).padStart(2, '0'); }).join(''); };
+      const root = document.documentElement.style;
+      root.setProperty('--accent', accent);
+      root.setProperty('--accent-strong', shade(0.78));
+      root.setProperty('--accent-soft', 'rgba(' + rgb.join(',') + ',' + (dark ? 0.2 : 0.12) + ')');
+      const base = dark ? THEMES.dark : THEMES.light;
+      this.theme = Object.assign({}, base, {
+        selBorder: dark ? shade(1.25) : accent,
+        selFill: 'rgba(' + rgb.join(',') + ',' + (dark ? 0.14 : 0.12) + ')',
+        headerSelText: dark ? shade(1.6) : shade(0.78),
+        headerSelStrong: dark ? 'rgba(' + rgb.join(',') + ',0.45)' : 'rgba(' + rgb.join(',') + ',0.25)'
+      });
     }
 
     setWorkbook(wb, initial) {
@@ -153,6 +175,7 @@
       this.charts.render();
       OX.Ribbon.refresh(this);
       this.scheduleAutosave();
+      OX.events.emit('change', evt);
       this.updateTitle();
       if (this.wb.circular.length && !this._circWarned) {
         this._circWarned = true;
@@ -164,6 +187,14 @@
 
     onSelectionChange() {
       const a = this.sel.active, r = this.range;
+      OX.events.emit('selection', this);
+      if (!this.editor || !this.editor.active) {
+        const v = this.sheet.getValue(a.r, a.c);
+        const st = this.sheet.styleAt(a.r, a.c);
+        const txt = v === null ? 'blank' : OX.NumFmt.format(v, st && st.nf).text;
+        const multi = !(r.r1 === r.r2 && r.c1 === r.c2);
+        OX.announce(OX.addr(a.r, a.c) + ', ' + txt + (multi ? ', ' + OX.rangeAddr(r.r1, r.c1, Math.min(r.r2, OX.MAX_ROWS - 1), Math.min(r.c2, OX.MAX_COLS - 1)) + ' selected' : ''));
+      }
       const single = r.r1 === r.r2 && r.c1 === r.c2 || (this.sheet.mergeAt(a.r, a.c) && this.sel.ranges.length === 1 && (function (m) { return m.r1 === r.r1 && m.c1 === r.c1 && m.r2 === r.r2 && m.c2 === r.c2; })(this.sheet.mergeAt(a.r, a.c)));
       if (document.activeElement !== this.nameBox) {
         if (single) this.nameBox.value = this.nameForRange(r) || OX.addr(a.r, a.c);
@@ -408,6 +439,7 @@
       this.charts.render();
       this.grid.requestRender();
       OX.Ribbon.refresh(this);
+      OX.events.emit('sheet', sh);
       if (!this.editor.active) this.focusGrid();
     }
 
@@ -508,6 +540,8 @@
         if (e.target === ks || self.editor.active || e.target.closest && e.target.closest('.dialog')) return;
         if (mod && (e.key === 's' || e.key === 'S')) { e.preventDefault(); self.cmd(e.shiftKey ? 'saveAs' : 'save'); }
         if (mod && (e.key === 'o' || e.key === 'O')) { e.preventDefault(); self.cmd('open'); }
+        if ((e.altKey && e.code === 'KeyQ' && !mod) || (mod && e.shiftKey && e.code === 'KeyP')) { e.preventDefault(); OX.Palette.open(self); }
+        if (e.key === 'F6') { e.preventDefault(); OX.cycleRegion(self, e.shiftKey); }
         if (mod && (e.key === 'z' || e.key === 'Z') && e.target.tagName !== 'INPUT') { e.preventDefault(); if (e.shiftKey) self.redo(); else self.undo(); }
       });
     }
@@ -519,6 +553,7 @@
       const k = e.key;
       if (this.charts.selected && (k === 'Delete' || k === 'Backspace')) { e.preventDefault(); this.charts.deleteSelected(); return; }
       const handled = function () { e.preventDefault(); e.stopPropagation(); };
+      if ((e.altKey && e.code === 'KeyQ' && !mod) || (mod && e.shiftKey && e.code === 'KeyP')) { handled(); OX.Palette.open(this); return; }
       if (mod && !e.altKey) {
         switch (k.length === 1 ? k.toLowerCase() : k) {
           case 'z': handled(); if (e.shiftKey) this.redo(); else this.undo(); return;
@@ -569,6 +604,11 @@
         }
       }
       if (e.altKey && (k === '=' || e.code === 'Equal') && !mod) { handled(); this.cmd('autosum'); return; }
+      if (mod && k === 'F1') { handled(); this.cmd('toggleRibbon'); return; }
+      if (mod && (k === '/' || e.code === 'Slash')) { handled(); this.cmd('shortcuts'); return; }
+      if (k === 'F6') { handled(); OX.cycleRegion(this, e.shiftKey); return; }
+      if (k === 'F3' && e.shiftKey) { handled(); this.cmd('insertFunction'); return; }
+      if (k === 'F3' && mod) { handled(); this.cmd('nameManager'); return; }
       if (e.altKey && e.key === 'ArrowDown') { handled(); this.openValidationPicker(); return; }
       switch (k) {
         case 'ArrowUp': handled(); this.moveSelection(-1, 0, e.shiftKey, mod); return;

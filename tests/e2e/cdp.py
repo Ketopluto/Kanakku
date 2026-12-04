@@ -81,3 +81,15 @@ class Chrome:
     def typ(self, text):
         for ch in text:
             self.key(ch, text=ch, vk=ord(ch.upper()) if ch.isalnum() else 0)
+
+    def wait_ready(self, timeout=15):
+        """Wait until the app has booted (OX.app exists)."""
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            try:
+                if self.ev("typeof OX !== 'undefined' && !!OX.app && !!OX.app.grid"):
+                    return True
+            except Exception:
+                pass
+            time.sleep(0.2)
+        raise RuntimeError("app did not start")

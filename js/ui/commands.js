@@ -388,6 +388,10 @@
       app.setZoom(Math.max(0.1, Math.min(4, Math.floor(z * 10) / 10)));
       g.scrollTo(r.r1, r.c1);
     },
+    accent: function (app, color) {
+      OX.Settings.set('accent', color || '#217346');
+      app.applyTheme(); app.grid.requestRender();
+    },
     theme: function (app, mode) { try { localStorage.setItem('opensheet.theme', mode); } catch (e) { /* ignore */ } app.applyTheme(); app.grid.requestRender(); },
     // help
     shortcuts: function (app) { OX.Dialogs.shortcuts(app); },
@@ -402,7 +406,9 @@
   OX.Commands = {
     list: C,
     run: function (app, id, arg) {
-      const fn = C[id];
+      const reg = OX.CommandRegistry && OX.CommandRegistry.get(id);
+      const fn = (reg && reg.run) || C[id];
+      if (reg && reg.enabled && !reg.enabled(app)) return;
       if (!fn) { console.warn('Unknown command', id); return; }
       if (app.editor && app.editor.active && ['insertFn', 'bold', 'italic', 'underline'].indexOf(id) < 0) {
         if (id === 'insertFunction') { /* allowed while editing */ }
