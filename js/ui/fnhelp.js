@@ -131,7 +131,7 @@ HLOOKUP|Lookup & Reference|lookup_value, table_array, row_index_num, [range_look
 XLOOKUP|Lookup & Reference|lookup_value, lookup_array, return_array, [if_not_found], [match_mode], [search_mode]|Searches a range or array for a match and returns the corresponding item.
 XMATCH|Lookup & Reference|lookup_value, lookup_array, [match_mode], [search_mode]|Returns the relative position of an item in an array.
 LOOKUP|Lookup & Reference|lookup_value, lookup_vector, [result_vector]|Looks up a value in a one-row or one-column range.
-INDEX|Lookup & Reference|array, row_num, [column_num]|Returns a value or reference of the cell at the intersection of a row and column.
+INDEX|Lookup & Reference|array, row_num, [column_num], [area_num]|Returns a value or reference of the cell at the intersection of a row and column.
 MATCH|Lookup & Reference|lookup_value, lookup_array, [match_type]|Returns the relative position of an item in an array.
 CHOOSE|Lookup & Reference|index_num, value1, [value2], ...|Chooses a value from a list based on an index number.
 OFFSET|Lookup & Reference|reference, rows, cols, [height], [width]|Returns a reference offset from a given reference.
@@ -265,6 +265,222 @@ BITXOR|Engineering|number1, number2|Returns a bitwise 'Exclusive Or' of two numb
 CONVERT|Engineering|number, from_unit, to_unit|Converts a number from one measurement system to another.
 DELTA|Engineering|number1, [number2]|Tests whether two values are equal.
 ERF|Engineering|lower_limit, [upper_limit]|Returns the error function.
+ACOSH|Math & Trig|number|Returns the inverse hyperbolic cosine of a number.
+ACOT|Math & Trig|number|Returns the arccotangent of a number.
+ACOTH|Math & Trig|number|Returns the inverse hyperbolic cotangent of a number.
+ASINH|Math & Trig|number|Returns the inverse hyperbolic sine of a number.
+ATANH|Math & Trig|number|Returns the inverse hyperbolic tangent of a number.
+COSH|Math & Trig|number|Returns the hyperbolic cosine of a number.
+COT|Math & Trig|number|Returns the cotangent of an angle (radians).
+COTH|Math & Trig|number|Returns the hyperbolic cotangent of a number.
+CSC|Math & Trig|number|Returns the cosecant of an angle (radians).
+CSCH|Math & Trig|number|Returns the hyperbolic cosecant of an angle.
+SEC|Math & Trig|number|Returns the secant of an angle (radians).
+SECH|Math & Trig|number|Returns the hyperbolic secant of an angle.
+SINH|Math & Trig|number|Returns the hyperbolic sine of a number.
+TANH|Math & Trig|number|Returns the hyperbolic tangent of a number.
+CEILING.PRECISE|Math & Trig|number, [significance]|Rounds a number up to the nearest integer or multiple of significance, regardless of sign.
+FLOOR.PRECISE|Math & Trig|number, [significance]|Rounds a number down to the nearest integer or multiple of significance, regardless of sign.
+ISO.CEILING|Math & Trig|number, [significance]|Rounds a number up to the nearest integer or multiple of significance (ISO rules).
+COMBINA|Math & Trig|number, number_chosen|Returns the number of combinations with repetitions for a given number of items.
+FACTDOUBLE|Math & Trig|number|Returns the double factorial of a number.
+MULTINOMIAL|Math & Trig|number1, [number2], ...|Returns the multinomial of a set of numbers.
+MUNIT|Math & Trig|dimension|Returns the identity matrix of the specified dimension.
+SERIESSUM|Math & Trig|x, n, m, coefficients|Returns the sum of a power series.
+SQRTPI|Math & Trig|number|Returns the square root of (number * pi).
+SUMX2MY2|Math & Trig|array_x, array_y|Returns the sum of the difference of squares of corresponding values in two arrays.
+SUMX2PY2|Math & Trig|array_x, array_y|Returns the sum of the sum of squares of corresponding values in two arrays.
+SUMXMY2|Math & Trig|array_x, array_y|Returns the sum of squares of differences of corresponding values in two arrays.
+AVEDEV|Statistical|number1, [number2], ...|Returns the average of the absolute deviations of data points from their mean.
+BETA.DIST|Statistical|x, alpha, beta, cumulative, [A], [B]|Returns the beta distribution.
+BETA.INV|Statistical|probability, alpha, beta, [A], [B]|Returns the inverse of the cumulative beta distribution.
+BINOM.DIST.RANGE|Statistical|trials, probability_s, number_s, [number_s2]|Returns the probability of a trial result using a binomial distribution.
+BINOM.INV|Statistical|trials, probability_s, alpha|Returns the smallest value for which the cumulative binomial distribution is at least alpha.
+CHISQ.DIST.RT|Statistical|x, deg_freedom|Returns the right-tailed probability of the chi-squared distribution.
+CHISQ.INV|Statistical|probability, deg_freedom|Returns the inverse of the left-tailed chi-squared distribution.
+CHISQ.INV.RT|Statistical|probability, deg_freedom|Returns the inverse of the right-tailed chi-squared distribution.
+CHISQ.TEST|Statistical|actual_range, expected_range|Returns the test for independence (chi-squared).
+CONFIDENCE.T|Statistical|alpha, standard_dev, size|Returns the confidence interval for a population mean, using a Student's t distribution.
+COVARIANCE.P|Statistical|array1, array2|Returns population covariance, the average of the products of paired deviations.
+COVARIANCE.S|Statistical|array1, array2|Returns the sample covariance of paired deviations.
+DEVSQ|Statistical|number1, [number2], ...|Returns the sum of squares of deviations from the sample mean.
+EXPON.DIST|Statistical|x, lambda, cumulative|Returns the exponential distribution.
+F.DIST|Statistical|x, deg_freedom1, deg_freedom2, cumulative|Returns the F probability distribution.
+F.DIST.RT|Statistical|x, deg_freedom1, deg_freedom2|Returns the right-tailed F probability distribution.
+F.INV|Statistical|probability, deg_freedom1, deg_freedom2|Returns the inverse of the F probability distribution.
+F.INV.RT|Statistical|probability, deg_freedom1, deg_freedom2|Returns the inverse of the right-tailed F probability distribution.
+F.TEST|Statistical|array1, array2|Returns the result of an F-test (two-tailed probability that variances differ).
+FISHER|Statistical|x|Returns the Fisher transformation.
+FISHERINV|Statistical|y|Returns the inverse of the Fisher transformation.
+GAMMA|Statistical|number|Returns the Gamma function value.
+GAMMA.DIST|Statistical|x, alpha, beta, cumulative|Returns the gamma distribution.
+GAMMA.INV|Statistical|probability, alpha, beta|Returns the inverse of the gamma cumulative distribution.
+GAMMALN|Statistical|x|Returns the natural logarithm of the gamma function.
+GAMMALN.PRECISE|Statistical|x|Returns the natural logarithm of the gamma function.
+GAUSS|Statistical|z|Returns 0.5 less than the standard normal cumulative distribution.
+HYPGEOM.DIST|Statistical|sample_s, number_sample, population_s, number_pop, cumulative|Returns the hypergeometric distribution.
+KURT|Statistical|number1, [number2], ...|Returns the kurtosis of a data set.
+LOGEST|Statistical|known_y's, [known_x's], [const], [stats]|Returns the parameters of an exponential trend.
+LOGNORM.DIST|Statistical|x, mean, standard_dev, cumulative|Returns the lognormal distribution.
+LOGNORM.INV|Statistical|probability, mean, standard_dev|Returns the inverse of the lognormal cumulative distribution.
+MAXA|Statistical|value1, [value2], ...|Returns the largest value, including numbers, text and logical values.
+MINA|Statistical|value1, [value2], ...|Returns the smallest value, including numbers, text and logical values.
+MODE.MULT|Statistical|number1, [number2], ...|Returns a vertical array of the most frequently occurring values.
+NEGBINOM.DIST|Statistical|number_f, number_s, probability_s, cumulative|Returns the negative binomial distribution.
+PEARSON|Statistical|array1, array2|Returns the Pearson product moment correlation coefficient.
+PERCENTILE.EXC|Statistical|array, k|Returns the k-th percentile of values in a range, where k is in 0..1 exclusive.
+PERCENTRANK.EXC|Statistical|array, x, [significance]|Returns the rank of a value in a data set as a percentage (0..1 exclusive).
+PERCENTRANK.INC|Statistical|array, x, [significance]|Returns the rank of a value in a data set as a percentage (0..1 inclusive).
+PERMUTATIONA|Statistical|number, number_chosen|Returns the number of permutations, with repetitions, for a given number of objects.
+PHI|Statistical|x|Returns the value of the density function for a standard normal distribution.
+PROB|Statistical|x_range, prob_range, lower_limit, [upper_limit]|Returns the probability that values in a range are between two limits.
+QUARTILE.EXC|Statistical|array, quart|Returns the quartile of a data set, based on percentile values from 0..1 exclusive.
+RANK.AVG|Statistical|number, ref, [order]|Returns the rank of a number in a list; ties get the average rank.
+SKEW|Statistical|number1, [number2], ...|Returns the skewness of a distribution.
+SKEW.P|Statistical|number1, [number2], ...|Returns the skewness of a distribution based on a population.
+STANDARDIZE|Statistical|x, mean, standard_dev|Returns a normalized value.
+STDEVA|Statistical|value1, [value2], ...|Estimates standard deviation based on a sample, including text and logical values.
+STDEVPA|Statistical|value1, [value2], ...|Calculates standard deviation based on the entire population, including text and logical values.
+STEYX|Statistical|known_y's, known_x's|Returns the standard error of the predicted y-value for each x in the regression.
+T.DIST.2T|Statistical|x, deg_freedom|Returns the two-tailed Student's t-distribution.
+T.DIST.RT|Statistical|x, deg_freedom|Returns the right-tailed Student's t-distribution.
+T.INV.2T|Statistical|probability, deg_freedom|Returns the two-tailed inverse of the Student's t-distribution.
+TRIMMEAN|Statistical|array, percent|Returns the mean of the interior of a data set.
+VARA|Statistical|value1, [value2], ...|Estimates variance based on a sample, including text and logical values.
+VARPA|Statistical|value1, [value2], ...|Calculates variance based on the entire population, including text and logical values.
+WEIBULL.DIST|Statistical|x, alpha, beta, cumulative|Returns the Weibull distribution.
+Z.TEST|Statistical|array, x, [sigma]|Returns the one-tailed P-value of a z-test.
+BETADIST|Compatibility|x, alpha, beta, [A], [B]|Returns the cumulative beta distribution function (use BETA.DIST).
+BETAINV|Compatibility|probability, alpha, beta, [A], [B]|Returns the inverse of the cumulative beta distribution (use BETA.INV).
+BINOMDIST|Compatibility|number_s, trials, probability_s, cumulative|Returns the binomial distribution probability (use BINOM.DIST).
+CHIDIST|Compatibility|x, deg_freedom|Returns the right-tailed probability of the chi-squared distribution (use CHISQ.DIST.RT).
+CHIINV|Compatibility|probability, deg_freedom|Returns the inverse of the right-tailed chi-squared distribution (use CHISQ.INV.RT).
+CHITEST|Compatibility|actual_range, expected_range|Returns the test for independence (use CHISQ.TEST).
+CONFIDENCE|Compatibility|alpha, standard_dev, size|Returns the confidence interval for a population mean, using a normal distribution (use CONFIDENCE.NORM).
+COVAR|Compatibility|array1, array2|Returns population covariance (use COVARIANCE.P).
+CRITBINOM|Compatibility|trials, probability_s, alpha|Returns the smallest value for which the cumulative binomial distribution is at least alpha (use BINOM.INV).
+EXPONDIST|Compatibility|x, lambda, cumulative|Returns the exponential distribution (use EXPON.DIST).
+FDIST|Compatibility|x, deg_freedom1, deg_freedom2|Returns the right-tailed F probability distribution (use F.DIST.RT).
+FINV|Compatibility|probability, deg_freedom1, deg_freedom2|Returns the inverse of the right-tailed F distribution (use F.INV.RT).
+FTEST|Compatibility|array1, array2|Returns the result of an F-test (use F.TEST).
+GAMMADIST|Compatibility|x, alpha, beta, cumulative|Returns the gamma distribution (use GAMMA.DIST).
+GAMMAINV|Compatibility|probability, alpha, beta|Returns the inverse of the gamma cumulative distribution (use GAMMA.INV).
+HYPGEOMDIST|Compatibility|sample_s, number_sample, population_s, number_pop|Returns the hypergeometric distribution (use HYPGEOM.DIST).
+LOGINV|Compatibility|probability, mean, standard_dev|Returns the inverse of the lognormal cumulative distribution (use LOGNORM.INV).
+LOGNORMDIST|Compatibility|x, mean, standard_dev|Returns the cumulative lognormal distribution (use LOGNORM.DIST).
+MODE|Compatibility|number1, [number2], ...|Returns the most common value in a data set (use MODE.SNGL).
+NEGBINOMDIST|Compatibility|number_f, number_s, probability_s|Returns the negative binomial distribution (use NEGBINOM.DIST).
+NORMDIST|Compatibility|x, mean, standard_dev, cumulative|Returns the normal distribution (use NORM.DIST).
+NORMINV|Compatibility|probability, mean, standard_dev|Returns the inverse of the normal cumulative distribution (use NORM.INV).
+NORMSDIST|Compatibility|z|Returns the standard normal cumulative distribution (use NORM.S.DIST).
+NORMSINV|Compatibility|probability|Returns the inverse of the standard normal cumulative distribution (use NORM.S.INV).
+PERCENTILE|Compatibility|array, k|Returns the k-th percentile of values in a range (use PERCENTILE.INC).
+PERCENTRANK|Compatibility|array, x, [significance]|Returns the percentage rank of a value in a data set (use PERCENTRANK.INC).
+POISSON|Compatibility|x, mean, cumulative|Returns the Poisson distribution (use POISSON.DIST).
+QUARTILE|Compatibility|array, quart|Returns the quartile of a data set (use QUARTILE.INC).
+STDEVP|Compatibility|number1, [number2], ...|Calculates standard deviation based on the entire population (use STDEV.P).
+TDIST|Compatibility|x, deg_freedom, tails|Returns the Student's t-distribution (use T.DIST.2T or T.DIST.RT).
+TINV|Compatibility|probability, deg_freedom|Returns the two-tailed inverse of the Student's t-distribution (use T.INV.2T).
+TTEST|Compatibility|array1, array2, tails, type|Returns the probability associated with a Student's t-test (use T.TEST).
+VAR|Compatibility|number1, [number2], ...|Estimates variance based on a sample (use VAR.S).
+VARP|Compatibility|number1, [number2], ...|Calculates variance based on the entire population (use VAR.P).
+WEIBULL|Compatibility|x, alpha, beta, cumulative|Returns the Weibull distribution (use WEIBULL.DIST).
+ZTEST|Compatibility|array, x, [sigma]|Returns the one-tailed P-value of a z-test (use Z.TEST).
+ACCRINT|Financial|issue, first_interest, settlement, rate, par, frequency, [basis], [calc_method]|Returns the accrued interest for a security that pays periodic interest.
+ACCRINTM|Financial|issue, settlement, rate, [par], [basis]|Returns the accrued interest for a security that pays interest at maturity.
+COUPDAYBS|Financial|settlement, maturity, frequency, [basis]|Returns the number of days from the beginning of the coupon period to the settlement date.
+COUPDAYS|Financial|settlement, maturity, frequency, [basis]|Returns the number of days in the coupon period that contains the settlement date.
+COUPDAYSNC|Financial|settlement, maturity, frequency, [basis]|Returns the number of days from the settlement date to the next coupon date.
+COUPNCD|Financial|settlement, maturity, frequency, [basis]|Returns the next coupon date after the settlement date.
+COUPNUM|Financial|settlement, maturity, frequency, [basis]|Returns the number of coupons payable between the settlement date and maturity date.
+COUPPCD|Financial|settlement, maturity, frequency, [basis]|Returns the previous coupon date before the settlement date.
+DISC|Financial|settlement, maturity, pr, redemption, [basis]|Returns the discount rate for a security.
+DOLLARDE|Financial|fractional_dollar, fraction|Converts a dollar price expressed as a fraction into a decimal number.
+DOLLARFR|Financial|decimal_dollar, fraction|Converts a dollar price expressed as a decimal number into a fraction.
+DURATION|Financial|settlement, maturity, coupon, yld, frequency, [basis]|Returns the annual (Macaulay) duration of a security with periodic interest payments.
+FVSCHEDULE|Financial|principal, schedule|Returns the future value of an initial principal after applying a series of compound interest rates.
+INTRATE|Financial|settlement, maturity, investment, redemption, [basis]|Returns the interest rate for a fully invested security.
+ISPMT|Financial|rate, per, nper, pv|Returns the interest paid during a specific period of an investment (straight-line principal).
+MDURATION|Financial|settlement, maturity, coupon, yld, frequency, [basis]|Returns the modified Macaulay duration for a security with an assumed par value of 100.
+PDURATION|Financial|rate, pv, fv|Returns the number of periods required by an investment to reach a specified value.
+PRICE|Financial|settlement, maturity, rate, yld, redemption, frequency, [basis]|Returns the price per $100 face value of a security that pays periodic interest.
+PRICEDISC|Financial|settlement, maturity, discount, redemption, [basis]|Returns the price per $100 face value of a discounted security.
+PRICEMAT|Financial|settlement, maturity, issue, rate, yld, [basis]|Returns the price per $100 face value of a security that pays interest at maturity.
+RECEIVED|Financial|settlement, maturity, investment, discount, [basis]|Returns the amount received at maturity for a fully invested security.
+RRI|Financial|nper, pv, fv|Returns an equivalent interest rate for the growth of an investment.
+TBILLEQ|Financial|settlement, maturity, discount|Returns the bond-equivalent yield for a Treasury bill.
+TBILLPRICE|Financial|settlement, maturity, discount|Returns the price per $100 face value for a Treasury bill.
+TBILLYIELD|Financial|settlement, maturity, pr|Returns the yield for a Treasury bill.
+VDB|Financial|cost, salvage, life, start_period, end_period, [factor], [no_switch]|Returns the depreciation of an asset for a specified or partial period using a declining balance method.
+YIELD|Financial|settlement, maturity, rate, pr, redemption, frequency, [basis]|Returns the yield on a security that pays periodic interest.
+YIELDDISC|Financial|settlement, maturity, pr, redemption, [basis]|Returns the annual yield for a discounted security.
+YIELDMAT|Financial|settlement, maturity, issue, rate, pr, [basis]|Returns the annual yield of a security that pays interest at maturity.
+BIN2HEX|Engineering|number, [places]|Converts a binary number to hexadecimal.
+BIN2OCT|Engineering|number, [places]|Converts a binary number to octal.
+HEX2BIN|Engineering|number, [places]|Converts a hexadecimal number to binary.
+HEX2OCT|Engineering|number, [places]|Converts a hexadecimal number to octal.
+OCT2BIN|Engineering|number, [places]|Converts an octal number to binary.
+OCT2HEX|Engineering|number, [places]|Converts an octal number to hexadecimal.
+BITLSHIFT|Engineering|number, shift_amount|Returns a number shifted left by shift_amount bits.
+BITRSHIFT|Engineering|number, shift_amount|Returns a number shifted right by shift_amount bits.
+COMPLEX|Engineering|real_num, i_num, [suffix]|Converts real and imaginary coefficients into a complex number.
+ERF.PRECISE|Engineering|x|Returns the error function integrated between 0 and x.
+ERFC|Engineering|x|Returns the complementary error function.
+ERFC.PRECISE|Engineering|x|Returns the complementary error function integrated between x and infinity.
+GESTEP|Engineering|number, [step]|Tests whether a number is greater than or equal to a threshold value (returns 1 or 0).
+IMABS|Engineering|inumber|Returns the absolute value (modulus) of a complex number.
+IMAGINARY|Engineering|inumber|Returns the imaginary coefficient of a complex number.
+IMARGUMENT|Engineering|inumber|Returns the argument theta, an angle expressed in radians.
+IMCONJUGATE|Engineering|inumber|Returns the complex conjugate of a complex number.
+IMCOS|Engineering|inumber|Returns the cosine of a complex number.
+IMCOSH|Engineering|inumber|Returns the hyperbolic cosine of a complex number.
+IMCOT|Engineering|inumber|Returns the cotangent of a complex number.
+IMCSC|Engineering|inumber|Returns the cosecant of a complex number.
+IMCSCH|Engineering|inumber|Returns the hyperbolic cosecant of a complex number.
+IMDIV|Engineering|inumber1, inumber2|Returns the quotient of two complex numbers.
+IMEXP|Engineering|inumber|Returns the exponential of a complex number.
+IMLN|Engineering|inumber|Returns the natural logarithm of a complex number.
+IMLOG10|Engineering|inumber|Returns the base-10 logarithm of a complex number.
+IMLOG2|Engineering|inumber|Returns the base-2 logarithm of a complex number.
+IMPOWER|Engineering|inumber, number|Returns a complex number raised to a power.
+IMPRODUCT|Engineering|inumber1, [inumber2], ...|Returns the product of complex numbers.
+IMREAL|Engineering|inumber|Returns the real coefficient of a complex number.
+IMSEC|Engineering|inumber|Returns the secant of a complex number.
+IMSECH|Engineering|inumber|Returns the hyperbolic secant of a complex number.
+IMSIN|Engineering|inumber|Returns the sine of a complex number.
+IMSINH|Engineering|inumber|Returns the hyperbolic sine of a complex number.
+IMSQRT|Engineering|inumber|Returns the square root of a complex number.
+IMSUB|Engineering|inumber1, inumber2|Returns the difference between two complex numbers.
+IMSUM|Engineering|inumber1, [inumber2], ...|Returns the sum of complex numbers.
+IMTAN|Engineering|inumber|Returns the tangent of a complex number.
+FINDB|Text|find_text, within_text, [start_num]|Finds one text value within another, counting bytes (case-sensitive).
+LEFTB|Text|text, [num_bytes]|Returns the leftmost characters from a text value, counting bytes.
+LENB|Text|text|Returns the number of bytes used to represent the characters in a text string.
+MIDB|Text|text, start_num, num_bytes|Returns characters from the middle of a text string, counting bytes.
+REPLACEB|Text|old_text, start_num, num_bytes, new_text|Replaces characters within text, counting bytes.
+RIGHTB|Text|text, [num_bytes]|Returns the rightmost characters from a text value, counting bytes.
+SEARCHB|Text|find_text, within_text, [start_num]|Finds one text value within another, counting bytes (not case-sensitive).
+ARRAYTOTEXT|Text|array, [format]|Returns an array of text values from any specified range.
+VALUETOTEXT|Text|value, [format]|Returns text from any specified value.
+AREAS|Lookup & Reference|reference|Returns the number of areas in a reference.
+ANCHORARRAY|Lookup & Reference|reference|Returns the whole spilled range of a dynamic array formula (the A1# spill operator).
+GETPIVOTDATA|Lookup & Reference|data_field, pivot_table, [field1], [item1], ...|Returns data stored in a PivotTable report.
+INFO|Information|type_text|Returns information about the current operating environment.
+ISNONTEXT|Information|value|Returns TRUE if the value is not text.
+ISOMITTED|Logical|argument|Checks whether the value in a LAMBDA is missing and returns TRUE or FALSE.
+ENCODEURL|Web|text|Returns a URL-encoded string.
+DAVERAGE|Database|database, field, criteria|Averages the values in a column of a list or database that match conditions you specify.
+DCOUNT|Database|database, field, criteria|Counts the cells that contain numbers in a column of a database that match the conditions (field may be left empty to count records).
+DCOUNTA|Database|database, field, criteria|Counts the nonblank cells in a column of a database that match the conditions (field may be left empty to count records).
+DGET|Database|database, field, criteria|Extracts from a database a single record that matches the conditions you specify.
+DMAX|Database|database, field, criteria|Returns the largest number in a column of a database that matches the conditions you specify.
+DMIN|Database|database, field, criteria|Returns the smallest number in a column of a database that matches the conditions you specify.
+DPRODUCT|Database|database, field, criteria|Multiplies the values in a column of a database that match the conditions you specify.
+DSTDEV|Database|database, field, criteria|Estimates the standard deviation based on a sample of selected database entries.
+DSTDEVP|Database|database, field, criteria|Calculates the standard deviation based on the entire population of selected database entries.
+DSUM|Database|database, field, criteria|Adds the numbers in a column of a database that match the conditions you specify.
+DVAR|Database|database, field, criteria|Estimates variance based on a sample of selected database entries.
+DVARP|Database|database, field, criteria|Calculates variance based on the entire population of selected database entries.
 `;
   const H = {};
   T.trim().split('\n').forEach(function (line) {
@@ -272,7 +488,7 @@ ERF|Engineering|lower_limit, [upper_limit]|Returns the error function.
     H[p[0]] = { c: p[1], a: p[2], d: p[3] };
   });
   OX.FnHelp = H;
-  // Give every other registered function a category guess so they show up under "All"
+  // Safety net for functions registered later (plugins) without help: they still show up under "All".
   OX.fnHelpFill = function () {
     Object.keys(OX.Functions).forEach(function (n) { if (!H[n]) H[n] = { c: 'More Functions', a: '…', d: '' }; });
   };
