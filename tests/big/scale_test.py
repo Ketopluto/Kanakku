@@ -84,12 +84,17 @@ def main():
         node = c.call("DOM.querySelector", {"nodeId": doc, "selector": "#file"})["result"]["nodeId"]
         c.call("DOM.setFileInputFiles", {"nodeId": node, "files": [csv]})
 
+        out = os.path.join(HERE, "scale_results.json")
+
         def step(name, expr):
             rss.set(name)
             t = time.time()
             r = c.ev(expr)
             print("%-28s %8.1fs  %s" % (name, time.time() - t, json.dumps(r)[:300]), flush=True)
             res[name] = r
+            res["rss_peaks_MB"] = dict(rss.peaks)
+            with open(out, "w") as fh:
+                json.dump(res, fh, indent=1)
             return r
 
         imp = step("import", "Scale.importFile()")
@@ -169,7 +174,7 @@ def write_report(res, path):
     lines.append("| calculated column `=B2*E2` (5%% blanks fall back) | %.1f s |" % (res["formula_mixed"]["ms"] / 1000))
     lines.append("| setCells of one input + recompute dependents | %d ms |" % res["set_cell_recalc"]["ms"])
     lines.append("| export first 1M rows to CSV | %.1f s (%.1f MB) |" % (res["export_1M"]["ms"] / 1000, res["export_1M"]["bytes"] / 1e6))
-    lines.append("| find (no match, full scan of 100M x 8 cols) | %.1f s |" % (res["find_rare_text"]["ms"] / 1000))
+    lines.append("| find `zzzz` from the top of the sorted view (hit at row %s) | %.1f s |" % (res["find_rare_text"]["hit"] and res["find_rare_text"]["hit"]["row"], res["find_rare_text"]["ms"] / 1000))
     pk = res["rss_peaks_MB"]
     mem = ", ".join("%s %d/%d" % (k, v[1], v[0]) for k, v in pk.items())
     body = open(path).read() if os.path.exists(path) else ""

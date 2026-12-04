@@ -204,7 +204,7 @@
       }
       eq(mism, 0, 'sparse getRows agrees with bulk read');
     }
-    await store.config({ sortBudgetMB: 384 });
+    await store.config({ sortBudgetMB: 256 });
     await store.deleteTable(bi.id);
   }
 

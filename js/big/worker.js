@@ -27,7 +27,7 @@
   const dec = new TextDecoder();
   const POW10 = []; for (let i = 0; i <= 22; i++) POW10.push(Math.pow(10, i));
   const AGG_FNS = { SUM: 1, AVERAGE: 1, COUNT: 1, COUNTA: 1, MIN: 1, MAX: 1, COUNTIF: 1, SUMIF: 1, AVERAGEIF: 1 };
-  let sortBudget = 384 * 1048576;     // bytes for in-memory sort runs (records + scratch); config({sortBudgetMB})
+  let sortBudget = 256 * 1048576;     // bytes for in-memory sort runs (records + scratch); config({sortBudgetMB})
 
   function now() { return performance.now(); }
   function abortErr() { const e = new Error('The operation was cancelled.'); e.name = 'AbortError'; return e; }
