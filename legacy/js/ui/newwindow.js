@@ -51,7 +51,7 @@
     open: function (app) {
       const id = Date.now().toString(36);
       const w = window.open(location.pathname + '?view=' + id, '_blank');
-      if (!w) { app.alert('The browser blocked the new window. Allow pop-ups for Instinct, then try again.'); return; }
+      if (!w) { app.alert('The browser blocked the new window. Allow pop-ups for Kanakku, then try again.'); return; }
       children.push(w);
       app.toast('Opened a second window on this workbook. Edits in either window appear in both.');
     },
@@ -80,10 +80,10 @@
       // a secondary view: never autosave or prompt on close (the main window owns the file)
       app.scheduleAutosave = function () {};
       app.autosaveNow = function () {};
-      document.title = 'Window 2 — Instinct';
+      document.title = 'Window 2 — Kanakku';
       const t = document.getElementById('doc-title');
       const upd = app.updateTitle.bind(app);
-      app.updateTitle = function () { upd(); document.title = app.fileName + ' : 2 — Instinct'; if (t) t.textContent = app.fileName + ' : 2'; };
+      app.updateTitle = function () { upd(); document.title = app.fileName + ' : 2 — Kanakku'; if (t) t.textContent = app.fileName + ' : 2'; };
       OX.events.on('change', function () { app.dirty = false; });
       if (window.opener) window.opener.postMessage({ kind: MSG, type: 'hello', id: viewId }, '*');
       else app.toast('This window was opened as a view, but the original window is closed.');

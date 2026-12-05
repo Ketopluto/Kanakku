@@ -266,7 +266,7 @@
     evaluate: function (source) {
       capturing = [];
       try {
-        const fn = new Function('OX', 'Instinct', 'OpenSheet', '"use strict";\n' + source + '\n//# sourceURL=instinct-plugin.js');
+        const fn = new Function('OX', 'Kanakku', 'OpenSheet', '"use strict";\n' + source + '\n//# sourceURL=plugin.js');
         const pluginApi = { Plugins: { register: Plugins.register }, version: API_VERSION };
         fn(OX, pluginApi, pluginApi);
         return capturing;
@@ -275,7 +275,7 @@
     /** Install from source: evaluates, stores (IndexedDB), and enables when `enable` is true. */
     install: function (source, origin, enable) {
       const defs = Plugins.evaluate(source);
-      if (!defs.length) throw new Error('The file did not register a plugin. Plugins call Instinct.Plugins.register({...}).');
+      if (!defs.length) throw new Error('The file did not register a plugin. Plugins call Kanakku.Plugins.register({...}).');
       const def = defs[0];
       if (plugins.get(def.id) && plugins.get(def.id).active) Plugins.deactivate(def.id);
       const rec = { id: def.id, name: def.name || def.id, version: String(def.version || ''), description: def.description || '', source: source, origin: origin || 'file', enabled: !!enable, trusted: !!enable, installed: new Date().toISOString() };
@@ -335,7 +335,7 @@
   function trustDialog(name, origin, onYes) {
     const cb = h('input', { type: 'checkbox' });
     OX.Dialogs.dialog({ title: 'Enable Third-Party Code?', width: 440, body: [
-      h('p.trust-warn', h('strong', 'Only enable plugins from people you trust.'), ' A plugin runs as code inside Instinct. It can read and change your open workbooks and anything this page can access.'),
+      h('p.trust-warn', h('strong', 'Only enable plugins from people you trust.'), ' A plugin runs as code inside Kanakku. It can read and change your open workbooks and anything this page can access.'),
       h('p', 'Plugin: ', h('strong', name), origin ? ' (' + origin + ')' : ''),
       h('label.check', cb, ' I trust the source of this plugin')],
     buttons: [{ label: 'Cancel' }, { label: 'Enable', primary: true, action: function () { if (!cb.checked) { cb.focus(); OX.announce('Confirm that you trust this plugin first', true); return false; } onYes(); } }] });
@@ -343,7 +343,7 @@
   Plugins.installFromSource = function (source, origin) {
     let def;
     try { def = Plugins.evaluate(source)[0]; } catch (e) { app().alert('This plugin has an error: ' + (e.message || e)); return; }
-    if (!def) { app().alert('The file did not register a plugin. Plugins call Instinct.Plugins.register({...}).'); return; }
+    if (!def) { app().alert('The file did not register a plugin. Plugins call Kanakku.Plugins.register({...}).'); return; }
     trustDialog(def.name || def.id, origin, function () {
       try { Plugins.install(source, origin, true); app().toast('Installed and enabled "' + (def.name || def.id) + '".'); OX.announce('Plugin enabled'); }
       catch (e) { app().alert(e.message || String(e)); }

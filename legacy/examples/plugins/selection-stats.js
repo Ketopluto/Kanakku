@@ -1,6 +1,6 @@
-/* Example Instinct plugin: a side panel with live statistics for the selection, and a STDDEVRANGE()
+/* Example Kanakku plugin: a side panel with live statistics for the selection, and a STDDEVRANGE()
  * function that takes a whole range (raw: true). Demonstrates panels, events and settings. */
-Instinct.Plugins.register({
+Kanakku.Plugins.register({
   id: 'example.selection-stats',
   name: 'Selection Statistics',
   version: '1.0.0',

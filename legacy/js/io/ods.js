@@ -1409,7 +1409,7 @@
 
     const props = wb.props || {};
     const now = new Date().toISOString().replace(/\.\d+Z$/, '');
-    const meta = HEAD + '<office:document-meta ' + NS + ' office:version="1.2"><office:meta><meta:generator>Instinct</meta:generator>' +
+    const meta = HEAD + '<office:document-meta ' + NS + ' office:version="1.2"><office:meta><meta:generator>Kanakku</meta:generator>' +
       (props.title ? '<dc:title>' + escX(props.title) + '</dc:title>' : '') +
       (props.author ? '<meta:initial-creator>' + escX(props.author) + '</meta:initial-creator><dc:creator>' + escX(props.author) + '</dc:creator>' : '') +
       '<meta:creation-date>' + escX(props.created || now) + '</meta:creation-date><dc:date>' + now + '</dc:date></office:meta></office:document-meta>';

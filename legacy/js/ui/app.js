@@ -284,7 +284,7 @@
     sheetProtected() { return false; }
 
     updateTitle() {
-      document.title = this.fileName + (this.dirty ? ' •' : '') + ' — Instinct';
+      document.title = this.fileName + (this.dirty ? ' •' : '') + ' — Kanakku';
       const t = $('#doc-title');
       if (t) t.textContent = this.fileName;
     }

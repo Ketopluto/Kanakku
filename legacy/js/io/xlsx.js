@@ -1149,7 +1149,7 @@
       (props.title ? '<dc:title>' + escStr(props.title) + '</dc:title>' : '') + (props.author ? '<dc:creator>' + escStr(props.author) + '</dc:creator>' : '') +
       '<dcterms:created xsi:type="dcterms:W3CDTF">' + (props.created || now) + '</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">' + now + '</dcterms:modified></cp:coreProperties>';
     const app = XML_HEAD + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">' +
-      '<Application>Instinct</Application><DocSecurity>0</DocSecurity><ScaleCrop>false</ScaleCrop>' +
+      '<Application>Kanakku</Application><DocSecurity>0</DocSecurity><ScaleCrop>false</ScaleCrop>' +
       '<HeadingPairs><vt:vector size="2" baseType="variant"><vt:variant><vt:lpstr>Worksheets</vt:lpstr></vt:variant><vt:variant><vt:i4>' + wb.sheets.length + '</vt:i4></vt:variant></vt:vector></HeadingPairs>' +
       '<TitlesOfParts><vt:vector size="' + wb.sheets.length + '" baseType="lpstr">' + wb.sheets.map(function (s) { return '<vt:lpstr>' + escStr(s.name) + '</vt:lpstr>'; }).join('') + '</vt:vector></TitlesOfParts>' +
       '<AppVersion>16.0300</AppVersion></Properties>';

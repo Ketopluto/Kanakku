@@ -47,7 +47,7 @@ pub const BLOCK_ROWS: usize = 65_536;
 /// The NaN bit pattern that marks a blank in a number segment (imports never produce NaN).
 pub const BLANK_F64: u64 = 0x7FF8_00B1_A2C3_D4E5;
 /// The `format` field of `table.json`.
-pub const FORMAT: &str = "instinct-colstore";
+pub const FORMAT: &str = "colstore";
 /// The current `version` of `table.json`.
 pub const VERSION: u32 = 1;
 
@@ -688,7 +688,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("instinct-colstore-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("colstore-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d

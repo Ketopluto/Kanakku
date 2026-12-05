@@ -1,4 +1,4 @@
-"""Cross-check Instinct's XLSX reader/writer against openpyxl (both directions).
+"""Cross-check Kanakku's XLSX reader/writer against openpyxl (both directions).
 
 Run:  ./tests/verify_xlsx.sh     (or: python3 -I tests/verify_xlsx.py)
 Needs macOS jsc and openpyxl (3.1.x). Outputs go to tests/out/.
@@ -71,7 +71,7 @@ def run_jsc(driver_src, name):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# (a) Instinct -> xlsx -> openpyxl
+# (a) Kanakku -> xlsx -> openpyxl
 # ---------------------------------------------------------------------------------------------------------------------
 EXPORT_DRIVER = r"""
 (function () {
@@ -102,7 +102,7 @@ EXPORT_DRIVER = r"""
   sh.condFormats.push({ ranges: [{ r1: 1, c1: 0, r2: 3, c2: 0 }], type: 'expression', f1: 'LEN(A2)>4', style: { b: true } });
   sh.condFormats.push({ ranges: [{ r1: 1, c1: 2, r2: 3, c2: 2 }], type: 'colorScale', colors: ['#F8696B', '#FFEB84', '#63BE7B'] });
   sh.condFormats.push({ ranges: [{ r1: 1, c1: 1, r2: 3, c2: 1 }], type: 'dataBar', color: '#638EC6' });
-  wb.props.title = 'Verify'; wb.props.author = 'Instinct';
+  wb.props.title = 'Verify'; wb.props.author = 'Kanakku';
   wb.recalc();
   print('@@OUT@@' + OX.Base64.encode(OX.XLSX.write(wb)));
 })();
@@ -110,7 +110,7 @@ EXPORT_DRIVER = r"""
 
 
 def verify_export():
-    print('(a) Instinct export -> openpyxl')
+    print('(a) Kanakku export -> openpyxl')
     b64 = run_jsc(EXPORT_DRIVER, 'export_driver.js')
     path = os.path.join(OUT, 'export.xlsx')
     with open(path, 'wb') as f:
@@ -208,11 +208,11 @@ def verify_export():
     eq(cell_rule.dxf.font.color.rgb, 'FF9C0006', 'cf dxf font color')
     # comments & properties
     eq(ws['B1'].comment.text if ws['B1'].comment else None, 'Quantity note', 'comment')
-    eq((wb.properties.title, wb.properties.creator), ('Verify', 'Instinct'), 'doc properties')
+    eq((wb.properties.title, wb.properties.creator), ('Verify', 'Kanakku'), 'doc properties')
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# (b) openpyxl -> xlsx -> Instinct import
+# (b) openpyxl -> xlsx -> Kanakku import
 # ---------------------------------------------------------------------------------------------------------------------
 IMPORT_DRIVER = r"""
 (function () {
@@ -332,7 +332,7 @@ def serial(dt):
 
 
 def verify_import():
-    print('(b) openpyxl -> Instinct import')
+    print('(b) openpyxl -> Kanakku import')
     p1, p2 = build_openpyxl_files()
     rel = [os.path.relpath(p, ROOT) for p in (p1, p2)]
     driver = 'var PATHS = ' + json.dumps(rel) + ';\n' + IMPORT_DRIVER
@@ -464,7 +464,7 @@ def verify_print_settings():
     eq((ws.oddHeader.left.text, ws.oddHeader.center.text, ws.oddHeader.right.text), ('R&&D', '&A', 'Page &P of &N'), 'header sections')
     eq(ws.oddFooter.center.text, '&F', 'footer')
 
-    # openpyxl -> Instinct
+    # openpyxl -> Kanakku
     wb2 = openpyxl.Workbook()
     s = wb2.active
     s.title = 'Report'

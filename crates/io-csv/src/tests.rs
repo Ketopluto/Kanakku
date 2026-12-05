@@ -7,7 +7,7 @@ use model::colstore::{Table, T_BLANK, T_BOOL, T_ERR, T_NUM, T_TEXT};
 use super::*;
 
 fn tmpdir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("instinct-csv-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("colstore-csv-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d

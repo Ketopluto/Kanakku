@@ -236,7 +236,7 @@
         { label: 'Export', items: [
           { icon: 'save', label: 'Workbook (.xlsx)', cmd: 'exportXlsx' },
           { icon: 'save', label: 'CSV (active sheet)', cmd: 'exportCsv' },
-          { icon: 'save', label: 'Instinct Workbook (.osheet)', cmd: 'exportOsheet' },
+          { icon: 'save', label: 'Kanakku Workbook (.osheet)', cmd: 'exportOsheet' },
           { icon: 'save', label: 'OpenDocument (.ods)', cmd: 'exportOds' },
           { icon: 'save', label: 'JSON (active sheet)', cmd: 'exportJson' }
         ] },

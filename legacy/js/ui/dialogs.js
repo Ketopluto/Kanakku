@@ -119,21 +119,21 @@
   D.dialog = dialog;
 
   D.alert = function (msg, title) {
-    dialog({ title: title || 'Instinct', body: h('div.msg', String(msg).split('\n').map(function (l) { return h('div', l || ' '); })), buttons: [{ label: 'OK', primary: true }] });
+    dialog({ title: title || 'Kanakku', body: h('div.msg', String(msg).split('\n').map(function (l) { return h('div', l || ' '); })), buttons: [{ label: 'OK', primary: true }] });
   };
   D.confirm = function (msg, onOk, title, okLabel) {
-    dialog({ title: title || 'Instinct', body: h('div.msg', msg), buttons: [{ label: 'Cancel' }, { label: okLabel || 'OK', primary: true, action: function () { onOk(); } }] });
+    dialog({ title: title || 'Kanakku', body: h('div.msg', msg), buttons: [{ label: 'Cancel' }, { label: okLabel || 'OK', primary: true, action: function () { onOk(); } }] });
   };
   D.prompt = function (msg, value, onOk, title, multiline) {
     const inp = multiline ? h('textarea', { rows: 5, style: { width: '100%' } }) : h('input', { type: 'text', style: { width: '100%' } });
     inp.value = value || '';
-    dialog({ title: title || 'Instinct', body: [h('div.msg', msg), inp], buttons: [{ label: 'Cancel' }, { label: 'OK', primary: true, action: function () { return onOk(inp.value); } }] });
+    dialog({ title: title || 'Kanakku', body: [h('div.msg', msg), inp], buttons: [{ label: 'Cancel' }, { label: 'OK', primary: true, action: function () { return onOk(inp.value); } }] });
   };
 
   // ---------- Save As ----------
   D.saveAs = function (app) {
     const name = h('input', { type: 'text', value: app.fileName, style: { width: '100%' } });
-    const fmt = sel([['xlsx', 'Workbook (*.xlsx) — compatible with Excel files'], ['osheet', 'Instinct Workbook (*.osheet) — lossless'], ['ods', 'OpenDocument Spreadsheet (*.ods)'], ['csv', 'CSV UTF-8 (*.csv) — active sheet'], ['json', 'JSON (*.json) — active sheet'], ['tsv', 'Text, tab-delimited (*.tsv) — active sheet'], ['html', 'Web Page (*.html) — active sheet']], app.fileFormat === 'osheet' || app.fileFormat === 'ods' ? app.fileFormat : 'xlsx');
+    const fmt = sel([['xlsx', 'Workbook (*.xlsx) — compatible with Excel files'], ['osheet', 'Kanakku Workbook (*.osheet) — lossless'], ['ods', 'OpenDocument Spreadsheet (*.ods)'], ['csv', 'CSV UTF-8 (*.csv) — active sheet'], ['json', 'JSON (*.json) — active sheet'], ['tsv', 'Text, tab-delimited (*.tsv) — active sheet'], ['html', 'Web Page (*.html) — active sheet']], app.fileFormat === 'osheet' || app.fileFormat === 'ods' ? app.fileFormat : 'xlsx');
     dialog({ title: 'Save As', width: 440, body: [field('File name', name), field('Save as type', fmt)],
       buttons: [{ label: 'Cancel' }, { label: 'Save', primary: true, action: function () {
         const n = name.value.trim().replace(/\.(xlsx|osheet|ods|csv|tsv|json|html)$/i, '') || 'Book1';
@@ -910,8 +910,8 @@
 
   D.about = function () {
     const n = Object.keys(OX.Functions).length;
-    dialog({ title: 'About Instinct', width: 440, body: h('div.msg',
-      h('p', h('b', 'Instinct'), ' — a free, open-source spreadsheet that runs in any modern browser on macOS, Windows and Linux. No installation, no account, no size caps: your files stay on your computer.'),
+    dialog({ title: 'About Kanakku', width: 440, body: h('div.msg',
+      h('p', h('b', 'Kanakku'), ' — a free, open-source spreadsheet that runs in any modern browser on macOS, Windows and Linux. No installation, no account, no size caps: your files stay on your computer.'),
       h('p', n + ' built-in functions · .xlsx / .csv / .osheet files · dynamic arrays · charts · pivot tables · conditional formatting · data validation.'),
       h('p.dim', 'MIT OR Apache-2.0 licensed. Compatible with Excel files; not affiliated with Microsoft.')), buttons: [{ label: 'OK', primary: true }] });
   };

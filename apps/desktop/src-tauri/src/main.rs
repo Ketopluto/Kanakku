@@ -3,7 +3,7 @@
 //! linked natively (its version is shown in the window title until the EngineClient bridge lands).
 //!
 //! `desktop <file.csv>` opens that file as a data table on launch. The file is streamed to the page through
-//! the `instinctfile` scheme in ranges (`?off=&len=`), so files of any size are read from disk in place.
+//! the `appfile` scheme in ranges (`?off=&len=`), so files of any size are read from disk in place.
 //! Only the file named on the command line is served. Progress and timings are printed to stdout.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -95,7 +95,7 @@ fn main() {
 
     let mut builder = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![bench_log])
-        .register_asynchronous_uri_scheme_protocol("instinctfile", move |_ctx, request, responder| {
+        .register_asynchronous_uri_scheme_protocol("appfile", move |_ctx, request, responder| {
             let served = Arc::clone(&served);
             std::thread::spawn(move || {
                 let res = match served.as_ref() {
@@ -113,7 +113,7 @@ fn main() {
         .setup(move |app| {
             use tauri::Manager;
             if let Some(win) = app.get_webview_window("main") {
-                win.set_title(&format!("Instinct (preview) — core {core}"))?;
+                win.set_title(&format!("Kanakku — core {core}"))?;
             }
             Ok(())
         });
@@ -121,7 +121,7 @@ fn main() {
     if let Some(path) = file {
         let size = path.metadata().map_or(0, |m| m.len());
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let url = if cfg!(windows) { "http://instinctfile.localhost/f1" } else { "instinctfile://localhost/f1" };
+        let url = if cfg!(windows) { "http://appfile.localhost/f1" } else { "appfile://localhost/f1" };
         let script = open_script(url, size, &name);
         println!("[{start:8.1}s] opening {} ({} MB)", path.display(), size / 1_000_000);
         builder = builder.on_page_load(move |webview, payload| {

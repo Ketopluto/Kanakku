@@ -1,6 +1,6 @@
-/* Example Instinct plugin: text functions plus a command that changes the selection.
+/* Example Kanakku plugin: text functions plus a command that changes the selection.
  * Install: Extensions › Plugin Manager › Install from File… and choose this file. */
-Instinct.Plugins.register({
+Kanakku.Plugins.register({
   id: 'example.text-tools',
   name: 'Text Tools',
   version: '1.0.0',

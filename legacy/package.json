@@ -15,11 +15,11 @@
   },
   "build": {
     "appId": "org.opensheet.app",
-    "productName": "Instinct",
+    "productName": "Kanakku",
     "files": ["index.html", "css/**", "js/**", "desktop/**"],
     "fileAssociations": [
       { "ext": "xlsx", "name": "Excel Workbook", "role": "Editor" },
-      { "ext": "osheet", "name": "Instinct Workbook", "role": "Editor" }
+      { "ext": "osheet", "name": "Kanakku Workbook", "role": "Editor" }
     ],
     "mac": { "target": "dmg", "category": "public.app-category.productivity" },
     "win": { "target": "nsis" }

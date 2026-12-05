@@ -1,4 +1,4 @@
-/* Instinct core utilities: addressing, error values, value coercion & comparison.
+/* Kanakku core utilities: addressing, error values, value coercion & comparison.
  * Pure JS, no DOM. Shared global namespace: globalThis.OX */
 (function (OX) {
   'use strict';

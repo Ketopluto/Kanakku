@@ -1,19 +1,31 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Instinct",
+  "productName": "Kanakku",
   "version": "0.1.0",
-  "identifier": "dev.instinct.desktop",
+  "identifier": "dev.kanakku.app",
   "build": {
     "frontendDist": "../../../legacy"
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "Instinct (preview)", "width": 1400, "height": 900, "minWidth": 720, "minHeight": 480 }
+      {
+        "label": "main",
+        "title": "Kanakku",
+        "width": 1400,
+        "height": 900,
+        "minWidth": 720,
+        "minHeight": 480
+      }
     ],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    }
   },
   "bundle": {
     "active": false,
-    "icon": ["icons/icon.png"]
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.icns"
+    ]
   }
 }

@@ -1,11 +1,11 @@
 """Cross-check protection, hyperlinks, threaded comments and drawings in .xlsx against openpyxl, both directions.
 
 Run:  python3 -I tests/verify_review_xlsx.py
- (a) Instinct writes sheet/workbook protection (password hash), cell locked/hidden flags, external + internal
+ (a) Kanakku writes sheet/workbook protection (password hash), cell locked/hidden flags, external + internal
      hyperlinks, a threaded comment (with its legacy-comment fallback), a picture and shapes -> openpyxl must load it
      without warnings and see the same settings; the package must contain the threadedComments, persons and
      drawing parts with valid relationships.
- (b) openpyxl writes hyperlinks, sheet protection with a password and locked/hidden cells -> Instinct imports them
+ (b) openpyxl writes hyperlinks, sheet protection with a password and locked/hidden cells -> Kanakku imports them
      and accepts the password.
 """
 import base64
@@ -72,7 +72,7 @@ EXPORT = r"""
 })();
 """
 
-print('(a) Instinct export -> openpyxl')
+print('(a) Kanakku export -> openpyxl')
 path = os.path.join(OUT, 'review_export.xlsx')
 with open(path, 'wb') as f:
     f.write(base64.b64decode(run_jsc(EXPORT, 'review_export_driver.js')))
@@ -115,7 +115,7 @@ with zipfile.ZipFile(path) as z:
     dr = z.read('xl/drawings/drawing1.xml').decode()
     check(dr.count('<xdr:oneCellAnchor>') == 3 and 'prst="ellipse"' in dr and 'txBox="1"' in dr and 'r:embed=' in dr, 'drawing anchors')
 
-print('(b) openpyxl -> Instinct import')
+print('(b) openpyxl -> Kanakku import')
 from openpyxl.worksheet.protection import SheetProtection  # noqa: E402
 src = openpyxl.Workbook()
 s = src.active
