@@ -1055,9 +1055,11 @@
           if (header === 'auto') {
             const h = sample[0] || [];
             const seen = new Set();
-            header = sample.length > 1 && h.length > 0 && h.every(function (s) {
+            // A blank first cell is allowed: files written by data tools often start with an unnamed index column.
+            header = sample.length > 1 && h.length > 0 && h.some(function (s) { return s.trim() !== ''; }) && h.every(function (s, k) {
               const t = s.trim();
-              if (!t || seen.has(t.toLowerCase())) return false;
+              if (!t) return k === 0;
+              if (seen.has(t.toLowerCase())) return false;
               seen.add(t.toLowerCase());
               const p = OX.NumFmt.parseInput(t);
               return !p.formula && typeof p.value === 'string';

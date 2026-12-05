@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Excel number-format parser and renderer (M5).
+//! Number formats.
 //!
-//! Milestone 1 skeleton: this crate only identifies itself. Its behaviour arrives in the milestone listed in
-//! `docs/plan/`; until then it exposes no functionality (no stubs that pretend to work).
+//! - [`input`]: what typed or imported text becomes (number, date, boolean, error or text). Needed in M1 by
+//!   the native CSV importer; a port of the v0 rules so both importers agree.
+//! - [`dates`]: the 1900 date system.
+//!
+//! The format-code parser and renderer arrive in M5.
+
+pub mod dates;
+pub mod input;
+
+pub use input::{parse_input, Input};
 
 /// The crate's version, as built.
 #[must_use]

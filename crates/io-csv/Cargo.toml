@@ -1,11 +1,18 @@
 [package]
 name = "io-csv"
-description = "CSV/TSV/text import and export with encoding and delimiter detection (M8)."
+description = "CSV/TSV/text import into data tables (parallel, M1); full import/export with encodings (M8)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[dependencies]
+memchr = "2"
+model = { path = "../model" }
+numfmt = { path = "../numfmt" }
+rayon = "1"
+rustc-hash = "2"
 
 [lints]
 workspace = true

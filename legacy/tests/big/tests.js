@@ -100,6 +100,11 @@
     // header detection: numeric first row -> no header
     const i2 = await store.importCSV(blobOf('1,2\n3,4\n'), { name: 'nohdr' });
     eq([i2.rows, i2.cols.map(function (c) { return c.name; })], [2, ['Column1', 'Column2']], 'no header when first row numeric');
+    // header with a blank first cell (an unnamed index column, as pandas writes): still a header
+    const i2b = await store.importCSV(blobOf(',week,store\n0,2317,STOP\n1,2317,SHOP\n'), { name: 'idxhdr' });
+    eq([i2b.rows, i2b.cols.map(function (c) { return c.name; })], [2, ['Column1', 'week', 'store']], 'header with blank first cell');
+    const i2c = await store.importCSV(blobOf('a,,b\n1,2,3\n4,5,6\n'), { name: 'gaphdr' });
+    eq(i2c.rows, 3, 'blank header cell after the first: not a header');
     const i3 = await store.importCSV(blobOf('a;b\n1;2\n3;4'), { name: 'semi' });
     eq([i3.rows, i3.cols.length, (await store.table(i3.id).getRows(1, 1)).values[0]], [2, 2, [3, 4]], 'semicolon delimiter, no trailing newline');
     const i4 = await store.importCSV(blobOf('x,y\n1,2\n3\n4,5,6\n'), { name: 'ragged' });
