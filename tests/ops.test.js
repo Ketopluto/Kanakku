@@ -148,3 +148,13 @@ T.suite('ops: find/replace', function () {
   T.eq(OX.Ops.replaceAll(wb, sh, 'hello', 'bye', {}), 2);
   T.eq(T.val(wb, 'A1'), 'bye world');
 });
+
+T.suite('ops: current region has no size cap', function () {
+  const wb = OX.Workbook.create(1), sh = wb.sheets[0];
+  for (let r = 0; r < 25000; r++) { sh.cells.set(r * 16384, { v: r }); sh.cells.set(r * 16384 + 1, { v: 'x' }); }
+  sh.cells.set(3 * 16384 + 2, { v: 'side' });
+  const reg = OX.Ops.currentRegion(sh, 5, 0);
+  T.eq([reg.r1, reg.c1, reg.r2, reg.c2], [0, 0, 24999, 2]);
+  const lone = OX.Ops.currentRegion(sh, 30000, 5);
+  T.eq([lone.r1, lone.c1, lone.r2, lone.c2], [30000, 5, 30000, 5]);
+});

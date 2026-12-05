@@ -46,6 +46,16 @@
       this.cache.clear();
       this.invalidateExtents();
     }
+    /** Re-read the cache page holding a table row (after a cell edit) without dropping the rest of the cache. */
+    reloadRow(row) {
+      const b = Math.floor(row / BLOCK);
+      const self = this;
+      const count = Math.min(BLOCK, this.info.rows - b * BLOCK);
+      this.t.getRows(b * BLOCK, count, 0, Math.max(0, this.ncols - 1)).then(function (res) {
+        self.cache.set(b, { values: res.values, used: ++BigSheet.tick });
+        if (OX.app && OX.app.sheet === self) { OX.app.grid.requestRender(); OX.app.updateFormulaBar(); OX.app.updateStatus(); }
+      });
+    }
     async refreshInfo() { this.setInfo(await this.t.info()); OX.events.emit('change', { label: 'data table' }); if (OX.app) { OX.app.grid.axisKey = null; OX.app.grid.updateSpacer(); OX.app.grid.requestRender(); } }
 
     // ----- values through the page cache -----
@@ -279,8 +289,8 @@
     await sh.t.setCells([{ row: r - 1, col: c, value: value }]);
     sh.localUndo.push({ row: r - 1, col: c, before: before instanceof OX.FormulaError ? { e: before.code } : before, after: value });
     sh.localRedo = [];
-    if (p.fmt && !sh.info.cols[c].nf) await sh.t.setColumnProps(c, { nf: p.fmt });
-    await sh.refreshInfo();
+    if (p.fmt && !sh.info.cols[c].nf) { await sh.t.setColumnProps(c, { nf: p.fmt }); await sh.refreshInfo(); return; }
+    sh.reloadRow(r - 1);
   };
 
   BigUI.undo = async function (app, sh, redo) {
@@ -289,7 +299,7 @@
     if (!e) { app.toast(redo ? 'Nothing to redo in this data table.' : 'Nothing to undo in this data table. (Sorting, filtering and calculated columns are applied directly.)'); return; }
     await sh.t.setCells([{ row: e.row, col: e.col, value: redo ? e.after : e.before }]);
     (redo ? sh.localUndo : sh.localRedo).push(e);
-    await sh.refreshInfo();
+    sh.reloadRow(e.row);
     app.grid.select(e.row + 1, e.col);
     app.grid.scrollTo(e.row + 1, e.col);
   };

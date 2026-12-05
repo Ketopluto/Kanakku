@@ -287,7 +287,7 @@
     _put(sheet, key, cell) {
       const old = sheet.cells.get(key);
       if (this._tx) {
-        const tk = sheet.id + ':' + key;
+        const tk = sheet.id * 34359738368 + key;   // numeric composite key (cell keys < 2^35): much faster than strings
         const rec = this._tx.cells.get(tk);
         if (rec) rec.after = cell;
         else this._tx.cells.set(tk, { sheet: sheet, key: key, before: old || null, after: cell });
@@ -774,7 +774,10 @@
      */
     recalc(tx) {
       if (this.calcMode === 'manual' && !this._forceCalc) { this._needsCalc = true; return; }
-      if (tx && !this._respill && tx.ops.length === 0 && !this._needsCalc && !this.circular.length && this._lastFullPass) {
+      // Very large changes (sorting 200k rows, pasting a huge block) are cheaper as one full pass than as
+      // per-cell dependency propagation.
+      const huge = tx && tx.cells.size > 20000 + 0.25 * (this._formulaCount || 0);
+      if (tx && !huge && !this._respill && tx.ops.length === 0 && !this._needsCalc && !this.circular.length && this._lastFullPass) {
         if (this._incremental(tx)) return;
       }
       this._fullRecalc();
@@ -962,6 +965,7 @@
         byCol.forEach(function (arr) { arr.sort(function (a, b) { return a - b; }); });
         index.set(sh, byCol);
       });
+      this._formulaCount = formulas.length;
       // previous spill rects (for ordering readers after anchors)
       const spillRects = [];
       this.sheets.forEach(function (sh) {

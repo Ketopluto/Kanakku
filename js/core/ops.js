@@ -792,15 +792,20 @@
   };
   /** Detect the contiguous data region around a cell (like Ctrl+A / current region). */
   Ops.currentRegion = function (sheet, r, c) {
+    // Grows each edge as far as it goes before re-checking the others, so large blocks (millions of rows)
+    // take O(cells on the boundary) instead of one row per pass. No artificial size cap.
     let r1 = r, r2 = r, c1 = c, c2 = c;
-    const has = function (rr, cc) { return rr >= 0 && cc >= 0 && rr < OX.MAX_ROWS && cc < OX.MAX_COLS && sheet.getValue(rr, cc) !== null; };
-    let grew = true, guard = 0;
-    while (grew && guard++ < 10000) {
+    const maxR = (sheet.maxRows || OX.MAX_ROWS) - 1, maxC = OX.MAX_COLS - 1;
+    const has = function (rr, cc) { return rr >= 0 && cc >= 0 && rr <= maxR && cc <= maxC && sheet.getValue(rr, cc) !== null; };
+    const rowHas = function (rr) { for (let cc = Math.max(0, c1 - 1); cc <= Math.min(maxC, c2 + 1); cc++) if (has(rr, cc)) return true; return false; };
+    const colHas = function (cc) { for (let rr = Math.max(0, r1 - 1); rr <= Math.min(maxR, r2 + 1); rr++) if (has(rr, cc)) return true; return false; };
+    let grew = true;
+    while (grew) {
       grew = false;
-      for (let cc = c1 - 1; cc <= c2 + 1; cc++) { if (has(r1 - 1, cc)) { r1--; grew = true; break; } }
-      for (let cc = c1 - 1; cc <= c2 + 1; cc++) { if (has(r2 + 1, cc)) { r2++; grew = true; break; } }
-      for (let rr = r1 - 1; rr <= r2 + 1; rr++) { if (has(rr, c1 - 1)) { c1--; grew = true; break; } }
-      for (let rr = r1 - 1; rr <= r2 + 1; rr++) { if (has(rr, c2 + 1)) { c2++; grew = true; break; } }
+      while (r1 > 0 && rowHas(r1 - 1)) { r1--; grew = true; }
+      while (r2 < maxR && rowHas(r2 + 1)) { r2++; grew = true; }
+      while (c1 > 0 && colHas(c1 - 1)) { c1--; grew = true; }
+      while (c2 < maxC && colHas(c2 + 1)) { c2++; grew = true; }
     }
     return { r1: r1, c1: c1, r2: r2, c2: c2 };
   };

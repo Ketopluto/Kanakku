@@ -1,133 +1,117 @@
 # OpenSheet
 
-A free, open-source spreadsheet application with an Excel-compatible formula engine. It runs in any modern
-browser on **macOS, Windows and Linux** with nothing to install, and can optionally be packaged as a native
-desktop app.
+A free, open-source spreadsheet application with an Excel-compatible engine. It runs in any modern browser
+on **macOS, Windows and Linux** with nothing to install, and it can be packaged as a desktop app.
 
-- **No size caps.** Workbooks are limited only by your machine's memory. There is no cloud quota and no
-  per-file cell limit. Your files never leave your computer.
-- **Opens and saves `.xlsx`**, as well as CSV/TSV and a lossless native format (`.osheet`).
-- **424 Excel functions**, including dynamic arrays (`FILTER`, `SORT`, `UNIQUE`, `SEQUENCE`, …), `XLOOKUP`,
-  `LET` and `LAMBDA`.
+- **Familiar:** the Excel ribbon, shortcuts, formulas, file format and behaviors you already know.
+- **Better in places:**
+  - command search: Alt/Option+Q, natural language ("convert to percentage");
+  - plain-language error explanations and formula syntax highlighting;
+  - an import preview that won't silently corrupt IDs or dates;
+  - crash recovery.
+- **Big data:** data tables handle **100 million rows and more**, stored on disk and processed in the
+  background. Regular sheets match Excel's 1,048,576 × 16,384 grid.
+- **479 functions**, including dynamic arrays (`FILTER`, `SORT`, `UNIQUE`, `SEQUENCE` …), `XLOOKUP`, `LET`,
+  `LAMBDA` and the database functions.
+- **Files:** `.xlsx`, `.ods`, CSV/TSV, JSON, and the lossless native format `.osheet`. Your files never leave
+  your computer.
+
+The full checklist, UX-debt list and known limitations are in **[docs/STATUS.md](docs/STATUS.md)**.
 
 ## Getting started
 
-**Browser (macOS / Windows / Linux):** double-click `index.html`, or open it in Chrome, Edge, Firefox or
-Safari. That's it — no server, no build step, no internet connection needed.
+**Browser:** double-click `index.html`, or open it in Chrome, Edge, Firefox or Safari. Everything works offline.
+
+**Large data on disk:** browsers only allow on-disk storage for pages served over `http(s)`. When the app is
+opened from a double-clicked file, data tables are kept in RAM instead. To store them on disk, serve the folder
+and open `http://localhost:8000`:
+
+```sh
+python3 -m http.server 8000      # or any static file server
+```
 
 **Desktop app (optional):** requires [Node.js](https://nodejs.org).
 
 ```sh
 npm install
 npm start            # run as a desktop app
-npm run dist:mac     # build a .dmg   (run on macOS)
-npm run dist:win     # build an installer (run on Windows)
+npm run dist:mac     # build a .dmg (on macOS)
+npm run dist:win     # build an installer (on Windows)
 ```
 
-> The desktop wrapper (`desktop/main.js`, `package.json`) is a minimal standard Electron shell. It was not
-> built or run during development (no Node.js was available); the browser version is what has been tested.
+> The desktop wrapper (`desktop/main.js`) is a minimal standard Electron shell. It has not been built yet,
+> because no Node.js was available during development; the browser version is what has been tested.
 
-## Features
+## Highlights
 
 | Area | What's included |
 |---|---|
-| Grid | 1,048,576 rows × 16,384 columns (same as Excel), smooth canvas rendering, frozen panes, zoom 10–400%, hidden rows/columns, resizing & auto-fit, merged cells, text overflow and wrapping |
-| Editing | In-cell editing and formula bar, function autocomplete with argument hints, click/arrow "point mode" to insert references, F4 to toggle `$`, colored reference highlights, Alt/Option+Enter line breaks, Ctrl/⌘+Enter to fill a selection |
-| Formulas | Full operator precedence (incl. Excel quirks like `-2^2 = 4`), absolute/relative/mixed refs, whole rows/columns, cross-sheet refs, defined names, array constants, dynamic-array spilling with `#SPILL!`, circular-reference detection, incremental recalculation, manual/automatic calculation |
-| Functions | Math & trig, statistical (incl. distributions and regression), financial (incl. bonds), text, date & time, lookup & reference, logical, information, engineering, dynamic arrays and LAMBDA helpers |
-| Formatting | Fonts, sizes, bold/italic/underline/strike, colors, fills, borders, alignment, indent, number formats (General, number, currency, accounting, date/time, percent, fraction, scientific, text, and custom format codes with sections, colors and conditions) |
-| Data | Sort (multi-level), AutoFilter (values and conditions), find & replace (sheet or workbook, wildcards), Go To / Go To Special, remove duplicates, text to columns, data validation (lists with drop-downs, numbers, dates, text length, custom), fill series (numbers, dates, months, weekdays, "Item 1"…) |
-| Tables & data tools | Excel tables (Insert › Table, Ctrl/⌘+T or Ctrl/⌘+L) with structured references (`Table1[Col]`, `[@Col]`, `Table1[#Totals]`…), 12 table styles, totals row, calculated columns, auto-expansion, independent per-table filters (text, number, date, color, top 10) and sort by color; Flash Fill (Ctrl/⌘+E), Advanced Filter, data cleanup (trim, clean, change case, remove blank rows, text → numbers), split column with live preview |
-| Conditional formatting | Highlight rules, top/bottom, above/below average, duplicates, formulas, color scales, data bars, icon sets, rules manager |
-| Insert | Charts (column, bar, line, area, pie, doughnut, scatter), pivot tables, pictures, shapes, text boxes, hyperlinks (Ctrl/⌘+K), notes, sheets |
-| Review | Threaded comments with replies and resolve, notes (show all, next/previous, convert to comments), sheet and workbook protection with locked/hidden cells and passwords |
-| Styles & extensions | Cell Styles gallery (Good/Bad/Neutral, headings, accents, number styles, custom styles), text orientation, plugins ([docs/PLUGINS.md](docs/PLUGINS.md)), LAMBDA custom functions, a JavaScript automation console, View › New Window |
-| Clipboard | Copy/cut/paste within the app (formulas adjust), paste values/formulas/formats/transpose, and plain-text exchange with Excel, Google Sheets, Numbers and other apps |
-| Files | `.xlsx` read/write, CSV/TSV (auto-detected delimiters, UTF-8 with BOM), `.osheet` (lossless), HTML export, print / Save as PDF, drag-and-drop to open, autosave of your session |
-| Undo | Undo/redo (up to 200 steps) for every operation, including structural changes |
-| Platform | ⌘ shortcuts on macOS and Ctrl on Windows/Linux, light/dark theme, works offline |
+| Grid & editing | Canvas grid with frozen panes and zoom; multi-range selection, fill handle with series, drag-move; in-cell and formula-bar editing with point mode, F4 and Alt/Option+Enter; Excel's full keyboard model on Mac and Windows |
+| Formula IDE | Syntax highlighting, autocomplete with argument hints, paren matching, Format Formula, error explanations, Evaluate Formula, trace precedents/dependents/error, Watch Window, error checking |
+| Engine | Dependency-ordered **incremental** recalculation, dynamic arrays and `A1#`, structured references, names, LET/LAMBDA, circular-reference detection |
+| Formatting | Number formats (incl. custom codes), fonts, fills, borders, alignment, rotation, merge, cell styles gallery, conditional formatting (rules, data bars, color scales, icon sets) |
+| Data | Excel tables (Ctrl/⌘+L) with totals and calculated columns; multi-level and color sort; text, number, date, color and top-10 filters; Advanced Filter; Flash Fill (Ctrl/⌘+E); validation; remove duplicates; split columns; cleanup tools |
+| Analysis | Live PivotTables with a field list, grouping, Show Values As, drill-down and refresh; charts (column, bar, line, area, pie, doughnut, scatter, bubble, histogram, combo) with Recommended Charts and a Format panel |
+| Data tables | 100M+ rows: streamed CSV import, scrolling, sort, filter, find, calculated columns, column totals, CSV export |
+| Layout & review | Page Layout (margins, size, print area, breaks, titles, scaling, header/footer), print preview, PDF; threaded comments, notes, protection, hyperlinks, pictures, shapes, text boxes |
+| Reliability | Autosave journal with crash recovery, save status, validation of exported files, compatibility notes after import |
+| Extensibility | Command registry, plugins, custom functions, scripting console, documented APIs ([docs/EXTENDING.md](docs/EXTENDING.md), [docs/PLUGINS.md](docs/PLUGINS.md)) |
 
-See **Help › Keyboard Shortcuts** in the app for the full list.
+Shortcuts:
+- **Help › Keyboard Shortcuts** in the app lists every shortcut.
+- **Alt/Option+Q** opens command search.
+- **F6** moves between the regions of the window.
 
-## File-format notes
+## Performance (measured)
 
-`.xlsx` import and export cover:
-
-- values and formulas (with cached results)
-- styles and number formats
-- column widths and row heights, hidden rows and columns, merged cells, frozen panes
-- defined names
-- AutoFilter, data validation and conditional formatting
-- notes, tab colors and hidden sheets
-- threaded comments (with replies, authors and resolved state; older Excel versions see them as notes)
-- hyperlinks (web, email and links to places in the workbook)
-- sheet and workbook protection, including passwords (SHA-512, compatible with Excel) and locked/hidden cells
-- pictures (PNG, JPEG, GIF, BMP), shapes and text boxes
-
-These are **not** written to `.xlsx` yet: charts and print setup. Charts are preserved in `.osheet`. SVG and WebP
-pictures are kept in `.osheet` only. Custom cell style names and comment descriptions of custom functions are also
-`.osheet`-only, but the formatting itself is written. When an imported file contains something unsupported, the app says so after
-opening it, and the browser console lists each item.
-
-Legacy binary `.xls` files are not supported. Save them as `.xlsx` first.
-
-## Size and performance
-
-There are no artificial limits on file size. Measured on the development Mac:
-
-- A 200,000-cell workbook writes to `.xlsx` in about 0.5 s and reads back in under 1 s.
-- On a sheet with 100,000 cells and 50,000 dependent formulas, an edit recalculates in about 20 ms, because
-  only the formulas that depend on the edited cell are recomputed.
-
-The real ceilings come from your hardware and browser:
-
-- Each browser tab has a JavaScript memory budget of a few GB.
-- JavaScript engines cap a single sheet at roughly 16 million non-empty cells (one `Map`).
-
-The desktop build gives the most headroom. Autosave uses IndexedDB, which is limited only by free disk space,
-and backs off automatically for very large workbooks.
-
-## Known differences from Excel
-
-- **Not included:** VBA/macros, Power Query, external data connections, the `A1#` spill-reference operator,
-  sparklines, @mentions in comments, split panes (use View › New Window), slicers, real-time collaboration.
-- **Partly different:**
-  - Pivot tables are created as static summaries.
-  - Charts cover the common types only.
-  - Sort works top-to-bottom only, not left-to-right.
-- **Circular references:** cells in a cycle read 0 and a warning appears. Iterative calculation isn't supported.
-- **Locale:** dates typed as text are read in US order (`m/d/yyyy`).
-- **Function edge cases:** a few rarely used functions may differ from Excel in extreme cases.
-  - RATE, IRR and XIRR keep searching beyond Excel's 20 iterations, so they may return a result where Excel
-    gives `#NUM!`.
-  - `COUPDAYSNC` with basis 4 follows the European 30/360 convention.
-
-"Excel" is a trademark of Microsoft Corporation. OpenSheet is an independent project and is not affiliated
-with Microsoft.
+| Scenario | Result |
+|---|---|
+| Editing a cell on a 100k-cell sheet with 50k dependent formulas | ~20 ms (incremental recalc) |
+| Opening a 1.4M-cell `.xlsx` | Seconds (see the workflow E timings in `tests/e2e/workflows_test.py`) |
+| **Data table: 100,000,000 rows × 6 columns (4.36 GB CSV)**, 8 GB RAM, served over localhost | Import 75 s; jump to the last row 35 ms; random jumps 24–36 ms; sum of 100M values 2.3 s; sort 28.5 s; filter 25 s; calculated column 2.6 s; cell edit about 15 ms; about 650 MB memory |
 
 ## Development
 
-The code is plain JavaScript loaded with classic `<script>` tags. There is no bundler and there are no runtime
+Plain JavaScript loaded with classic `<script>` tags. There is no build step and there are no runtime
 dependencies.
 
+The data-table worker is bundled by running `python3 tools/build_worker.py`; `--check` exits non-zero if the
+bundle is stale. Run it after changing `js/core`.
+
 ```
-index.html            app shell
-css/app.css           styles (light/dark)
-js/core/              engine — pure JS, no DOM
-  util.js dates.js numfmt.js parser.js engine.js ops.js
-  functions/*.js      function library
-js/io/                zip (deflate/inflate), xlsx, csv, native format
-js/ui/                grid (canvas), editor, ribbon, commands, dialogs, charts, print
-tests/                test suites
+index.html          app shell
+css/app.css         design tokens and styles (light/dark)
+js/core/            engine — parser, evaluator, recalc, ops, tables, pivots, flash fill, 479 functions (no DOM)
+js/io/              zip/deflate, xlsx (+extras), ods, csv/text import, json, native format
+js/big/             data tables: Web Worker with columnar OPFS/RAM storage, and its client
+js/ui/              grid, editor, ribbon, framework (commands, search, panels), features
+docs/               ARCHITECTURE, EXTENDING, PLUGINS, STATUS, COMPATIBILITY, bigtable-api
+tests/              unit (jsc), xlsx cross-checks (openpyxl), UI smoke, end-to-end (Chrome DevTools protocol)
 ```
 
-### Running the tests (macOS)
+### Tests (macOS)
 
 ```sh
-./tests/run.sh                 # 2,150 engine/function/IO tests (uses the built-in JavaScriptCore; no Node)
-./tests/verify_xlsx.sh         # cross-checks .xlsx output/input with Python's openpyxl
-./tests/ui-smoke.sh            # drives the real UI in headless Chrome
-python3 tests/e2e/keyboard_test.py "$PWD"   # real keystrokes via the Chrome DevTools protocol
+./tests/run.sh                                  # ~5,500 engine/function/IO tests (JavaScriptCore, no Node)
+./tests/verify_xlsx.sh                          # .xlsx interoperability via openpyxl, both directions
+./tests/ui-smoke.sh                             # every ribbon control and dialog, full-sweep undo
+python3 -I tests/e2e/keyboard_test.py "$PWD"    # real keystrokes (add --windows for Windows mode)
+python3 -I tests/e2e/workflows_test.py "$PWD"   # the spec's workflows A–E end to end
+python3 -I tests/big/run_tests.py               # data-table storage engine (OPFS + RAM)
+python3 -I tests/e2e/datatable_ui_test.py "$PWD"  # data tables through the UI (2M rows)
 ```
 
-On other systems, the engine tests run in any JavaScript shell that can load the files in `tests/run.sh` order.
+Further end-to-end suites in `tests/e2e/`:
+
+| Suite | Covers |
+|---|---|
+| `palette_test.py` | command search |
+| `formula_ide_test.py` | formula IDE |
+| `tables_test.py` | tables |
+| `pivot_chart_test.py` | pivots and charts |
+| `import_layout_test.py` | import and page layout |
+| `review_objects_test.py` | review and objects |
+| `datatable_100m_test.py` | 100M rows; see the file header for generating the data |
+
+"Excel" is a trademark of Microsoft Corporation. OpenSheet is an independent project and is not affiliated
+with Microsoft.

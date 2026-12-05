@@ -36,7 +36,7 @@ try:
                     if c.ev(expr): return True
                 except Exception:
                     pass
-                time.sleep(0.25)
+                time.sleep(0.02)
             return False
 
         def frame():

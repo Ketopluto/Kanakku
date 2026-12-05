@@ -428,6 +428,15 @@
         if (bang > 0) { sh = t.slice(0, bang).replace(/^'|'$/g, '').replace(/''/g, "'"); t = t.slice(bang + 1); }
         rect = OX.parseRange(t.replace(/\$/g, ''));
         if (sh) sheet = this.wb.getSheet(sh);
+        // data tables can have far more rows than Excel's 1,048,576 (which OX.parseRange enforces)
+        if (!rect && sheet && sheet.maxRows > OX.MAX_ROWS) {
+          const m = /^([A-Za-z]{1,3})(\d+)(?::([A-Za-z]{1,3})(\d+))?$/.exec(t.replace(/\$/g, ''));
+          if (m) {
+            const r1 = parseInt(m[2], 10) - 1, c1 = OX.nameToCol(m[1]);
+            const r2 = m[3] ? parseInt(m[4], 10) - 1 : r1, c2 = m[3] ? OX.nameToCol(m[3]) : c1;
+            if (r1 >= 0 && r2 >= 0 && Math.max(r1, r2) < sheet.maxRows) rect = { r1: Math.min(r1, r2), c1: Math.min(c1, c2), r2: Math.max(r1, r2), c2: Math.max(c1, c2) };
+          }
+        }
       }
       if (!rect || !sheet) return false;
       if (sheet !== this.sheet) this.activateSheet(this.wb.sheets.indexOf(sheet));

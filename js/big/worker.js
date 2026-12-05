@@ -1807,7 +1807,9 @@
     const r1 = Math.min(total - 1, a.row1 === undefined ? total - 1 : a.row1);
     const res = { sum: 0, count: 0, numCount: 0, min: null, max: null };
     if (r1 < r0) return res;
-    let sum = 0, cnt = 0, nc = 0, mn = Infinity, mx = -Infinity;
+    let sum = 0, comp = 0, cnt = 0, nc = 0, mn = Infinity, mx = -Infinity;
+    // Neumaier compensated summation: plain summation of 100M doubles drifts in the last digits
+    const add = function (v) { const t = sum + v; comp += Math.abs(sum) >= Math.abs(v) ? (sum - t) + v : (v - t) + sum; sum = t; };
     const n = r1 - r0 + 1;
     if (n <= 200000) {
       const phys = mapRows(T, r0, n, new Uint32Array(n));
@@ -1816,7 +1818,7 @@
         const tag = tagAt(cf.t, p);
         if (tag === T_BLANK) continue;
         cnt++;
-        if (tag === T_NUM) { const v = f64At(cf.v, p); sum += v; nc++; if (v < mn) mn = v; if (v > mx) mx = v; }
+        if (tag === T_NUM) { const v = f64At(cf.v, p); add(v); nc++; if (v < mn) mn = v; if (v > mx) mx = v; }
       }
     } else {
       const bits = await displayBits(ctx, T, r0, r1 + 1, true);
@@ -1826,7 +1828,7 @@
             const tag = tags[i];
             if (tag === T_BLANK) continue;
             cnt++;
-            if (tag === T_NUM) { const v = vals[i]; sum += v; nc++; if (v < mn) mn = v; if (v > mx) mx = v; }
+            if (tag === T_NUM) { const v = vals[i]; add(v); nc++; if (v < mn) mn = v; if (v > mx) mx = v; }
           }
           return;
         }
@@ -1836,11 +1838,11 @@
           const tag = tags[i];
           if (tag === T_BLANK) continue;
           cnt++;
-          if (tag === T_NUM) { const v = vals[i]; sum += v; nc++; if (v < mn) mn = v; if (v > mx) mx = v; }
+          if (tag === T_NUM) { const v = vals[i]; add(v); nc++; if (v < mn) mn = v; if (v > mx) mx = v; }
         }
       }, function (d) { return { phase: 'aggregate', done: d, total: m.physRows }; });
     }
-    res.sum = sum; res.count = cnt; res.numCount = nc;
+    res.sum = sum + comp; res.count = cnt; res.numCount = nc;
     if (nc) { res.min = mn; res.max = mx; }
     return res;
   }
