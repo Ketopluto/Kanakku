@@ -913,6 +913,16 @@
     const blob = a.file;
     const opts = a.opts || {};
     const total = blob.size;
+    // The source is a Blob/File, or {url, size, name}: a desktop-served file read in ranges (?off=&len=), so a
+    // file of any size is streamed from disk without being copied into the page first.
+    const readRange = blob.url
+      ? function (a0, a1) {
+        return fetch(blob.url + '?off=' + a0 + '&len=' + (a1 - a0)).then(function (r) {
+          if (!r.ok) throw new Error('Reading the file failed (HTTP ' + r.status + ')');
+          return r.arrayBuffer();
+        });
+      }
+      : function (a0, a1) { return blob.slice(a0, a1).arrayBuffer(); };
     const id = newId();
     const m = blankMeta(id, opts.name || (blob.name ? String(blob.name).replace(/\.[^.]*$/, '') : 'Table'));
     const T = new Table(m);
@@ -1019,11 +1029,11 @@
     }
 
     try {
-      let next = total > 0 ? blob.slice(0, Math.min(total, CH)).arrayBuffer() : null;
+      let next = total > 0 ? readRange(0, Math.min(total, CH)) : null;
       while (next) {
         const bytes = new Uint8Array(await next);
         off += bytes.length;
-        next = off < total ? blob.slice(off, Math.min(total, off + CH)).arrayBuffer() : null;
+        next = off < total ? readRange(off, Math.min(total, off + CH)) : null;
         const eof = !next;
         let buf = bytes;
         if (carry) { buf = new Uint8Array(carry.length + bytes.length); buf.set(carry); buf.set(bytes, carry.length); }

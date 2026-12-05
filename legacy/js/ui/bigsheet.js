@@ -207,11 +207,14 @@
       if (!go) return null;
     }
     const pr = progress('Importing ' + (file.name || 'data'), true);
+    const t0 = performance.now();
     try {
       const info = await store.importCSV(file, { name: (file.name || 'Data').replace(/\.[^.]+$/, ''), signal: pr.signal, onProgress: pr.update });
       pr.close();
       const sh = BigUI.addSheet(app, store, info);
-      app.toast('Imported ' + info.rows.toLocaleString() + ' rows × ' + info.cols.length + ' columns' + (store.backend === 'memory' ? ' (in memory — serve the app from localhost or use the desktop app to store large data on disk)' : ''));
+      const secs = (performance.now() - t0) / 1000;
+      const took = secs < 60 ? secs.toFixed(1) + ' s' : Math.floor(secs / 60) + ' min ' + Math.round(secs % 60) + ' s';
+      app.toast('Imported ' + info.rows.toLocaleString() + ' rows × ' + info.cols.length + ' columns in ' + took + (store.backend === 'memory' ? ' (in memory — serve the app from localhost or use the desktop app to store large data on disk)' : ''));
       return sh;
     } catch (e) {
       pr.close();
