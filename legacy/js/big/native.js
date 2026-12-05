@@ -5,7 +5,7 @@
  *   - reads, the status bar, column names/formats/widths/styles run natively.
  * Tables imported earlier by the JavaScript engine keep working through it (routed by table id: native ids
  * start with "n-"). Sorting and filtering run natively too. Operations the native engine doesn't have yet
- * (find, export, editing) say
+ * (editing) say
  * so plainly instead of failing or falling back silently.
  * In a browser this file does nothing. */
 (function (OX) {
@@ -26,7 +26,7 @@
   const invoke = function (cmd, args, opts) { return TAURI.invoke(cmd, args || {}, opts); };
   const isNativeId = function (id) { return typeof id === 'string' && id.indexOf('n-') === 0; };
   const ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#GETTING_DATA'];
-  const NOT_YET_TEXT = 'isn\'t in the new fast engine yet — find and export are coming next, then editing.';
+  const NOT_YET_TEXT = 'isn\'t in the new fast engine yet — editing is coming next.';
 
   function notYet(what) {
     const e = new Error(what + ' ' + NOT_YET_TEXT);
@@ -126,9 +126,34 @@
       });
       return { values: out, truncated: r.truncated };
     }
-    find() { return Promise.reject(notYet('Find')); }
+    /** Displayed text of numbers in columns with a number format, as the grid shows them (find and export
+     * compare and write displayed text). Cached per table and set of formats. */
+    async displays() {
+      const info = await this.info();
+      const key = info.cols.map(function (c) { return c.nf || ''; }).join('\u0001');
+      if (this._disp && this._disp.key === key) return this._disp.value;
+      let needs;
+      try { needs = await invoke('native_display_needs', { id: this.id }); } catch (e) { throw toError(e); }
+      const out = {};
+      Object.keys(needs || {}).forEach(function (c) { const nf = info.cols[c].nf; out[c] = needs[c].map(function (v) { return [v, OX.NumFmt.format(v, nf).text]; }); });
+      this._disp = { key: key, value: out };
+      return out;
+    }
+    /** Next match in display order: {row, col} or null (v0 find). */
+    async find(text, opts) {
+      opts = opts || {};
+      const o = { fromRow: opts.fromRow, fromCol: opts.fromCol, matchCase: !!opts.matchCase, wholeCell: !!opts.wholeCell, backwards: !!opts.backwards };
+      const r = await this._job('native_find_start', { id: this.id, text: String(text), opts: o, displays: await this.displays() }, { phase: 'find', onProgress: opts.onProgress, signal: opts.signal });
+      return r && r.hit ? { row: r.hit[0], col: r.hit[1] } : null;
+    }
     replaceAll() { return Promise.reject(notYet('Replace')); }
-    exportCSV() { return Promise.reject(notYet('CSV export')); }
+    /** Writes the displayed rows to a chosen file as CSV (natively, straight to disk). */
+    async exportTo(path, delimiter, opts) {
+      opts = opts || {};
+      return this._job('native_export_start', { id: this.id, path: path, delimiter: delimiter || ',', bom: !!opts.bom, displays: await this.displays() },
+        { phase: 'export', onProgress: opts.onProgress, signal: opts.signal });
+    }
+    exportCSV() { return Promise.reject(notYet('CSV export to a stream')); }
     setCells() { return Promise.reject(notYet('Editing')); }
     setColumnFormula() { return Promise.reject(notYet('Calculated columns')); }
     addColumn() { return Promise.reject(notYet('Adding columns')); }
@@ -339,9 +364,30 @@
     }
   };
 
+  // ----- CSV export of a native table: choose a file, then the engine writes it -----
+  const exportCSV = BigUI.exportCSV;
+  BigUI.exportCSV = async function (app, delimiter) {
+    const sh = app.sheet;
+    if (!isNativeSheet(sh)) return exportCSV.apply(this, arguments);
+    const tsv = delimiter === '\t', ext = tsv ? 'tsv' : 'csv';
+    let h;
+    try { h = await window.showSaveFilePicker({ suggestedName: sh.name + '.' + ext, types: [{ description: ext.toUpperCase() + ' file', accept: { 'text/csv': ['.' + ext] } }] }); }
+    catch (e) { if (e && e.name === 'AbortError') return; app.alert('Could not export: ' + (e && e.message || e)); return; }
+    const pr = BigUI.progress('Exporting ' + sh.info.rows.toLocaleString() + ' rows', true);
+    try {
+      const r = await sh.t.exportTo(h.path, delimiter || ',', { onProgress: pr.update, signal: pr.signal });
+      pr.close();
+      app.toast('Exported ' + r.rows.toLocaleString() + ' rows to ' + h.name + '.');
+    } catch (e) {
+      pr.close();
+      if (e && e.name === 'AbortError') app.toast('Export cancelled. The file was not changed.');
+      else app.alert('Export failed: ' + (e && e.message || e));
+    }
+  };
+
   // ----- operations the native engine doesn't have yet: say so, never fail silently -----
   const NOT_YET_CMDS = {
-    find: 'Find', replace: 'Replace', exportCsv: 'CSV export', insertRows: 'Inserting rows',
+    insertRows: 'Inserting rows',
     deleteRows: 'Deleting rows', insertCols: 'Adding columns', deleteCols: 'Deleting columns', clearContents: 'Editing',
     undo: 'Undo', redo: 'Redo'
   };
@@ -362,6 +408,4 @@
   };
   wrap('paste', 'Pasting');
   wrap('clear', 'Editing');
-  wrap('exportCSV', 'CSV export');
-  wrap('find', 'Find');
 })(globalThis.OX = globalThis.OX || {});

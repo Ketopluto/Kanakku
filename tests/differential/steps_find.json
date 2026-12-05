@@ -1,0 +1,110 @@
+[
+ {
+  "export": ","
+ },
+ {
+  "find": {
+   "text": "apple"
+  }
+ },
+ {
+  "find": {
+   "text": "apple",
+   "opts": {
+    "fromRow": 5,
+    "fromCol": 2
+   }
+  }
+ },
+ {
+  "find": {
+   "text": "TRUE",
+   "opts": {
+    "wholeCell": true
+   }
+  }
+ },
+ {
+  "find": {
+   "text": "q*1",
+   "opts": {
+    "fromRow": 100
+   }
+  }
+ },
+ {
+  "find": {
+   "text": "0.5",
+   "opts": {
+    "backwards": true,
+    "fromRow": 1000,
+    "fromCol": 3
+   }
+  }
+ },
+ {
+  "find": {
+   "text": "\u00c9p\u00e9e",
+   "opts": {
+    "matchCase": true
+   }
+  }
+ },
+ {
+  "find": {
+   "text": "#n/a",
+   "opts": {
+    "fromRow": 199990,
+    "fromCol": 5
+   }
+  }
+ },
+ {
+  "find": {
+   "text": "123456789012345",
+   "opts": {
+    "wholeCell": true
+   }
+  }
+ },
+ {
+  "sort": [
+   {
+    "col": 2,
+    "asc": false
+   }
+  ]
+ },
+ {
+  "filter": {
+   "4": {
+    "cond": {
+     "op": "contains",
+     "v": "e"
+    }
+   }
+  }
+ },
+ {
+  "find": {
+   "text": "line"
+  }
+ },
+ {
+  "find": {
+   "text": "~*",
+   "opts": {
+    "backwards": true
+   }
+  }
+ },
+ {
+  "export": "\t"
+ },
+ {
+  "filter": null
+ },
+ {
+  "export": ";"
+ }
+]

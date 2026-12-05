@@ -292,3 +292,74 @@ fn long_shared_prefixes_sort_fully_before_later_keys() {
     assert_eq!(column(&t, 1), ["5", "2", "3", "1"]);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[allow(clippy::needless_pass_by_value)]
+fn find(t: &Table, text: &str, o: FindOptions) -> Option<(u64, usize)> {
+    let (cancel, prog) = ctl_none();
+    t.find(text, &o, &HashMap::new(), &Control { progress: &prog, cancel: &cancel }).unwrap()
+}
+
+#[test]
+fn find_follows_display_order_and_wraps() {
+    let (dir, mut t) = table("find", &["v", "id"], &mixed_rows(), 5);
+    let o = |r: Option<u64>, c: Option<i64>| FindOptions { from_row: r, from_col: c, ..FindOptions::default() };
+    // case-insensitive "apple": rows 4 ("Apple") and 8 ("apple")
+    assert_eq!(find(&t, "apple", o(None, None)), Some((4, 0)));
+    assert_eq!(find(&t, "apple", o(Some(4), Some(0))), Some((8, 0)));
+    assert_eq!(find(&t, "apple", o(Some(8), Some(0))), Some((4, 0))); // wraps
+                                                                      // match case and whole cell
+    assert_eq!(find(&t, "apple", FindOptions { match_case: true, ..o(None, None) }), Some((8, 0)));
+    assert_eq!(find(&t, "1", FindOptions { whole_cell: true, ..o(None, None) }), Some((0, 1)));
+    // no other cell is exactly "1": the search wraps back to the starting cell (v0 checks it last)
+    assert_eq!(find(&t, "1", FindOptions { whole_cell: true, ..o(Some(0), Some(1)) }), Some((0, 1)));
+    // numbers by displayed text; booleans and errors too
+    assert_eq!(find(&t, "-2.5", o(None, None)), Some((6, 0)));
+    assert_eq!(find(&t, "true", o(None, None)), Some((3, 0)));
+    assert_eq!(find(&t, "#n/a", o(None, None)), Some((5, 0)));
+    // wildcards
+    assert_eq!(find(&t, "b*a", FindOptions { whole_cell: true, ..o(None, None) }), Some((0, 0)));
+    assert_eq!(find(&t, "ch?rry", o(None, None)), Some((10, 0)));
+    // backwards from the top wraps to the bottom
+    assert_eq!(find(&t, "apple", FindOptions { backwards: true, ..o(Some(0), Some(0)) }), Some((8, 0)));
+    // in a sorted view, rows are display rows
+    let (cancel, prog) = ctl_none();
+    t.sort(&[SortKey { col: 1, asc: false }], &Control { progress: &prog, cancel: &cancel }).unwrap();
+    assert_eq!(find(&t, "apple", o(None, None)), Some((3, 0))); // id 9 is the 4th largest
+    assert_eq!(find(&t, "nothing", o(None, None)), None);
+    fs::remove_dir_all(dir).unwrap();
+    // numbers are found by their full value too, not only the shortened General display
+    let (dir, t) = table("findnum", &["upc"], &[vec![V::N(1.0)], vec![V::N(775_786_300_011.0)]], 2);
+    assert_eq!(find(&t, "775786300011", o(None, None)), Some((1, 0)));
+    assert_eq!(find(&t, "7.75786E+11", o(None, None)), Some((1, 0)));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn export_writes_displayed_rows_as_csv() {
+    use V::*;
+    let rows = vec![
+        vec![S("a,b"), N(1.5), B(true)],
+        vec![S("say \"hi\""), N(0.1 + 0.2), E(6)],
+        vec![Blank, N(775_786_300_011.0), Blank],
+        vec![S("line\nbreak"), N(-0.0), B(false)],
+    ];
+    let (dir, mut t) = table("export", &["text", "num", "x,y"], &rows, 2);
+    let (cancel, prog) = ctl_none();
+    let ctl = Control { progress: &prog, cancel: &cancel };
+    let mut out = Vec::new();
+    t.export_csv(&mut out, ',', false, &HashMap::new(), &ctl).unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "text,num,\"x,y\"\r\n\"a,b\",1.5,TRUE\r\n\"say \"\"hi\"\"\",0.3,#N/A\r\n,775786300011,\r\n\"line\nbreak\",0,FALSE\r\n"
+    );
+    // a filtered, sorted view exports only its rows, in display order; tab-separated with a BOM
+    t.filter(Some(BTreeMap::from([(1, json!({ "cond": { "op": "gt", "v": "0" } }))])), &HashMap::new(), &ctl).unwrap();
+    t.sort(&[SortKey { col: 1, asc: false }], &ctl).unwrap();
+    let mut out = Vec::new();
+    assert_eq!(t.export_csv(&mut out, '\t', true, &HashMap::new(), &ctl).unwrap(), 3);
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "\u{FEFF}text\tnum\tx,y\r\n\t775786300011\t\r\na,b\t1.5\tTRUE\r\n\"say \"\"hi\"\"\"\t0.3\t#N/A\r\n"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}

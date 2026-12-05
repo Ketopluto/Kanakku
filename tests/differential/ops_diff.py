@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Differential test of sort/filter/distinct: v0 JS data-table engine (Chrome, OPFS) vs the native Rust engine
+"""Differential test of sort/filter/distinct/find/export: v0 JS data-table engine (Chrome, OPFS) vs the native Rust engine
 (cli), applying the same steps in sequence and comparing every displayed cell after each step.
 Usage: python3 -I ops_diff.py <legacy-dir> <cli> <csv> <steps.json>
-A step is {"sort": [{"col":c,"asc":b},...]} | {"filter": {col: filter} | null} | {"distinct": col}.
-In a filter, "values": {"pick": col, "n": k} picks the first k displays of distinct(col) from the JS engine."""
+A step is {"sort": [{"col":c,"asc":b},...]} | {"filter": {col: filter} | null} | {"distinct": col}
+| {"find": {"text": t, "opts": {...}}} | {"export": delimiter}.
+In a filter, "values": {"pick": col, "n": k} picks the first k displays of distinct(col) from the JS engine.
+Find and export are compared with references built from the v0 engine's rows (REF_FIND, REF_EXPORT) that apply
+the native engine's documented rule for numbers: General numbers also match / are written at their full value."""
 import hashlib, json, os, struct, subprocess, sys, tempfile, shutil
 LEGACY, CLI, CSV, STEPS = sys.argv[1:5]
 steps = json.load(open(STEPS))
@@ -51,6 +54,36 @@ JS_HASH = r"""
   return { rows: info.rows, hashes: hashes };
 })""" % (CH, CH)
 
+REF_COMMON = r"""
+  const valueText = v => (Number.isInteger(v) && Math.abs(v) < 9007199254740992) ? String(v) : String(parseFloat(v.toPrecision(15)));
+  const general = nf => !nf || nf === 'General';
+  const disp = (x, nf) => x === null ? '' : typeof x === 'number' ? ((!nf || nf === 'General') ? ((x === Math.floor(x) && x < 1e11 && x > -1e11) ? String(x) : OX.formatGeneral(x)) : OX.NumFmt.format(x, nf).text) : typeof x === 'string' ? x : typeof x === 'boolean' ? (x ? 'TRUE' : 'FALSE') : x.e;
+  async function allRows(t, info) { const out = []; for (let r = 0; r < info.rows; r += 10000) { const g = await t.getRows(r, 10000, 0, info.cols.length - 1); g.values.forEach(v => out.push(v)); } return out; }
+"""
+REF_EXPORT = r"""(async function (id, delim) {""" + REF_COMMON + r"""
+  const s = await OX.BigStore.open(), t = s.table(id), info = await t.info(), rows = await allRows(t, info);
+  const needQ = v => v.indexOf(delim) >= 0 || /["\r\n]/.test(v), q = v => needQ(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  let out = info.cols.map(c => q(c.name)).join(delim) + '\r\n';
+  for (const row of rows) out += row.map((x, j) => { const nf = info.cols[j].nf; if (typeof x === 'number' && general(nf)) return valueText(x); return x === null ? '' : q(disp(x, nf)); }).join(delim) + '\r\n';
+  const u = new TextEncoder().encode(out); let h = 0x811c9dc5; for (let i = 0; i < u.length; i++) { h ^= u[i]; h = Math.imul(h, 16777619) >>> 0; } return [u.length, h];
+})"""
+REF_FIND = r"""(async function (id, text, opts) {""" + REF_COMMON + r"""
+  const s = await OX.BigStore.open(), t = s.table(id), info = await t.info(), rows = await allRows(t, info), total = rows.length, nc = info.cols.length;
+  if (!total || !nc || text === '') return null;
+  const mc = !!opts.matchCase, whole = !!opts.wholeCell, back = !!opts.backwards, needle = mc ? text : text.toLowerCase();
+  let re = null; if (OX.FH.hasWildcard(needle)) { const r = OX.FH.wildcardToRegex(needle).source.slice(1, -1); re = new RegExp(whole ? '^' + r + '$' : r, mc ? '' : 'i'); }
+  const match = s => { if (re) return re.test(s); if (!mc) s = s.toLowerCase(); return whole ? s === needle : s.indexOf(needle) >= 0; };
+  const test = (r, j) => { const x = rows[r][j]; if (x === null) return false; if (match(disp(x, info.cols[j].nf))) return true; return typeof x === 'number' && match(valueText(x)); };
+  const fr = opts.fromRow === undefined ? (back ? total - 1 : 0) : Math.max(0, Math.min(total - 1, opts.fromRow));
+  const fc = opts.fromCol === undefined ? (back ? nc : -1) : opts.fromCol;
+  for (let step = 0; step <= total; step++) {
+    const r = back ? ((fr - step) % total + total) % total : (fr + step) % total;
+    if (back) { const sC = step === 0 ? Math.min(nc - 1, fc - 1) : nc - 1, eC = step === total ? fc : 0; for (let j = sC; j >= Math.max(0, eC); j--) if (test(r, j)) return [r, j]; }
+    else { const sC = step === 0 ? fc + 1 : 0, eC = step === total ? fc : nc - 1; for (let j = Math.max(0, sC); j <= eC; j++) if (test(r, j)) return [r, j]; }
+  }
+  return null;
+})"""
+
 srv = Server(); c = Chrome(os.path.join(LEGACY, "tests", "big", "test.html"), port=free_port())
 tmp = tempfile.mkdtemp(prefix="opsdiff-"); d = os.path.join(tmp, "t"); ok_all = True
 try:
@@ -64,6 +97,30 @@ try:
     ncols = len(json.load(open(os.path.join(d, "table.json")))["cols"])
     for k, st in enumerate(steps):
         label = json.dumps(st)[:110]
+        if "find" in st:
+            text, opts = st["find"]["text"], st["find"].get("opts", {})
+            # reference: v0's search order and matcher, where numbers also match their full value (the native
+            # engine's documented rule; v0 matched only the displayed text)
+            a = c.ev(REF_FIND + "(%s, %s, %s)" % (json.dumps(tid), json.dumps(text), json.dumps(opts)))
+            b = json.loads(rust("find", d, text, json.dumps(opts)))
+            same = a == b
+            ok_all &= same
+            print("step %d find %r %s: js %s rust %s, %s" % (k, text, json.dumps(opts), a, b, "SAME" if same else "DIFFERENT"))
+            continue
+        if "export" in st:
+            delim = st["export"]
+            # reference: v0's CSV layout, with General numbers written at full value (documented rule)
+            a = c.ev(REF_EXPORT + "(%s, %s)" % (json.dumps(tid), json.dumps(delim)))
+            out = os.path.join(tmp, "out.csv")
+            rust("export", d, out, "\\t" if delim == "\t" else delim)
+            data = open(out, "rb").read()
+            h = 0x811c9dc5
+            for x in data:
+                h = ((h ^ x) * 16777619) & 0xFFFFFFFF
+            same = a == [len(data), h]
+            ok_all &= same
+            print("step %d export %r: js %d bytes rust %d bytes, %s" % (k, delim, a[0], len(data), "IDENTICAL" if same else "DIFFERENT"))
+            continue
         if "distinct" in st:
             col = st["distinct"]
             a = c.ev("OX.BigStore.open().then(s => s.table(%s).distinct(%d, 10000))" % (json.dumps(tid), col))

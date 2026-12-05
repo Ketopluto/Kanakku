@@ -2,7 +2,7 @@
 //! Desktop shell (Tauri 2). Opens the app window; the UI is the v0 interface (ADR-0010) and data tables run
 //! on the native Rust engine ([`engine`]: io-csv import and the model column store).
 //!
-//! Files reach the app from the command line (`Kanakku <file>`), from Finder (Open With, double-click) and
+//! Files reach the app from the command line (`Kanakku <file>...`), from Finder (Open With, double-click) and
 //! from the Dock: they are queued until the UI has restored the previous session, then opened. Quitting asks
 //! the UI to finish its autosave first (bounded wait), so a quick quit-and-reopen restores the session.
 //!
@@ -139,10 +139,13 @@ fn diag_script() -> Option<String> {
     Some(diag)
 }
 
+// long mainly because of the list of commands the UI may call
+#[allow(clippy::too_many_lines)]
 fn main() {
     let start = elapsed();
     let core = model::version();
-    let file: Option<PathBuf> = std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.is_file());
+    // files named on the command line: each is opened (and so may be read and saved)
+    let files_arg: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect();
     let opened = Arc::new(AtomicBool::new(false));
 
     let mut builder = tauri::Builder::default()
@@ -170,6 +173,9 @@ fn main() {
             engine::native_filter_needs,
             engine::native_filter_start,
             engine::native_distinct,
+            engine::native_display_needs,
+            engine::native_find_start,
+            engine::native_export_start,
             engine::native_list,
             engine::native_info,
             engine::native_rows,
@@ -203,9 +209,9 @@ fn main() {
     }
 
     let mut initial: Vec<String> = Vec::new();
-    if let Some(path) = file {
+    for (k, path) in files_arg.iter().enumerate() {
         println!("[{start:8.1}s] opening {}", path.display());
-        if std::env::var_os("KANAKKU_BENCH").is_some() {
+        if k == 0 && std::env::var_os("KANAKKU_BENCH").is_some() {
             scripts.push(open_script(&path.display().to_string()));
         } else {
             initial.push(path.display().to_string());
@@ -222,11 +228,8 @@ fn main() {
     });
 
     let app = builder.build(tauri::generate_context!()).expect("failed to start the desktop app");
-    for p in &initial {
-        files::grant(app.handle(), std::path::Path::new(p));
-    }
-    if let Some(p) = std::env::args_os().nth(1).map(std::path::PathBuf::from).filter(|p| p.is_file()) {
-        files::grant(app.handle(), &p); // also for KANAKKU_BENCH, which imports it from the page
+    for p in &files_arg {
+        files::grant(app.handle(), p);
     }
     if let Ok(mut v) = app.state::<PendingOpens>().0.lock() {
         v.extend(initial);

@@ -13,14 +13,98 @@
 /// Exact decimal digits of `|x|` (finite, non-zero): `(digits, exp10)` with `x = 0.d1d2d3... * 10^exp10`.
 fn exact_digits(x: f64) -> (Vec<u8>, i32) {
     // a double's exact expansion has at most 767 significant digits; 800 keeps every one
-    let s = format!("{:.800e}", x.abs());
-    let (mant, exp) = s.split_once('e').unwrap_or((&s, "0"));
+    digits_of(&format!("{:.800e}", x.abs()))
+}
+
+fn digits_of(s: &str) -> (Vec<u8>, i32) {
+    let (mant, exp) = s.split_once('e').unwrap_or((s, "0"));
     let exp: i32 = exp.parse().unwrap_or(0);
     let mut digits: Vec<u8> = mant.bytes().filter(u8::is_ascii_digit).map(|b| b - b'0').collect();
     while digits.len() > 1 && digits.last() == Some(&0) {
         digits.pop();
     }
     (digits, exp + 1)
+}
+
+/// At least the first `need` exact significant digits of `|x|` (possibly more), as [`exact_digits`].
+///
+/// Formats `need + 24` digits, which Rust rounds; the first `need` of them are exact unless the 24 digits after
+/// them are all 0 or all 9 (a carry could have reached them), in which case the full expansion is used.
+fn exact_prefix(x: f64, need: usize) -> (Vec<u8>, i32) {
+    const GUARD: usize = 24;
+    let s = format!("{:.*e}", need + GUARD, x.abs());
+    let (mant, exp) = s.split_once('e').unwrap_or((&s, "0"));
+    let ds: Vec<u8> = mant.bytes().filter(u8::is_ascii_digit).map(|b| b - b'0').collect();
+    let guard = &ds[need.min(ds.len())..];
+    if guard.iter().all(|&d| d == 0) || guard.iter().all(|&d| d == 9) {
+        return exact_digits(x);
+    }
+    let mut out = ds;
+    out.truncate(need);
+    (out, exp.parse::<i32>().unwrap_or(0) + 1)
+}
+
+/// `|x| * 10^fd` exactly, as (quotient, remainder is zero, rounded half up), when it fits in 128-bit integer
+/// arithmetic (`0 <= fd <= 22`); `None` otherwise.
+fn scaled(x: f64, fd: i32) -> Option<(u128, bool, u128)> {
+    if !(0..=22).contains(&fd) || !x.is_finite() {
+        return None;
+    }
+    let bits = x.abs().to_bits();
+    let be = i32::try_from((bits >> 52) & 0x7ff).ok()?;
+    let frac = bits & ((1u64 << 52) - 1);
+    let (m, e) = if be == 0 { (frac, -1074) } else { (frac | (1u64 << 52), be - 1075) };
+    let prod = u128::from(m).checked_mul(10u128.pow(fd.unsigned_abs()))?;
+    if e >= 0 {
+        let sh = e.unsigned_abs();
+        if sh >= 128 || prod.leading_zeros() < sh {
+            return None;
+        }
+        let v = prod << sh;
+        return Some((v, true, v));
+    }
+    let k = e.unsigned_abs();
+    if k > 128 {
+        // prod < 2^128 <= 2^(k-1): below one half
+        return Some((0, prod == 0, 0));
+    }
+    if k == 128 {
+        return None;
+    }
+    let q = prod >> k;
+    let r = prod & ((1u128 << k) - 1);
+    let up = r >= 1u128 << (k - 1);
+    Some((q, r == 0, if up { q + 1 } else { q }))
+}
+
+/// The first `p` significant digits of `|x|` rounded half up, and the decimal exponent of the first one.
+fn sig_digits(x: f64, p: usize) -> (String, i32) {
+    let pi = i32::try_from(p).unwrap_or(i32::MAX);
+    // fast exact path: guess the exponent, scale to p digits, correct the guess if needed
+    let mut e10 = x.abs().log10().floor();
+    if e10.is_finite() {
+        for _ in 0..3 {
+            // the guess is an integer well inside i32
+            #[allow(clippy::cast_possible_truncation)]
+            let e = e10 as i32;
+            let Some((_, _, q)) = scaled(x, pi - 1 - e) else { break };
+            let lo = 10u128.pow(p.saturating_sub(1).try_into().unwrap_or(0));
+            let hi = lo * 10;
+            if q < lo {
+                e10 -= 1.0;
+            } else if q > hi {
+                e10 += 1.0;
+            } else if q == hi {
+                // rounding carried into a new digit (or the guess was one low): 1000…, one exponent up
+                return (format!("1{}", "0".repeat(p - 1)), e + 1);
+            } else {
+                return (q.to_string(), e);
+            }
+        }
+    }
+    let (d, e) = exact_prefix(x, p + 1);
+    let (r, e) = round_sig(&d, e, p);
+    (digit_str(&r), e - 1)
 }
 
 /// Rounds `digits` (as from [`exact_digits`]) to `n` significant digits, half up (ECMAScript ties go to the
@@ -64,10 +148,7 @@ pub fn to_exponential(x: f64, fd: usize) -> String {
         let frac = if fd > 0 { format!(".{}", "0".repeat(fd)) } else { String::new() };
         return format!("0{frac}e+0");
     }
-    let (d, e) = exact_digits(x);
-    let (r, e) = round_sig(&d, e, fd + 1);
-    let s = digit_str(&r);
-    let exp = e - 1;
+    let (s, exp) = sig_digits(x, fd + 1);
     let es = if exp >= 0 { format!("+{exp}") } else { exp.to_string() };
     if fd == 0 {
         format!("{sign}{s}e{es}")
@@ -83,13 +164,26 @@ pub fn to_fixed(x: f64, fd: usize) -> String {
     }
     let sign = if x < 0.0 { "-" } else { "" };
     let a = x.abs();
+    if let Some((_, _, q)) = scaled(a, i32::try_from(fd).unwrap_or(i32::MAX)) {
+        let mut t = q.to_string();
+        if t.len() <= fd {
+            t = format!("{}{t}", "0".repeat(fd + 1 - t.len()));
+        }
+        if fd > 0 {
+            t.insert(t.len() - fd, '.');
+        }
+        return format!("{sign}{t}");
+    }
     let int_part: String;
     let mut frac: Vec<u8>;
     if a == 0.0 {
         int_part = "0".into();
         frac = vec![0; fd];
     } else {
-        let (d, e) = exact_digits(a);
+        // decimal exponent first (from a short rendering), then just the digits rounding needs
+        let e0 = digits_of(&format!("{a:.1e}")).1 + 1;
+        let need = usize::try_from(e0 + i32::try_from(fd).unwrap_or(i32::MAX) + 2).unwrap_or(1).max(2);
+        let (d, e) = exact_prefix(a, need);
         // number of significant digits that land at or before decimal place fd
         let keep = e + i32::try_from(fd).unwrap_or(i32::MAX);
         if keep <= 0 {
@@ -132,10 +226,7 @@ pub fn to_precision(x: f64, p: usize) -> String {
     if x == 0.0 {
         return if p > 1 { format!("0.{}", "0".repeat(p - 1)) } else { "0".into() };
     }
-    let (d, e) = exact_digits(x);
-    let (r, e) = round_sig(&d, e, p);
-    let s = digit_str(&r);
-    let exp = e - 1;
+    let (s, exp) = sig_digits(x, p);
     let pi = i32::try_from(p).unwrap_or(i32::MAX);
     if exp < -6 || exp >= pi {
         let es = if exp >= 0 { format!("+{exp}") } else { exp.to_string() };
@@ -162,6 +253,12 @@ pub fn js_string(x: f64) -> String {
     if x == 0.0 {
         return "0".into();
     }
+    // integers below 2^53 are exact, and their shortest round-trip digits are the integer itself
+    if x.fract() == 0.0 && x.abs() < 9_007_199_254_740_992.0 {
+        // in range and integral, so the conversion is exact
+        #[allow(clippy::cast_possible_truncation)]
+        return (x as i64).to_string();
+    }
     let sign = if x < 0.0 { "-" } else { "" };
     // Rust's `{:e}` gives the shortest digits that round-trip, as ECMAScript requires
     let s = format!("{:e}", x.abs());
@@ -169,8 +266,15 @@ pub fn js_string(x: f64) -> String {
     let mut digits: String = mant.chars().filter(char::is_ascii_digit).collect();
     // When |x| lies exactly halfway between two shortest candidates that both round-trip, ECMAScript takes
     // the one with the even last digit; Rust may take the other.
-    let (exact, _) = exact_digits(x);
-    if exact.len() == digits.len() + 1 && exact.last() == Some(&5) {
+    // a tie needs |x| to be exactly k+1 significant digits ending in 5
+    let k1 = i32::try_from(digits.len()).unwrap_or(i32::MAX) + 1;
+    let n0 = exp.parse::<i32>().unwrap_or(0) + 1;
+    let tie_possible = match scaled(x, k1 - n0) {
+        Some((q, exact, _)) => exact && q % 10 == 5,
+        None => true, // out of fast range: check exactly below
+    };
+    let exact = if tie_possible { exact_digits(x).0 } else { Vec::new() };
+    if tie_possible && exact.len() == digits.len() + 1 && exact.last() == Some(&5) {
         let lo = digit_str(&exact[..digits.len()]);
         let (hi_d, _) = round_sig(&exact, 0, digits.len());
         let hi = digit_str(&hi_d);
@@ -279,6 +383,16 @@ pub fn display_general(v: f64) -> String {
     }
 }
 
+/// The full value of a number as text, for CSV export and search: whole numbers below 2^53 exactly, others
+/// at 15 significant digits (the precision spreadsheets keep), so `0.1 + 0.2` gives `0.3` and a 12-digit
+/// product code keeps all its digits (the General display would show it as `7.75786E+11`).
+pub fn value_text(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() < 9_007_199_254_740_992.0 {
+        return js_string(v);
+    }
+    js_string(round15(v))
+}
+
 /// `parseFloat(x.toPrecision(15))` (v0 `round15`).
 pub fn round15(x: f64) -> f64 {
     if !x.is_finite() || x == 0.0 {
@@ -349,6 +463,16 @@ mod tests {
         assert_eq!(display_general(0.000_000_012_3), "1.23E-08");
         assert_eq!(display_general(1_234.567_8), "1234.5678");
         assert_eq!(display_general(-0.0), "0");
+    }
+
+    #[test]
+    fn value_text_keeps_digits() {
+        assert_eq!(value_text(775_786_300_011.0), "775786300011");
+        assert_eq!(value_text(9_007_199_254_740_991.0), "9007199254740991");
+        assert_eq!(value_text(0.1 + 0.2), "0.3");
+        assert_eq!(value_text(-0.0), "0");
+        assert_eq!(value_text(1e21), "1e+21");
+        assert_eq!(value_text(1.0 / 3.0), "0.333333333333333");
     }
 
     #[test]

@@ -24,7 +24,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use numfmt::jsnum::{display_general, js_string, num_eq};
+use numfmt::jsnum::{display_general, js_string, num_eq, value_text};
 use rayon::prelude::*;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -226,8 +226,14 @@ fn is_numeric_string(s: &str) -> bool {
 
 /// v0 `FH.wildcardToRegex`: `*` and `?` with `~` escapes, whole text, case-insensitive.
 fn wildcard_regex(pat: &str) -> Option<Regex> {
+    Regex::new(&format!("(?is)^{}$", wildcard_body(pat))).ok()
+}
+
+/// The pattern of v0 `FH.wildcardToRegex` without anchors or flags: `*` any text, `?` one character, `~`
+/// escapes them.
+fn wildcard_body(pat: &str) -> String {
     let cs: Vec<char> = pat.chars().collect();
-    let mut re = String::from("(?is)^");
+    let mut re = String::new();
     let mut i = 0;
     while i < cs.len() {
         let ch = cs[i];
@@ -243,8 +249,7 @@ fn wildcard_regex(pat: &str) -> Option<Regex> {
         }
         i += 1;
     }
-    re.push('$');
-    Regex::new(&re).ok()
+    re
 }
 
 /// v0 `FH.hasWildcard`: a `*` or `?` not escaped with `~`.
@@ -1175,6 +1180,505 @@ impl Table {
         });
         Ok(Distinct { values: entries.into_iter().map(|e| e.0).collect(), truncated })
     }
+}
+
+/// Options for [`Table::find`] (v0 `find`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindOptions {
+    /// Compare case.
+    #[serde(default)]
+    pub match_case: bool,
+    /// The whole cell must match.
+    #[serde(default)]
+    pub whole_cell: bool,
+    /// Search upwards / leftwards.
+    #[serde(default)]
+    pub backwards: bool,
+    /// Display row to start from (the search begins after `from_col` on that row).
+    pub from_row: Option<u64>,
+    /// Column to start after (-1: before the first).
+    pub from_col: Option<i64>,
+}
+
+/// v0 `makeMatcher`: plain text (contains, or whole cell) or `*`/`?` wildcards; case-insensitive unless asked.
+enum Matcher {
+    Re(Regex),
+    Plain { needle: String, match_case: bool, whole: bool },
+}
+
+impl Matcher {
+    /// Whether any text made only of `alphabet` characters could match (a quick test to skip whole columns,
+    /// such as number columns when searching for words). Conservative: true when unsure.
+    fn could_match_only(text: &str, alphabet: &dyn Fn(char) -> bool) -> bool {
+        // the literal characters of the query (wildcards and their escapes aside) must all be possible
+        let cs: Vec<char> = text.chars().collect();
+        let mut i = 0;
+        while i < cs.len() {
+            let ch = cs[i];
+            if ch == '~' && i + 1 < cs.len() && matches!(cs[i + 1], '*' | '?' | '~') {
+                if !alphabet(cs[i + 1]) {
+                    return false;
+                }
+                i += 2;
+                continue;
+            }
+            if !matches!(ch, '*' | '?') && !alphabet(ch) {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+
+    fn new(text: &str, match_case: bool, whole: bool) -> Self {
+        let needle = if match_case { text.to_string() } else { text.to_lowercase() };
+        if has_wildcard(&needle) {
+            let body = wildcard_body(&needle);
+            let pat = format!(
+                "(?s){}{}{body}{}",
+                if match_case { "" } else { "(?i)" },
+                if whole { "^" } else { "" },
+                if whole { "$" } else { "" }
+            );
+            if let Ok(re) = Regex::new(&pat) {
+                return Self::Re(re);
+            }
+        }
+        Self::Plain { needle, match_case, whole }
+    }
+    fn matches(&self, s: &str) -> bool {
+        match self {
+            Self::Re(re) => re.is_match(s),
+            Self::Plain { needle, match_case, whole } => {
+                let low;
+                let s = if *match_case || !s.bytes().any(|b| b.is_ascii_uppercase() || b >= 0x80) {
+                    s
+                } else if s.is_ascii() {
+                    low = s.to_ascii_lowercase();
+                    &low
+                } else {
+                    low = s.to_lowercase();
+                    &low
+                };
+                if *whole {
+                    s == needle
+                } else {
+                    s.contains(needle.as_str())
+                }
+            }
+        }
+    }
+}
+
+/// Quotes a CSV field when it contains the delimiter, a quote or a line break.
+fn csv_quote(s: &str, delim: char) -> std::borrow::Cow<'_, str> {
+    if s.contains([delim, '"', '\r', '\n']) {
+        std::borrow::Cow::Owned(format!("\"{}\"", s.replace('"', "\"\"")))
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    }
+}
+
+impl Table {
+    /// The distinct numbers of the given columns that have a non-General number format, for the caller to
+    /// format (find and export compare and write displayed text).
+    ///
+    /// # Errors
+    /// I/O errors, or more than `cap` distinct numbers in a column.
+    pub fn display_needs(&self, cols: &[usize], cap: usize) -> io::Result<BTreeMap<usize, Vec<f64>>> {
+        let mut out = BTreeMap::new();
+        for &col in cols {
+            let Some(c) = self.meta.cols.get(col) else { continue };
+            if is_general(c.nf.as_deref()) || c.mask & (1 << T_NUM) == 0 {
+                continue;
+            }
+            out.insert(col, self.distinct_numbers(col, cap)?);
+        }
+        Ok(out)
+    }
+
+    fn distinct_numbers(&self, col: usize, cap: usize) -> io::Result<Vec<f64>> {
+        let name = &self.meta.cols[col].name;
+        let parts: Vec<Vec<u64>> = (0..self.meta.blocks.len())
+            .into_par_iter()
+            .map(|bi| -> io::Result<Vec<u64>> {
+                let bc = self.decode_block(bi, col)?;
+                let mut v: Vec<u64> =
+                    (0..bc.tags.len()).filter(|&i| bc.tags[i] == T_NUM).map(|i| bc.nums[i].to_bits()).collect();
+                v.sort_unstable();
+                v.dedup();
+                Ok(v)
+            })
+            .collect::<io::Result<_>>()?;
+        let mut all: Vec<u64> = parts.into_iter().flatten().collect();
+        all.par_sort_unstable();
+        all.dedup();
+        if all.len() > cap {
+            return Err(bad(format!(
+                "column \"{name}\" has more than {cap} different formatted numbers; set its number format to General first"
+            )));
+        }
+        Ok(all.into_iter().map(f64::from_bits).collect())
+    }
+
+    /// Displayed text of a non-blank cell (v0 `displayText`).
+    fn cell_text(bc: &BlockCol, i: usize, nd: &NumDisplay) -> io::Result<String> {
+        Ok(match bc.tags[i] {
+            T_NUM => nd.text(bc.nums[i])?,
+            T_TEXT => bc
+                .dict
+                .as_ref()
+                .map(|d| String::from_utf8_lossy(d.bytes_of(bc.idx[i] as usize)).into_owned())
+                .unwrap_or_default(),
+            T_BOOL => (if bc.nums[i] == 0.0 { "FALSE" } else { "TRUE" }).to_string(),
+            T_ERR => error_name(bc.nums[i]).to_string(),
+            _ => String::new(),
+        })
+    }
+
+    fn num_display<'a>(
+        &self,
+        col: usize,
+        displays: &'a HashMap<usize, HashMap<u64, String>>,
+    ) -> io::Result<NumDisplay<'a>> {
+        let c = &self.meta.cols[col];
+        if is_general(c.nf.as_deref()) || c.mask & (1 << T_NUM) == 0 {
+            Ok(NumDisplay::General)
+        } else {
+            Ok(NumDisplay::Map(displays.get(&col).ok_or_else(|| bad("displayed numbers were not supplied"))?))
+        }
+    }
+
+    /// Bitsets (per column, over physical rows) of the cells whose displayed text matches.
+    fn match_bits(
+        &self,
+        m: &Matcher,
+        m_query: &str,
+        displays: &HashMap<usize, HashMap<u64, String>>,
+        ctl: &Control,
+    ) -> io::Result<Vec<Vec<u64>>> {
+        let n = to_usize(self.meta.rows);
+        let ncols = self.meta.cols.len();
+        let nb = self.meta.blocks.len();
+        let done = AtomicU64::new(0);
+        let total = (nb * ncols) as u64;
+        let mut out = Vec::with_capacity(ncols);
+        for col in 0..ncols {
+            let nd = self.num_display(col, displays)?;
+            // a column holding only numbers can't match a query with characters numbers never show
+            let c = &self.meta.cols[col];
+            if c.mask & !((1 << T_NUM) | 1) == 0 {
+                let general_chars = |ch: char| ch.is_ascii_digit() || matches!(ch, '.' | '-' | '+' | 'e' | 'E');
+                let possible = match &nd {
+                    NumDisplay::Map(m) => {
+                        let used: HashSet<char> =
+                            m.values().flat_map(|t| t.chars().flat_map(char::to_lowercase)).collect();
+                        let ok = |ch: char| general_chars(ch) || ch.to_lowercase().all(|l| used.contains(&l));
+                        Matcher::could_match_only(m_query, &ok)
+                    }
+                    _ => Matcher::could_match_only(m_query, &general_chars),
+                };
+                if !possible {
+                    out.push(vec![0u64; n.div_ceil(64)]);
+                    (ctl.progress)(done.fetch_add(nb as u64, Ordering::Relaxed) + nb as u64, total);
+                    continue;
+                }
+            }
+            let words: Vec<Vec<(usize, u64)>> = (0..nb)
+                .into_par_iter()
+                .map(|bi| -> io::Result<Vec<(usize, u64)>> {
+                    ctl.check()?;
+                    let b0 = to_usize(self.meta.blocks[bi].row0);
+                    let bc = self.decode_block(bi, col)?;
+                    let mut text_memo: Vec<Option<bool>> = vec![None; bc.dict.as_ref().map_or(0, |d| d.len())];
+                    // small direct-mapped cache: cheap whether a block repeats its numbers or not
+                    let mut num_memo: Vec<(u64, bool)> = vec![(u64::MAX, false); 4096];
+                    let mut hits: Vec<(usize, u64)> = Vec::new();
+                    for i in 0..bc.tags.len() {
+                        let hit = match bc.tags[i] {
+                            T_BLANK => false,
+                            T_TEXT => {
+                                let ix = bc.idx[i] as usize;
+                                if let Some(r) = text_memo.get(ix).copied().flatten() {
+                                    r
+                                } else {
+                                    let r = m.matches(&Self::cell_text(&bc, i, &nd)?);
+                                    if let Some(x) = text_memo.get_mut(ix) {
+                                        *x = Some(r);
+                                    }
+                                    r
+                                }
+                            }
+                            T_NUM => {
+                                let k = bc.nums[i].to_bits();
+                                #[allow(clippy::cast_possible_truncation)]
+                                let slot = ((k ^ (k >> 29) ^ (k >> 47)) as usize) & 4095;
+                                if num_memo[slot].0 == k {
+                                    num_memo[slot].1
+                                } else {
+                                    // the displayed text, or the full value (as in a spreadsheet's default
+                                    // "look in formulas" search, so a 12-digit code is found)
+                                    let r =
+                                        m.matches(&Self::cell_text(&bc, i, &nd)?) || m.matches(&value_text(bc.nums[i]));
+                                    num_memo[slot] = (k, r);
+                                    r
+                                }
+                            }
+                            _ => m.matches(&Self::cell_text(&bc, i, &nd)?),
+                        };
+                        if hit {
+                            let p = b0 + i;
+                            match hits.last_mut() {
+                                Some((w, x)) if *w == p >> 6 => *x |= 1 << (p & 63),
+                                _ => hits.push((p >> 6, 1 << (p & 63))),
+                            }
+                        }
+                    }
+                    let d = done.fetch_add(1, Ordering::Relaxed) + 1;
+                    (ctl.progress)(d, total);
+                    Ok(hits)
+                })
+                .collect::<io::Result<_>>()?;
+            let mut bits = vec![0u64; n.div_ceil(64)];
+            for part in words {
+                for (w, x) in part {
+                    bits[w] |= x;
+                }
+            }
+            out.push(bits);
+        }
+        Ok(out)
+    }
+
+    /// Finds the next cell whose displayed text matches `text` (for numbers, also their full value), in
+    /// display order from (`from_row`, `from_col`), wrapping around (v0 `find`). Returns the display row and
+    /// column.
+    ///
+    /// # Errors
+    /// I/O errors, missing displays, or `Interrupted`.
+    pub fn find(
+        &self,
+        text: &str,
+        o: &FindOptions,
+        displays: &HashMap<usize, HashMap<u64, String>>,
+        ctl: &Control,
+    ) -> io::Result<Option<(u64, usize)>> {
+        let total = self.display_rows();
+        let ncols = self.meta.cols.len();
+        if total == 0 || ncols == 0 || text.is_empty() {
+            return Ok(None);
+        }
+        let nfs: Vec<String> = self.meta.cols.iter().map(|c| c.nf.clone().unwrap_or_default()).collect();
+        let key = format!("{}\u{1}{}\u{1}{}\u{1}{}", text, o.match_case, o.whole_cell, nfs.join("\u{1}"));
+        let cached =
+            self.find_cache.lock().ok().and_then(|c| c.as_ref().filter(|(k, _)| *k == key).map(|(_, b)| Arc::clone(b)));
+        let bits = if let Some(b) = cached {
+            b
+        } else {
+            let b = Arc::new(self.match_bits(&Matcher::new(text, o.match_case, o.whole_cell), text, displays, ctl)?);
+            if let Ok(mut c) = self.find_cache.lock() {
+                *c = Some((key, Arc::clone(&b)));
+            }
+            b
+        };
+        // rows with a match in any column; nothing anywhere means no result
+        let any: Vec<u64> = (0..bits[0].len()).map(|w| bits.iter().fold(0, |acc, b| acc | b[w])).collect();
+        if any.iter().all(|&w| w == 0) {
+            return Ok(None);
+        }
+        let back = o.backwards;
+        let fr = o.from_row.map_or(if back { total - 1 } else { 0 }, |r| r.min(total - 1));
+        let ncols_i = i64::try_from(ncols).unwrap_or(i64::MAX);
+        let fc = o.from_col.unwrap_or(if back { ncols_i } else { -1 });
+        // rows in search order: fr, then onwards with wrap-around, then fr again (its cells before fc)
+        const CH: u64 = 65_536;
+        let mut step: u64 = 0;
+        while step <= total {
+            ctl.check()?;
+            // a run of consecutive display rows in search order
+            let r_first = if back { (fr + total - (step % total)) % total } else { (fr + step) % total };
+            let run = if back { (r_first + 1).min(CH) } else { (total - r_first).min(CH) };
+            let run = run.min(total + 1 - step);
+            let r_lo = if back { r_first + 1 - run } else { r_first };
+            let phys: Vec<u32> = match self.map_rows(r_lo, to_usize(run))? {
+                Some(v) => v,
+                None => (r_lo..r_lo + run).map(|r| u32::try_from(r).unwrap_or(0)).collect(),
+            };
+            for k in 0..run {
+                let s = step + k;
+                let (r, p) = if back {
+                    (r_first - k, phys[to_usize(run - 1 - k)] as usize)
+                } else {
+                    (r_first + k, phys[to_usize(k)] as usize)
+                };
+                if !bit(&any, p) {
+                    continue;
+                }
+                let cols: Box<dyn Iterator<Item = i64>> = if back {
+                    let start = if s == 0 { (fc - 1).min(ncols_i - 1) } else { ncols_i - 1 };
+                    let end = if s == total { fc } else { 0 };
+                    Box::new((end.max(0)..=start).rev())
+                } else {
+                    let start = if s == 0 { fc + 1 } else { 0 };
+                    let end = if s == total { fc } else { ncols_i - 1 };
+                    Box::new(start.max(0)..=end)
+                };
+                for j in cols {
+                    let j = usize::try_from(j).unwrap_or(0);
+                    if j < ncols && bit(&bits[j], p) {
+                        return Ok(Some((r, j)));
+                    }
+                }
+            }
+            step += run;
+        }
+        Ok(None)
+    }
+
+    /// Writes the displayed rows as CSV (header, then rows; `\r\n` line ends, quoting fields with the
+    /// delimiter, quotes or line breaks; v0 `exportCSV`). Numbers in General columns are written at full value
+    /// ([`value_text`]) rather than as displayed (v0 wrote the display, losing digits of long codes); numbers
+    /// in formatted columns are written as displayed. Returns rows written.
+    ///
+    /// # Errors
+    /// I/O errors, missing displays, or `Interrupted`.
+    pub fn export_csv(
+        &self,
+        out: &mut dyn Write,
+        delim: char,
+        bom: bool,
+        displays: &HashMap<usize, HashMap<u64, String>>,
+        ctl: &Control,
+    ) -> io::Result<u64> {
+        let ncols = self.meta.cols.len();
+        let nds: Vec<NumDisplay> = (0..ncols).map(|c| self.num_display(c, displays)).collect::<io::Result<_>>()?;
+        let mut head = String::new();
+        if bom {
+            head.push('\u{FEFF}');
+        }
+        let names: Vec<String> = self.meta.cols.iter().map(|c| csv_quote(&c.name, delim).into_owned()).collect();
+        head.push_str(&names.join(&delim.to_string()));
+        head.push_str("\r\n");
+        out.write_all(head.as_bytes())?;
+        let total = self.display_rows();
+        const CH: u64 = 1 << 20;
+        let mut r0 = 0;
+        while r0 < total {
+            ctl.check()?;
+            let n = (total - r0).min(CH);
+            let cols = self.gather(r0, to_usize(n), ctl)?;
+            // build the text of this chunk in parallel slices, then write them in order
+            const SLICE: usize = 16_384;
+            let texts: Vec<String> = (0..to_usize(n).div_ceil(SLICE))
+                .into_par_iter()
+                .map(|k| -> io::Result<String> {
+                    let (a, z) = (k * SLICE, ((k + 1) * SLICE).min(to_usize(n)));
+                    let mut buf = String::with_capacity((z - a) * 96);
+                    for i in a..z {
+                        for (j, c) in cols.iter().enumerate() {
+                            if j > 0 {
+                                buf.push(delim);
+                            }
+                            match c.tags[i] {
+                                T_BLANK => {}
+                                T_TEXT => buf.push_str(&csv_quote(c.texts[i].as_deref().unwrap_or(""), delim)),
+                                // General numbers keep their full value (the narrow display would turn a
+                                // 12-digit code into 7.75786E+11); formatted ones are written as shown
+                                T_NUM if matches!(nds[j], NumDisplay::General) => buf.push_str(&value_text(c.nums[i])),
+                                T_NUM => buf.push_str(&csv_quote(&nds[j].text(c.nums[i])?, delim)),
+                                T_BOOL => buf.push_str(if c.nums[i] == 0.0 { "FALSE" } else { "TRUE" }),
+                                _ => buf.push_str(&csv_quote(error_name(c.nums[i]), delim)),
+                            }
+                        }
+                        buf.push_str("\r\n");
+                    }
+                    Ok(buf)
+                })
+                .collect::<io::Result<_>>()?;
+            for t in texts {
+                out.write_all(t.as_bytes())?;
+            }
+            r0 += n;
+            (ctl.progress)(r0, total);
+        }
+        out.flush()?;
+        Ok(total)
+    }
+
+    /// Every column of display rows `r0..r0+n`, decoded. Sorted/filtered views read each block of the table
+    /// at most once per call.
+    fn gather(&self, r0: u64, n: usize, ctl: &Control) -> io::Result<Vec<Gathered>> {
+        let ncols = self.meta.cols.len();
+        let phys: Vec<u32> = match self.map_rows(r0, n)? {
+            Some(v) => v,
+            None => (r0..r0 + n as u64).map(|r| u32::try_from(r).unwrap_or(0)).collect(),
+        };
+        // (physical row, output index), grouped by block
+        let mut by_pos: Vec<(u32, u32)> = phys.iter().copied().zip(0..).collect();
+        by_pos.par_sort_unstable();
+        let mut groups: Vec<(usize, std::ops::Range<usize>)> = Vec::new();
+        let mut g = 0;
+        while g < by_pos.len() {
+            let p0 = u64::from(by_pos[g].0);
+            let bi = self.meta.blocks.partition_point(|b| b.row0 + u64::from(b.rows) <= p0);
+            let bend = self.meta.blocks[bi].row0 + u64::from(self.meta.blocks[bi].rows);
+            let mut h = g;
+            while h < by_pos.len() && u64::from(by_pos[h].0) < bend {
+                h += 1;
+            }
+            groups.push((bi, g..h));
+            g = h;
+        }
+        let mut out: Vec<Gathered> =
+            (0..ncols).map(|_| Gathered { tags: vec![T_BLANK; n], nums: vec![0.0; n], texts: vec![None; n] }).collect();
+        for (j, col_out) in out.iter_mut().enumerate() {
+            ctl.check()?;
+            type Part = Vec<(u32, u8, f64, Option<Arc<str>>)>;
+            let parts: Vec<Part> = groups
+                .par_iter()
+                .map(|(bi, range)| -> io::Result<Part> {
+                    let bc = self.decode_block(*bi, j)?;
+                    let b0 = self.meta.blocks[*bi].row0;
+                    let mut memo: HashMap<u32, Arc<str>> = HashMap::new();
+                    let mut part = Vec::with_capacity(range.len());
+                    for &(p, oi) in &by_pos[range.clone()] {
+                        let i = to_usize(u64::from(p) - b0);
+                        let t = bc.tags[i];
+                        let s = if t == T_TEXT {
+                            let ix = bc.idx[i];
+                            Some(Arc::clone(memo.entry(ix).or_insert_with(|| {
+                                bc.dict.as_ref().map_or_else(
+                                    || Arc::from(""),
+                                    |d| Arc::from(String::from_utf8_lossy(d.bytes_of(ix as usize)).as_ref()),
+                                )
+                            })))
+                        } else {
+                            None
+                        };
+                        part.push((oi, t, bc.nums[i], s));
+                    }
+                    Ok(part)
+                })
+                .collect::<io::Result<_>>()?;
+            for part in parts {
+                for (oi, t, v, s) in part {
+                    let i = oi as usize;
+                    col_out.tags[i] = t;
+                    col_out.nums[i] = v;
+                    col_out.texts[i] = s;
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// One column of display rows, from [`Table::gather`].
+struct Gathered {
+    tags: Vec<u8>,
+    nums: Vec<f64>,
+    texts: Vec<Option<Arc<str>>>,
 }
 
 /// Neumaier-compensated statistics, as v0's `aggregate`.

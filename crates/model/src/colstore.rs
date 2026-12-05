@@ -529,7 +529,12 @@ pub struct Table {
     handles: Mutex<Vec<(u32, Arc<File>)>>,
     /// Block dictionaries by (block, column), with their total size; cleared when it passes [`DICT_CACHE_BYTES`].
     dicts: Mutex<(DictCache, usize)>,
+    /// Per-column match bitsets of the last search (see `colview`), keyed by the query.
+    pub(crate) find_cache: Mutex<Option<(String, FindBits)>>,
 }
+
+/// Per-column bitsets of matching cells over physical rows.
+pub(crate) type FindBits = Arc<Vec<Vec<u64>>>;
 
 /// Cached block dictionaries by (block, column).
 type DictCache = HashMap<(usize, usize), Arc<DictData>>;
@@ -588,6 +593,7 @@ impl Table {
             dir: dir.to_path_buf(),
             handles: Mutex::new(Vec::new()),
             dicts: Mutex::new((HashMap::new(), 0)),
+            find_cache: Mutex::new(None),
         })
     }
 

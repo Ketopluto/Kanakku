@@ -5,7 +5,10 @@
 //! - `cli rows <table-dir> <row0> <count>`: print displayed rows of a data table as JSON;
 //! - `cli sort <table-dir> <col>:<asc|desc>[,...]`: sort a data table;
 //! - `cli filter <table-dir> <json|null>`: filter a data table (`{"<col>": {values?, cond?}}`);
-//! - `cli distinct <table-dir> <col> [limit]`: the filter-menu values of a column, as JSON.
+//! - `cli distinct <table-dir> <col> [limit]`: the filter-menu values of a column, as JSON;
+//! - `cli find <table-dir> <text> [json-options]`: the next matching cell (`{fromRow, fromCol, matchCase,
+//!   wholeCell, backwards}`), as JSON `[row, col]` or `null`;
+//! - `cli export <table-dir> <out.csv> [delimiter]`: write the displayed rows as CSV.
 //!
 //! Recalc, convert, diff and check arrive from M2.
 
@@ -16,7 +19,7 @@ use std::time::Instant;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  cli import <file.csv> <table-dir> [--year Y] [--piece-mb N]\n  cli rows <table-dir> <row0> <count>\n  cli sort <table-dir> <col>:<asc|desc>[,...]\n  cli filter <table-dir> <json|null>\n  cli distinct <table-dir> <col> [limit]"
+        "usage:\n  cli import <file.csv> <table-dir> [--year Y] [--piece-mb N]\n  cli rows <table-dir> <row0> <count>\n  cli sort <table-dir> <col>:<asc|desc>[,...]\n  cli filter <table-dir> <json|null>\n  cli distinct <table-dir> <col> [limit]\n  cli find <table-dir> <text> [json-options]\n  cli export <table-dir> <out.csv> [delimiter]"
     );
     ExitCode::from(2)
 }
@@ -138,6 +141,55 @@ fn distinct(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn find(args: &[String]) -> Result<(), String> {
+    let t = open_mut(&args[0])?;
+    let o: model::colview::FindOptions = args
+        .get(2)
+        .map_or_else(|| Ok(model::colview::FindOptions::default()), |j| serde_json::from_str(j))
+        .map_err(|e| e.to_string())?;
+    let all: Vec<usize> = (0..t.meta.cols.len()).collect();
+    if !t.display_needs(&all, 2_000_000).map_err(|e| e.to_string())?.is_empty() {
+        return Err("this table has formatted number columns; use the app".into());
+    }
+    let cancel = AtomicBool::new(false);
+    let t0 = Instant::now();
+    let hit = t
+        .find(
+            &args[1],
+            &o,
+            &std::collections::HashMap::new(),
+            &model::colview::Control { progress: &|_, _| {}, cancel: &cancel },
+        )
+        .map_err(|e| e.to_string())?;
+    eprintln!("searched in {:.2} s", t0.elapsed().as_secs_f64());
+    println!("{}", serde_json::to_string(&hit).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+fn export(args: &[String]) -> Result<(), String> {
+    let t = open_mut(&args[0])?;
+    let delim = args.get(2).and_then(|d| if d == "\\t" { Some('\t') } else { d.chars().next() }).unwrap_or(',');
+    let all: Vec<usize> = (0..t.meta.cols.len()).collect();
+    if !t.display_needs(&all, 2_000_000).map_err(|e| e.to_string())?.is_empty() {
+        return Err("this table has formatted number columns; use the app".into());
+    }
+    let cancel = AtomicBool::new(false);
+    let t0 = Instant::now();
+    let mut out =
+        std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&args[1]).map_err(|e| e.to_string())?);
+    let n = t
+        .export_csv(
+            &mut out,
+            delim,
+            false,
+            &std::collections::HashMap::new(),
+            &model::colview::Control { progress: &|_, _| {}, cancel: &cancel },
+        )
+        .map_err(|e| e.to_string())?;
+    eprintln!("exported {n} rows in {:.2} s", t0.elapsed().as_secs_f64());
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match (args.first().map(String::as_str), args.len()) {
@@ -146,6 +198,8 @@ fn main() -> ExitCode {
         (Some("sort"), 3) => sort(&args[1..]),
         (Some("filter"), 3) => filter(&args[1..]),
         (Some("distinct"), 3 | 4) => distinct(&args[1..]),
+        (Some("find"), 3 | 4) => find(&args[1..]),
+        (Some("export"), 3 | 4) => export(&args[1..]),
         (Some("--version"), _) => {
             println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             Ok(())

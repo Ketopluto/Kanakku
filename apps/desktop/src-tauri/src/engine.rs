@@ -326,6 +326,107 @@ pub async fn native_distinct(
     t.distinct(col, limit.unwrap_or(10_000)).map_err(err)
 }
 
+fn displays_map(displays: Option<HashMap<usize, Vec<(f64, String)>>>) -> HashMap<usize, HashMap<u64, String>> {
+    displays
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(c, pairs)| (c, pairs.into_iter().map(|(v, s)| (v.to_bits(), s)).collect()))
+        .collect()
+}
+
+/// For find and export: the distinct numbers of columns with a non-General number format (`{col: [numbers]}`),
+/// which the UI formats as the grid shows them.
+#[tauri::command]
+pub async fn native_display_needs(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    id: String,
+) -> Res<BTreeMap<usize, Vec<f64>>> {
+    let t = engine.table(&app, &id)?;
+    let t = t.read().map_err(err)?;
+    let all: Vec<usize> = (0..t.meta.cols.len()).collect();
+    t.display_needs(&all, 2_000_000).map_err(err)
+}
+
+/// Starts a search; the job's result is `{hit: [row, col] | null}`. Poll with `native_import_poll`.
+#[tauri::command]
+pub fn native_find_start(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    id: String,
+    text: String,
+    opts: model::colview::FindOptions,
+    displays: Option<HashMap<usize, Vec<(f64, String)>>>,
+) -> Res<u64> {
+    let t = engine.table(&app, &id)?;
+    let displays = displays_map(displays);
+    spawn_job(&engine, move |job| {
+        let t = t.read().map_err(err)?;
+        let progress = |d: u64, n: u64| {
+            job.bytes.store(d, Ordering::Relaxed);
+            job.total.store(n, Ordering::Relaxed);
+        };
+        let hit =
+            t.find(&text, &opts, &displays, &Control { progress: &progress, cancel: &job.cancel }).map_err(err)?;
+        Ok(json!({ "hit": hit }))
+    })
+}
+
+/// Starts writing the displayed rows of a table to `path` (a granted file) as CSV, through a temporary file
+/// that replaces the target when complete. Poll with `native_import_poll`; the result is `{rows}`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn native_export_start(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    files: State<'_, crate::files::FileAccess>,
+    id: String,
+    path: String,
+    delimiter: Option<String>,
+    bom: Option<bool>,
+    displays: Option<HashMap<usize, Vec<(f64, String)>>>,
+) -> Res<u64> {
+    let t = engine.table(&app, &id)?;
+    let target = files.check(&path)?;
+    let delim = delimiter.and_then(|d| d.chars().next()).unwrap_or(',');
+    let displays = displays_map(displays);
+    spawn_job(&engine, move |job| {
+        let t0 = Instant::now();
+        let t = t.read().map_err(err)?;
+        let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let tmp = target.with_file_name(format!(".{name}.kanakku-saving-{}", std::process::id()));
+        let progress = |d: u64, n: u64| {
+            job.bytes.store(d, Ordering::Relaxed);
+            job.total.store(n, Ordering::Relaxed);
+        };
+        let result = (|| -> std::io::Result<u64> {
+            let f = fs::File::create(&tmp)?;
+            let mut w = std::io::BufWriter::with_capacity(4 << 20, f);
+            let n = t.export_csv(
+                &mut w,
+                delim,
+                bom.unwrap_or(false),
+                &displays,
+                &Control { progress: &progress, cancel: &job.cancel },
+            )?;
+            let f = w.into_inner().map_err(std::io::IntoInnerError::into_error)?;
+            f.sync_all()?;
+            fs::rename(&tmp, &target)?;
+            Ok(n)
+        })();
+        match result {
+            Ok(n) => {
+                println!("[engine] exported {n} rows to {} in {:.2} s", target.display(), t0.elapsed().as_secs_f64());
+                Ok(json!({ "rows": n }))
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&tmp);
+                Err(e.to_string())
+            }
+        }
+    })
+}
+
 /// Asks a running job (import, sort or filter) to stop.
 #[tauri::command]
 pub fn native_import_cancel(engine: State<'_, Engine>, job: u64) -> Res<()> {
