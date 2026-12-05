@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Formula lexer, parser, AST, A1/R1C1/structured references and function library (M2+).
+//! Formula language: tokenizer, parser, printer and reference arithmetic.
 //!
-//! Milestone 1 skeleton: this crate only identifies itself. Its behaviour arrives in the milestone listed in
-//! `docs/plan/`; until then it exposes no functionality (no stubs that pretend to work).
+//! - [`parse`] reads formula text into a [`Node`] tree; [`Node`]'s `Display` writes it back.
+//! - [`refs`]: A1 addresses, column names, sheet-name quoting.
+//!
+//! A port of the v0 parser (legacy/js/core/parser.js), checked against it on generated formulas
+//! (`examples/parse_lines.rs`). The evaluator is in the `calc` crate.
+
+pub mod parse;
+pub mod refs;
+
+pub use parse::{parse, Node, ParseError, Ref, RefKind, StructRef};
 
 /// The crate's version, as built.
 #[must_use]
