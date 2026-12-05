@@ -714,8 +714,7 @@ fn assemble(
     let mut cols: Vec<ColumnMeta> = (0..ncols)
         .map(|k| ColumnMeta {
             name: det.names.get(k).cloned().unwrap_or_else(|| format!("Column{}", k + 1)),
-            nf: None,
-            mask: 0,
+            ..ColumnMeta::default()
         })
         .collect();
     // number format: the most common one, if it covers more than half the column's numbers; ties go to the

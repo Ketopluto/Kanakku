@@ -1,6 +1,6 @@
 [package]
 name = "desktop"
-description = "Desktop app shell (Tauri 2). Preview: hosts the current (v0) UI unchanged; the Rust engine is linked in."
+description = "Desktop app (Tauri 2): the v0 UI on the native Rust data-table engine."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,8 +12,10 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+io-csv = { path = "../../../crates/io-csv" }
 model = { path = "../../../crates/model" }
 serde_json = "1"
+tauri-plugin-dialog = "2"
 
 [lints]
 workspace = true

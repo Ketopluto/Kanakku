@@ -11,6 +11,6 @@ TESTS="tests/harness.js"
 if [ $# -gt 0 ]; then TESTS="$TESTS $*"; else for f in tests/*.test.js; do TESTS="$TESTS $f"; done; fi
 # every shipped script must parse in JavaScriptCore (Safari's engine), and the data-table worker bundle must
 # embed the current engine sources
-$JSC tests/tools/syntax_check.js -- js/ui/*.js js/big/client.js js/big/worker.js js/io/*.js js/core/*.js js/core/functions/*.js examples/plugins/*.js | grep -q ", 0 syntax errors" || { $JSC tests/tools/syntax_check.js -- js/ui/*.js js/big/*.js js/io/*.js; echo "syntax check failed"; exit 1; }
+$JSC tests/tools/syntax_check.js -- js/ui/*.js js/big/client.js js/big/native.js js/big/worker.js js/io/*.js js/core/*.js js/core/functions/*.js examples/plugins/*.js | grep -q ", 0 syntax errors" || { $JSC tests/tools/syntax_check.js -- js/ui/*.js js/big/*.js js/io/*.js; echo "syntax check failed"; exit 1; }
 python3 tools/build_worker.py --check >/dev/null || { echo "js/big/worker-bundle.js is stale: run python3 tools/build_worker.py"; exit 1; }
 $JSC $FILES $TESTS tests/finish.js

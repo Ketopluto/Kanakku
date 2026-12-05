@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! The native data-table engine behind the UI: CSV import (io-csv), the on-disk column store (model) and the
+//! commands the UI's data-table store calls (legacy/js/big/native.js). Tables live in the app data folder,
+//! one directory per table (`n-<id>`). Importing a file that is already imported and unchanged (same path,
+//! size and modification time) reuses the stored table instead of parsing it again.
+
+// Tauri command signatures take State/AppHandle/String by value; row0/row1 and col0/col1 pair naturally.
+#![allow(clippy::needless_pass_by_value, clippy::similar_names)]
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Instant;
+
+use model::colstore::{Table, TableMeta, T_NUM};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager, State};
+
+/// Shared engine state.
+#[derive(Default)]
+pub struct Engine {
+    root: Mutex<Option<PathBuf>>,
+    tables: Mutex<HashMap<String, Arc<RwLock<Table>>>>,
+    jobs: Mutex<HashMap<u64, Arc<Job>>>,
+    next_job: AtomicU64,
+}
+
+#[derive(Default)]
+struct Job {
+    bytes: AtomicU64,
+    total: AtomicU64,
+    rows: AtomicU64,
+    cancel: AtomicBool,
+    /// `Some(Ok(info))` or `Some(Err(message))` when finished.
+    result: Mutex<Option<Result<Value, String>>>,
+    reused: AtomicBool,
+    started: Mutex<Option<Instant>>,
+    secs: Mutex<f64>,
+}
+
+type Res<T> = Result<T, String>;
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+impl Engine {
+    fn root(&self, app: &AppHandle) -> Res<PathBuf> {
+        let mut r = self.root.lock().map_err(err)?;
+        if r.is_none() {
+            let dir = app.path().app_data_dir().map_err(err)?.join("tables");
+            fs::create_dir_all(&dir).map_err(err)?;
+            *r = Some(dir);
+        }
+        r.clone().ok_or_else(|| "no data folder".into())
+    }
+
+    fn table(&self, app: &AppHandle, id: &str) -> Res<Arc<RwLock<Table>>> {
+        if !valid_id(id) {
+            return Err(format!("unknown data table {id}"));
+        }
+        if let Some(t) = self.tables.lock().map_err(err)?.get(id) {
+            return Ok(Arc::clone(t));
+        }
+        let t = Arc::new(RwLock::new(Table::open(&self.root(app)?.join(id)).map_err(err)?));
+        self.tables.lock().map_err(err)?.insert(id.to_string(), Arc::clone(&t));
+        Ok(t)
+    }
+}
+
+/// Table ids are `n-` plus lowercase hex; anything else is rejected so ids can't name other paths.
+fn valid_id(id: &str) -> bool {
+    id.len() > 2 && id.starts_with("n-") && id[2..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn new_id() -> String {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("n-{:x}{:04x}", nanos, SEQ.fetch_add(1, Ordering::Relaxed) & 0xFFFF)
+}
+
+/// The UI's table info shape (legacy/js/big/worker.js `info`).
+fn info_json(id: &str, m: &TableMeta, dir: &Path) -> Value {
+    let bytes: u64 = fs::read_dir(dir)
+        .map_or(0, |it| it.filter_map(Result::ok).filter_map(|e| e.metadata().ok()).map(|md| md.len()).sum());
+    let cols: Vec<Value> = m
+        .cols
+        .iter()
+        .map(|c| json!({ "name": c.name, "kind": c.kind(), "nf": c.nf, "width": c.width, "formula": null, "style": c.style }))
+        .collect();
+    json!({
+        "id": id, "name": m.name, "rows": m.rows, "totalRows": m.rows, "cols": cols,
+        "sort": null, "filters": null, "backend": "native", "bytes": bytes,
+        "source": m.source.as_ref().map(|s| s.path.clone()),
+    })
+}
+
+fn current_year() -> i32 {
+    // The UI passes its local year; this fallback (UTC) is only used if it doesn't.
+    let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400);
+    i32::try_from(1970 + days * 400 / 146_097).unwrap_or(2026)
+}
+
+/// Finds a stored table imported from `path` that is still current (same size and modification time).
+fn find_reusable(root: &Path, path: &Path) -> Option<(String, TableMeta)> {
+    let canon = fs::canonicalize(path).ok()?.display().to_string();
+    let md = fs::metadata(path).ok()?;
+    let mtime = md.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    for e in fs::read_dir(root).ok()?.filter_map(Result::ok) {
+        let id = e.file_name().to_string_lossy().into_owned();
+        if !valid_id(&id) {
+            continue;
+        }
+        if let Ok(m) = TableMeta::load(&e.path()) {
+            if let Some(s) = &m.source {
+                if s.path == canon && s.size == md.len() && u128::from(s.mtime_ns) == mtime {
+                    return Some((id, m));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Shows the system's open panel for a delimited text file. Returns the chosen path, or `None`.
+#[tauri::command]
+pub async fn native_pick_file(app: AppHandle) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    app.dialog()
+        .file()
+        .add_filter("Delimited text", &["csv", "tsv", "txt"])
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.display().to_string())
+}
+
+/// Shows the system's open panel for any file the app opens (spreadsheets and delimited text).
+#[tauri::command]
+pub async fn native_pick_any(app: AppHandle) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    app.dialog()
+        .file()
+        .add_filter("Spreadsheets and text", &["xlsx", "xlsm", "ods", "csv", "tsv", "txt", "json", "osheet"])
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.display().to_string())
+}
+
+/// Size in bytes of a file the user chose (to decide between a regular sheet and a data table).
+#[tauri::command]
+pub async fn native_file_size(path: String) -> Res<u64> {
+    fs::metadata(&path).map(|m| m.len()).map_err(err)
+}
+
+/// The bytes of a file the user chose or dropped (regular-sized workbooks; large text goes through import).
+#[tauri::command]
+pub async fn native_read_file(path: String) -> Res<tauri::ipc::Response> {
+    const LIMIT: u64 = 1 << 30;
+    let len = fs::metadata(&path).map_err(err)?.len();
+    if len > LIMIT {
+        return Err("this file is too large to open as a regular workbook".into());
+    }
+    Ok(tauri::ipc::Response::new(fs::read(&path).map_err(err)?))
+}
+
+/// Starts importing `path`; returns a job id to poll. `year` is the local year (dates without one).
+#[tauri::command]
+pub fn native_import_start(app: AppHandle, engine: State<'_, Engine>, path: String, year: Option<i32>) -> Res<u64> {
+    let root = engine.root(&app)?;
+    let src = PathBuf::from(&path);
+    if !src.is_file() {
+        return Err(format!("{path} is not a file"));
+    }
+    let job = Arc::new(Job::default());
+    *job.started.lock().map_err(err)? = Some(Instant::now());
+    let jid = engine.next_job.fetch_add(1, Ordering::Relaxed) + 1;
+    engine.jobs.lock().map_err(err)?.insert(jid, Arc::clone(&job));
+    if let Some((id, meta)) = find_reusable(&root, &src) {
+        println!("[engine] reusing stored table {id} for {path} (unchanged since import)");
+        job.reused.store(true, Ordering::Relaxed);
+        let size = meta.source.as_ref().map_or(0, |s| s.size);
+        job.total.store(size, Ordering::Relaxed);
+        job.bytes.store(size, Ordering::Relaxed);
+        job.rows.store(meta.rows, Ordering::Relaxed);
+        *job.result.lock().map_err(err)? = Some(Ok(info_json(&id, &meta, &root.join(&id))));
+        return Ok(jid);
+    }
+    let year = year.unwrap_or_else(current_year);
+    std::thread::spawn(move || {
+        let id = new_id();
+        let dir = root.join(&id);
+        let name = src.file_stem().map_or_else(|| "Data".into(), |s| s.to_string_lossy().into_owned());
+        let opts = io_csv::ImportOptions::new(name, year);
+        let t0 = Instant::now();
+        let r = fs::create_dir_all(&dir).map_err(err).and_then(|()| {
+            io_csv::import_csv(
+                &src,
+                &dir,
+                &opts,
+                &|p| {
+                    job.bytes.store(p.bytes, Ordering::Relaxed);
+                    job.total.store(p.total, Ordering::Relaxed);
+                    job.rows.store(p.rows, Ordering::Relaxed);
+                },
+                &job.cancel,
+            )
+            .map_err(err)
+        });
+        let secs = t0.elapsed().as_secs_f64();
+        if let Ok(mut s) = job.secs.lock() {
+            *s = secs;
+        }
+        let out = match r {
+            Ok(meta) => {
+                println!("[engine] imported {} rows x {} cols in {secs:.2} s into {id}", meta.rows, meta.cols.len());
+                Ok(info_json(&id, &meta, &dir))
+            }
+            Err(e) => {
+                let _ = fs::remove_dir_all(&dir); // never leave a partial table behind
+                Err(if job.cancel.load(Ordering::Relaxed) { "cancelled".into() } else { e })
+            }
+        };
+        if let Ok(mut res) = job.result.lock() {
+            *res = Some(out);
+        }
+    });
+    Ok(jid)
+}
+
+/// Progress of an import job: `{bytes, total, rows, done, info?, error?, reused, secs}`.
+#[tauri::command]
+pub fn native_import_poll(engine: State<'_, Engine>, job: u64) -> Res<Value> {
+    let j = engine.jobs.lock().map_err(err)?.get(&job).cloned().ok_or("unknown import job")?;
+    let res = j.result.lock().map_err(err)?.clone();
+    let elapsed = j.started.lock().map_err(err)?.map_or(0.0, |t| t.elapsed().as_secs_f64());
+    let mut v = json!({
+        "bytes": j.bytes.load(Ordering::Relaxed), "total": j.total.load(Ordering::Relaxed),
+        "rows": j.rows.load(Ordering::Relaxed), "done": res.is_some(),
+        "reused": j.reused.load(Ordering::Relaxed), "secs": elapsed,
+    });
+    match res {
+        Some(Ok(info)) => {
+            v["info"] = info;
+            engine.jobs.lock().map_err(err)?.remove(&job);
+        }
+        Some(Err(e)) => {
+            v["error"] = Value::String(e);
+            engine.jobs.lock().map_err(err)?.remove(&job);
+        }
+        None => {}
+    }
+    Ok(v)
+}
+
+/// Asks a running import to stop.
+#[tauri::command]
+pub fn native_import_cancel(engine: State<'_, Engine>, job: u64) -> Res<()> {
+    if let Some(j) = engine.jobs.lock().map_err(err)?.get(&job) {
+        j.cancel.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+/// All stored native tables, sorted by name.
+#[tauri::command]
+pub async fn native_list(app: AppHandle, engine: State<'_, Engine>) -> Res<Vec<Value>> {
+    let root = engine.root(&app)?;
+    let mut out = Vec::new();
+    for e in fs::read_dir(&root).map_err(err)?.filter_map(Result::ok) {
+        let id = e.file_name().to_string_lossy().into_owned();
+        if valid_id(&id) {
+            if let Ok(m) = TableMeta::load(&e.path()) {
+                out.push(info_json(&id, &m, &e.path()));
+            }
+        }
+    }
+    out.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    Ok(out)
+}
+
+/// One table's info.
+#[tauri::command]
+pub async fn native_info(app: AppHandle, engine: State<'_, Engine>, id: String) -> Res<Value> {
+    let t = engine.table(&app, &id)?;
+    let t = t.read().map_err(err)?;
+    Ok(info_json(&id, &t.meta, &engine.root(&app)?.join(&id)))
+}
+
+/// Rows `row0..row0+count` (at most 10,000) of columns `col0..=col1`: `{row0, count, col0, cols:[{t, v, s}]}`.
+/// Non-finite numbers are sent as the strings "Infinity" / "-Infinity" (JSON has no such numbers).
+#[tauri::command]
+pub async fn native_rows(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    id: String,
+    row0: u64,
+    count: usize,
+    col0: usize,
+    col1: usize,
+) -> Res<Value> {
+    let t = engine.table(&app, &id)?;
+    let t = t.read().map_err(err)?;
+    let p = t.get_rows(row0, count.min(10_000), col0, col1).map_err(err)?;
+    let cols: Vec<Value> = p
+        .cols
+        .into_iter()
+        .map(|c| {
+            let v: Vec<Value> =
+                c.v.iter()
+                    .zip(&c.t)
+                    .map(|(&x, &tag)| {
+                        if tag == T_NUM && !x.is_finite() {
+                            Value::String(if x > 0.0 { "Infinity" } else { "-Infinity" }.into())
+                        } else {
+                            json!(x)
+                        }
+                    })
+                    .collect();
+            json!({ "t": c.t, "v": v, "s": c.s })
+        })
+        .collect();
+    Ok(json!({ "row0": p.row0, "count": p.count, "col0": p.col0, "cols": cols }))
+}
+
+/// Status-bar statistics for one column over a row range.
+#[tauri::command]
+pub async fn native_aggregate(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    id: String,
+    col: usize,
+    row0: u64,
+    row1: u64,
+) -> Res<model::colstore::Aggregate> {
+    let t = engine.table(&app, &id)?;
+    let t = t.read().map_err(err)?;
+    t.aggregate(col, row0, row1).map_err(err)
+}
+
+/// Sets column properties (`name`, `nf`, `width`, `style`; a key with null clears it) and saves them.
+#[tauri::command]
+pub async fn native_set_column_props(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    id: String,
+    col: usize,
+    props: serde_json::Map<String, Value>,
+) -> Res<Value> {
+    let t = engine.table(&app, &id)?;
+    let mut t = t.write().map_err(err)?;
+    let dir = engine.root(&app)?.join(&id);
+    let c = t.meta.cols.get_mut(col).ok_or("no such column")?;
+    if let Some(v) = props.get("name") {
+        c.name = v.as_str().map_or_else(|| v.to_string(), str::to_string);
+    }
+    if let Some(v) = props.get("nf") {
+        c.nf = v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
+    }
+    if let Some(v) = props.get("width") {
+        c.width = v.as_f64();
+    }
+    if let Some(v) = props.get("style") {
+        c.style = if v.is_null() { None } else { Some(v.clone()) };
+    }
+    t.meta.save(&dir).map_err(err)?;
+    Ok(info_json(&id, &t.meta, &dir))
+}
+
+/// Deletes a stored table.
+#[tauri::command]
+pub async fn native_delete(app: AppHandle, engine: State<'_, Engine>, id: String) -> Res<()> {
+    if !valid_id(&id) {
+        return Err(format!("unknown data table {id}"));
+    }
+    engine.tables.lock().map_err(err)?.remove(&id);
+    fs::remove_dir_all(engine.root(&app)?.join(&id)).map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_cannot_escape_the_tables_folder() {
+        assert!(valid_id(&new_id()));
+        for bad in ["", "n-", "../x", "n-../../etc", "n-12/34", "t123", "n-xyz"] {
+            assert!(!valid_id(bad), "{bad}");
+        }
+    }
+}

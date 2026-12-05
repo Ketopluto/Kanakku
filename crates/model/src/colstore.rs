@@ -52,7 +52,7 @@ pub const FORMAT: &str = "colstore";
 pub const VERSION: u32 = 1;
 
 /// A column: name, number format and which kinds of value it holds.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ColumnMeta {
     /// Header text, or `Column<n>`.
     pub name: String,
@@ -60,6 +60,12 @@ pub struct ColumnMeta {
     pub nf: Option<String>,
     /// Bit `1 << tag` is set for every tag that occurs in the column.
     pub mask: u8,
+    /// Column width in pixels, when the user has set one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    /// Column style (the UI's style object: bold, fill, alignment...), when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<serde_json::Value>,
 }
 
 impl ColumnMeta {
@@ -140,7 +146,7 @@ pub struct SourceInfo {
 }
 
 /// `table.json`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct TableMeta {
     /// Always [`FORMAT`].
     pub format: String,
@@ -461,6 +467,22 @@ pub struct ColPayload {
     pub s: Option<Vec<Option<String>>>,
 }
 
+/// Result of [`Table::aggregate`].
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Aggregate {
+    /// Compensated sum of the numbers.
+    pub sum: f64,
+    /// Non-blank cells.
+    pub count: u64,
+    /// Numbers.
+    pub num_count: u64,
+    /// Smallest number.
+    pub min: Option<f64>,
+    /// Largest number.
+    pub max: Option<f64>,
+}
+
 struct DictData {
     offsets: Vec<u32>,
     bytes: Vec<u8>,
@@ -601,6 +623,97 @@ impl Table {
         Ok(RowsPayload { row0, count, col0, cols })
     }
 
+    /// Count, numeric count, compensated sum, min and max of column `col` over rows `row0..=row1` (clamped),
+    /// as the status bar shows them. Blank cells are not counted; numbers are summed in row order with
+    /// Neumaier compensation, like the v0 engine.
+    ///
+    /// # Errors
+    /// I/O errors from the segment files.
+    pub fn aggregate(&self, col: usize, row0: u64, row1: u64) -> io::Result<Aggregate> {
+        let mut acc = Aggregate::default();
+        let (mut sum, mut comp) = (0f64, 0f64);
+        let (mut mn, mut mx) = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut add = |v: f64, acc: &mut Aggregate| {
+            let t = sum + v;
+            comp += if sum.abs() >= v.abs() { (sum - t) + v } else { (v - t) + sum };
+            sum = t;
+            acc.num_count += 1;
+            mn = mn.min(v);
+            mx = mx.max(v);
+        };
+        let total = self.meta.rows;
+        if total == 0 || row1 < row0 || row0 >= total {
+            return Ok(acc);
+        }
+        let end = row1.min(total - 1) + 1;
+        let mut bi = self.meta.blocks.partition_point(|b| b.row0 + u64::from(b.rows) <= row0);
+        while bi < self.meta.blocks.len() && self.meta.blocks[bi].row0 < end {
+            let b = &self.meta.blocks[bi];
+            bi += 1;
+            let Some(seg) = b.cols.get(col) else { continue };
+            let a = row0.max(b.row0);
+            let z = end.min(b.row0 + u64::from(b.rows));
+            let (r0, n) = (usize::try_from(a - b.row0).unwrap_or(0), usize::try_from(z - a).unwrap_or(0));
+            let f = self.file(b.file)?;
+            match seg.k {
+                1 => {
+                    let mut buf = vec![0u8; n * 8];
+                    read_at(f, &mut buf, seg.o + r0 as u64 * 8)?;
+                    for i in 0..n {
+                        let bits = f64_at(&buf, i);
+                        if bits != BLANK_F64 {
+                            acc.count += 1;
+                            add(f64::from_bits(bits), &mut acc);
+                        }
+                    }
+                }
+                2 => {
+                    let w = usize::from(seg.w);
+                    let blank = (1u64 << (8 * u32::from(seg.w))) - 1;
+                    let mut buf = vec![0u8; n * w];
+                    read_at(f, &mut buf, seg.o + (r0 * w) as u64)?;
+                    for i in 0..n {
+                        let x = uint_at(&buf, i, seg.w);
+                        if x != blank {
+                            acc.count += 1;
+                            #[allow(clippy::cast_precision_loss, clippy::cast_possible_wrap)]
+                            add(seg.base.wrapping_add(x as i64) as f64, &mut acc);
+                        }
+                    }
+                }
+                3 => {
+                    let w = usize::from(seg.w);
+                    let mut buf = vec![0u8; n * w];
+                    read_at(f, &mut buf, seg.o + (r0 * w) as u64)?;
+                    acc.count += (0..n).filter(|&i| uint_at(&buf, i, seg.w) != 0).count() as u64;
+                }
+                4 => {
+                    let mut tags = vec![0u8; n];
+                    read_at(f, &mut tags, seg.o + r0 as u64)?;
+                    let mut vals = vec![0u8; n * 8];
+                    read_at(f, &mut vals, seg.o + u64::from(b.rows) + r0 as u64 * 8)?;
+                    for (i, &tag) in tags.iter().enumerate() {
+                        match tag {
+                            T_BLANK => {}
+                            T_NUM => {
+                                acc.count += 1;
+                                add(f64::from_bits(f64_at(&vals, i)), &mut acc);
+                            }
+                            _ => acc.count += 1,
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        acc.sum = sum + comp;
+        if acc.num_count > 0 {
+            acc.min = Some(mn);
+            acc.max = Some(mx);
+        }
+        Ok(acc)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn read_segment(
         &self,
@@ -725,7 +838,7 @@ mod tests {
             version: VERSION,
             name: "t".into(),
             rows: u64::from(rows),
-            cols: (0..6).map(|i| ColumnMeta { name: format!("c{i}"), nf: None, mask: 0 }).collect(),
+            cols: (0..6).map(|i| ColumnMeta { name: format!("c{i}"), ..ColumnMeta::default() }).collect(),
             blocks: vec![b],
             source: None,
         };
@@ -747,12 +860,22 @@ mod tests {
         assert_eq!(m.cols[0].v[3], 6.0);
         assert_eq!(t.get_rows(999, 1, 5, 5).unwrap().cols[0].v[0], 61_126_901_165.0);
         assert_eq!(t.get_rows(10, 3, 4, 4).unwrap().cols[0].t, vec![T_BLANK; 3]);
+        // aggregate: ints 3r-7 over rows 10..=19, f64 column with blanks, text, mixed
+        let a = t.aggregate(0, 10, 19).unwrap();
+        assert_eq!((a.count, a.num_count, a.sum, a.min, a.max), (10, 10, 3.0 * 145.0 - 70.0, Some(23.0), Some(50.0)));
+        let b = t.aggregate(1, 0, 9).unwrap();
+        assert_eq!((b.count, b.num_count), (8, 8)); // rows 0 and 5 are blank
+        assert_eq!(t.aggregate(2, 0, 13).unwrap().count, 12); // rows 0 and 7 are blank
+        let m = t.aggregate(3, 0, 7).unwrap();
+        assert_eq!((m.count, m.num_count, m.sum), (8, 2, 0.0));
+        assert_eq!(t.aggregate(4, 0, 999).unwrap(), Aggregate::default());
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn kinds() {
-        let c = |mask: u8, nf: Option<&str>| ColumnMeta { name: String::new(), nf: nf.map(Into::into), mask }.kind();
+        let c =
+            |mask: u8, nf: Option<&str>| ColumnMeta { nf: nf.map(Into::into), mask, ..ColumnMeta::default() }.kind();
         assert_eq!(c(0, None), "empty");
         assert_eq!(c(1 << T_ERR, None), "mixed");
         assert_eq!(c(1 << T_NUM, None), "number");

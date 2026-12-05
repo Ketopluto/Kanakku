@@ -1,0 +1,212 @@
+/* Native data-table engine (desktop app only). In the Tauri desktop app, data tables are imported and read by
+ * the Rust engine (apps/desktop/src-tauri/src/engine.rs) instead of the JavaScript worker:
+ *   - Import Large File opens the system file panel and imports the file natively (all cores, ~10x faster),
+ *     reusing the stored table when the same file is imported again unchanged;
+ *   - reads, the status bar, column names/formats/widths/styles run natively.
+ * Tables imported earlier by the JavaScript engine keep working through it (routed by table id: native ids
+ * start with "n-"). Operations the native engine doesn't have yet (sort, filter, find, export, editing) say
+ * so plainly instead of failing or falling back silently.
+ * In a browser this file does nothing. */
+(function (OX) {
+  'use strict';
+  const TAURI = typeof window !== 'undefined' && window.__TAURI_INTERNALS__;
+  if (!TAURI || !OX.BigUI) return;
+  const BigUI = OX.BigUI;
+  const invoke = function (cmd, args) { return TAURI.invoke(cmd, args || {}); };
+  const isNativeId = function (id) { return typeof id === 'string' && id.indexOf('n-') === 0; };
+  const ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#GETTING_DATA'];
+  const NOT_YET_TEXT = 'isn\'t in the new fast engine yet — sorting, filtering and find are coming next, then editing.';
+
+  function notYet(what) {
+    const e = new Error(what + ' ' + NOT_YET_TEXT);
+    e.name = 'NotYetNative';
+    return e;
+  }
+  function toError(e) { return e instanceof Error ? e : new Error(String(e)); }
+
+  /** Native payload {row0, count, col0, cols:[{t, v, s}]} -> {row0, values[i][j]} (same as the JS client). */
+  function rowsFromNative(p) {
+    const n = p.count, cols = p.cols, nc = cols.length;
+    const values = new Array(n);
+    for (let i = 0; i < n; i++) values[i] = new Array(nc);
+    for (let j = 0; j < nc; j++) {
+      const t = cols[j].t, v = cols[j].v, s = cols[j].s;
+      for (let i = 0; i < n; i++) {
+        let x;
+        switch (t[i]) {
+          case 1: x = typeof v[i] === 'string' ? Number(v[i]) : v[i]; break;
+          case 2: x = s[i]; break;
+          case 3: x = v[i] !== 0; break;
+          case 4: x = { e: (OX.ERRORS || ERRORS)[v[i]] }; break;
+          default: x = null;
+        }
+        values[i][j] = x;
+      }
+    }
+    return { row0: p.row0, values: values };
+  }
+
+  class NativeTable {
+    constructor(id) { this.id = id; this.native = true; }
+    info() { return invoke('native_info', { id: this.id }).catch(function (e) { throw toError(e); }); }
+    getRows(row0, count, col0, col1) {
+      return invoke('native_rows', { id: this.id, row0: row0, count: count, col0: col0 || 0, col1: col1 === undefined || col1 === null ? 1e9 : col1 })
+        .then(rowsFromNative, function (e) { throw toError(e); });
+    }
+    aggregate(col, row0, row1) {
+      return invoke('native_aggregate', { id: this.id, col: col, row0: row0 || 0, row1: row1 === undefined ? 4e15 : row1 })
+        .then(function (a) { return { sum: a.sum, count: a.count, numCount: a.numCount, min: a.min, max: a.max }; }, function (e) { throw toError(e); });
+    }
+    setColumnProps(col, props) { return invoke('native_set_column_props', { id: this.id, col: col, props: props || {} }).catch(function (e) { throw toError(e); }); }
+    sort() { return Promise.reject(notYet('Sorting')); }
+    filter() { return Promise.reject(notYet('Filtering')); }
+    distinct() { return Promise.reject(notYet('Filtering')); }
+    find() { return Promise.reject(notYet('Find')); }
+    replaceAll() { return Promise.reject(notYet('Replace')); }
+    exportCSV() { return Promise.reject(notYet('CSV export')); }
+    setCells() { return Promise.reject(notYet('Editing')); }
+    setColumnFormula() { return Promise.reject(notYet('Calculated columns')); }
+    addColumn() { return Promise.reject(notYet('Adding columns')); }
+    deleteColumns() { return Promise.reject(notYet('Deleting columns')); }
+    insertRows() { return Promise.reject(notYet('Inserting rows')); }
+    deleteRows() { return Promise.reject(notYet('Deleting rows')); }
+    compact() { return Promise.resolve(); }
+  }
+
+  /** One store for the UI: native tables plus any tables the JavaScript engine stored earlier. */
+  class CompositeStore {
+    constructor() { this.backend = 'native'; this._js = null; }
+    js() {
+      if (!this._js) this._js = OX.BigStore ? OX.BigStore.open() : Promise.reject(new Error('JavaScript engine not loaded'));
+      return this._js;
+    }
+    async listTables() {
+      const out = await invoke('native_list');
+      try { const js = await this.js(); (await js.listTables()).forEach(function (t) { out.push(t); }); } catch (e) { /* no JS-engine tables */ }
+      return out;
+    }
+    importCSV(file, opts) { return this.js().then(function (s) { return s.importCSV(file, opts); }); }
+    deleteTable(id) {
+      if (isNativeId(id)) return invoke('native_delete', { id: id }).catch(function (e) { throw toError(e); });
+      return this.js().then(function (s) { return s.deleteTable(id); });
+    }
+    table(id) {
+      if (isNativeId(id)) return new NativeTable(id);
+      // JS-engine table: a lazy proxy, since the worker store opens asynchronously
+      const self = this;
+      return new Proxy({ id: id }, {
+        get: function (target, prop) {
+          if (prop === 'id') return id;
+          if (prop === 'then') return undefined;
+          return function () { const args = arguments; return self.js().then(function (s) { const t = s.table(id); return t[prop].apply(t, args); }); };
+        }
+      });
+    }
+    stats() { return Promise.resolve({}); }
+    config() { return Promise.resolve({}); }
+  }
+
+  const store = new CompositeStore();
+  BigUI.store = function () { return Promise.resolve(store); };
+  BigUI.nativeStore = store;
+  const isNativeSheet = function (sh) { return BigUI.isBig(sh) && isNativeId(sh.tableId); };
+  BigUI.isNativeSheet = isNativeSheet;
+
+  /** Import a file by path with the native engine (progress dialog, cancellable). Resolves to the new sheet. */
+  BigUI.importPath = async function (app, path) {
+    const name = String(path).split(/[\\/]/).pop();
+    const pr = BigUI.progress('Opening ' + name, true);
+    const t0 = performance.now();
+    let job;
+    try { job = await invoke('native_import_start', { path: path, year: new Date().getFullYear() }); }
+    catch (e) { pr.close(); app.alert('Could not open ' + name + ': ' + e); return null; }
+    if (pr.signal) pr.signal.addEventListener('abort', function () { invoke('native_import_cancel', { job: job }); });
+    let st;
+    for (;;) {
+      try { st = await invoke('native_import_poll', { job: job }); } catch (e) { st = { done: true, error: String(e) }; }
+      if (st.done) break;
+      pr.update({ phase: 'import', bytes: st.bytes, totalBytes: st.total || 1, rows: st.rows });
+      await new Promise(function (r) { setTimeout(r, 100); });
+    }
+    pr.close();
+    if (st.error) {
+      if (/cancel/i.test(st.error)) app.toast('Import cancelled.');
+      else app.alert('Could not open ' + name + ': ' + st.error);
+      return null;
+    }
+    const info = st.info;
+    const existing = app.wb.sheets.find(function (s) { return s.tableId === info.id; });
+    const sh = existing || BigUI.addSheet(app, store, info);
+    if (existing) app.activateSheet(app.wb.sheets.indexOf(existing));
+    const secs = (performance.now() - t0) / 1000;
+    const took = secs < 60 ? secs.toFixed(1) + ' s' : Math.floor(secs / 60) + ' min ' + Math.round(secs % 60) + ' s';
+    app.toast(st.reused
+      ? 'Opened ' + info.rows.toLocaleString() + ' rows × ' + info.cols.length + ' columns in ' + took + ' (file unchanged since it was imported, so the stored copy was used).'
+      : 'Imported ' + info.rows.toLocaleString() + ' rows × ' + info.cols.length + ' columns in ' + took + '.');
+    return sh;
+  };
+
+  BigUI.pickAndImport = async function (app) {
+    let path;
+    try { path = await invoke('native_pick_file'); } catch (e) { app.alert('Could not show the file panel: ' + e); return; }
+    if (path) BigUI.importPath(app, path);
+  };
+
+  // ----- File › Open and drag-and-drop with real paths -----
+  // In the desktop window a dropped or picked File has no path, so these go through the native side: large
+  // delimited text becomes a native data table, everything else is read and opened as before.
+  BigUI.openPath = async function (app, path) {
+    const name = String(path).split(/[\\/]/).pop();
+    const ext = (name.split('.').pop() || '').toLowerCase();
+    try {
+      if (ext === 'csv' || ext === 'tsv' || ext === 'txt') {
+        const size = await invoke('native_file_size', { path: path });
+        const big = OX.Import && OX.Import.shouldUseBigTable ? OX.Import.shouldUseBigTable({ size: size }) : size > 64 * 1048576;
+        if (big) return BigUI.importPath(app, path);
+      }
+      const bytes = await invoke('native_read_file', { path: path });
+      app.openFile(new File([bytes], name));
+    } catch (e) { app.alert('Could not open ' + name + ': ' + e); }
+    return null;
+  };
+  OX.events.on('init', function (app) {
+    app.open = function () {
+      invoke('native_pick_any').then(function (path) { if (path) BigUI.openPath(app, path); }, function (e) { app.alert('Could not show the file panel: ' + e); });
+    };
+    try {
+      const cb = TAURI.transformCallback(function (ev) {
+        const paths = ev && ev.payload && ev.payload.paths;
+        if (paths && paths.length) BigUI.openPath(app, paths[0]);
+      });
+      invoke('plugin:event|listen', { event: 'tauri://drag-drop', target: { kind: 'Any' }, handler: cb });
+    } catch (e) { console.warn('drag and drop of files is unavailable', e); }
+  });
+
+  // ----- operations the native engine doesn't have yet: say so, never fail silently -----
+  const NOT_YET_CMDS = {
+    sortAsc: 'Sorting', sortDesc: 'Sorting', customSort: 'Sorting', filter: 'Filtering', clearFilter: 'Filtering',
+    reapplyFilter: 'Filtering', find: 'Find', replace: 'Replace', exportCsv: 'CSV export', insertRows: 'Inserting rows',
+    deleteRows: 'Deleting rows', insertCols: 'Adding columns', deleteCols: 'Deleting columns', clearContents: 'Editing',
+    undo: 'Undo', redo: 'Redo'
+  };
+  const tell = function (app, what) { app.toast(what + ' ' + NOT_YET_TEXT); };
+  const route = BigUI.route;
+  BigUI.route = function (app, id, arg) {
+    if (isNativeSheet(app.sheet) && NOT_YET_CMDS[id]) { tell(app, NOT_YET_CMDS[id]); return true; }
+    return route(app, id, arg);
+  };
+  const commitEdit = BigUI.commitEdit;
+  BigUI.commitEdit = function (app, sh, r, c, text) {
+    if (isNativeSheet(sh) && r !== 0) { tell(app, 'Editing'); return Promise.resolve(); }
+    return commitEdit(app, sh, r, c, text);   // header row: renames the column, which works natively
+  };
+  const wrap = function (name, what) {
+    const orig = BigUI[name];
+    BigUI[name] = function (app) { if (isNativeSheet(app.sheet)) { tell(app, what); return Promise.resolve(); } return orig.apply(this, arguments); };
+  };
+  wrap('paste', 'Pasting');
+  wrap('clear', 'Editing');
+  wrap('filterMenu', 'Filtering');
+  wrap('exportCSV', 'CSV export');
+  wrap('find', 'Find');
+})(globalThis.OX = globalThis.OX || {});
