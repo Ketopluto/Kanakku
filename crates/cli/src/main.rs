@@ -12,7 +12,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 fn usage() -> ExitCode {
-    eprintln!("usage:\n  cli import <file.csv> <table-dir> [--year Y] [--piece-mb N]\n  cli rows <table-dir> <row0> <count>");
+    eprintln!(
+        "usage:\n  cli import <file.csv> <table-dir> [--year Y] [--piece-mb N]\n  cli rows <table-dir> <row0> <count>"
+    );
     ExitCode::from(2)
 }
 
@@ -46,7 +48,13 @@ fn import(args: &[String]) -> Result<(), String> {
             let mut l = last.lock().expect("progress lock");
             if l.elapsed().as_millis() >= 1000 {
                 *l = Instant::now();
-                eprintln!("  {:>6.1}s  {:>6} / {} MB  {} rows", t0.elapsed().as_secs_f64(), p.bytes >> 20, p.total >> 20, p.rows);
+                eprintln!(
+                    "  {:>6.1}s  {:>6} / {} MB  {} rows",
+                    t0.elapsed().as_secs_f64(),
+                    p.bytes >> 20,
+                    p.total >> 20,
+                    p.rows
+                );
             }
         },
         &AtomicBool::new(false),
