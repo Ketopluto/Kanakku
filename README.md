@@ -105,7 +105,7 @@ js/core/            engine — parser, evaluator, recalc, ops, tables, pivots, f
 js/io/              zip/deflate, xlsx (+extras), ods, csv/text import, json, native format
 js/big/             data tables: Web Worker with columnar OPFS/RAM storage, and its client
 js/ui/              grid, editor, ribbon, framework (commands, search, panels), features
-docs/               ARCHITECTURE, EXTENDING, PLUGINS, STATUS, COMPATIBILITY, bigtable-api
+docs/               EXTENDING, PLUGINS, STATUS, COMPATIBILITY, bigtable-api, adr/ (decision records), plan/
 tests/              unit (jsc), xlsx cross-checks (openpyxl), UI smoke, end-to-end (Chrome DevTools protocol)
 ```
 
