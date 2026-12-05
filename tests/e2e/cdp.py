@@ -31,7 +31,14 @@ class Chrome:
         self.mid = 0
 
     def __enter__(self): return self
-    def __exit__(self, *a): self.proc.kill()
+    def __exit__(self, *a):
+        self.proc.kill()
+        try:
+            self.proc.wait(timeout=10)
+        except Exception:
+            pass
+        import shutil
+        shutil.rmtree(self.prof, ignore_errors=True)   # profiles can hold GBs of OPFS test data
 
     def _send(self, obj):
         data = json.dumps(obj).encode()
