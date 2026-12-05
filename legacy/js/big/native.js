@@ -23,7 +23,7 @@
   });
   const BigUI = OX.BigUI;
   OX.SINGLE_WINDOW = true;   // one window: any earlier autosave session is over (see persistence.js startup)
-  const invoke = function (cmd, args) { return TAURI.invoke(cmd, args || {}); };
+  const invoke = function (cmd, args, opts) { return TAURI.invoke(cmd, args || {}, opts); };
   const isNativeId = function (id) { return typeof id === 'string' && id.indexOf('n-') === 0; };
   const ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#GETTING_DATA'];
   const NOT_YET_TEXT = 'isn\'t in the new fast engine yet — find and export are coming next, then editing.';
@@ -223,6 +223,66 @@
     if (path) BigUI.importPath(app, path);
   };
 
+  // ----- Saving: native save panel and atomic file writes behind the File System Access API the UI uses -----
+  const CHUNK = 8 * 1048576;
+  function toBytes(data) {
+    if (data instanceof Uint8Array) return Promise.resolve(data);
+    if (data instanceof ArrayBuffer) return Promise.resolve(new Uint8Array(data));
+    if (ArrayBuffer.isView(data)) return Promise.resolve(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    if (typeof Blob !== 'undefined' && data instanceof Blob) return data.arrayBuffer().then(function (b) { return new Uint8Array(b); });
+    if (data && typeof data === 'object' && data.type === 'write') return toBytes(data.data);
+    return Promise.resolve(new TextEncoder().encode(String(data)));
+  }
+  /** A writable for a granted path: written to a temporary file that replaces the target on close(). */
+  class NativeWritable {
+    constructor(token) { this.token = token; this.chain = Promise.resolve(); this.done = false; }
+    write(data) {
+      const self = this;
+      this.chain = this.chain.then(function () { return toBytes(data); }).then(async function (bytes) {
+        for (let o = 0; o < bytes.length; o += CHUNK) {
+          await invoke('native_write_chunk', bytes.subarray(o, Math.min(bytes.length, o + CHUNK)), { headers: { 'x-token': String(self.token) } });
+        }
+      });
+      // a failed write removes the temporary file; the target stays as it was
+      return this.chain.catch(function (e) { self.abort(); throw toError(e); });
+    }
+    close() {
+      const self = this;
+      this.done = true;
+      return this.chain.then(function () { return invoke('native_write_close', { token: self.token }); }).catch(function (e) { self.abort(); throw toError(e); });
+    }
+    abort() { this.done = true; return invoke('native_write_abort', { token: this.token }).catch(function () { /* ignore */ }); }
+    getWriter() { return this; }
+    releaseLock() { /* nothing to release */ }
+  }
+  class NativeFileHandle {
+    constructor(path) { this.kind = 'file'; this.path = path; this.name = String(path).split(/[\\/]/).pop(); }
+    createWritable() { return invoke('native_write_open', { path: this.path }).then(function (t) { return new NativeWritable(t); }, function (e) { throw toError(e); }); }
+    getFile() { const name = this.name; return invoke('native_read_file', { path: this.path }).then(function (b) { return new File([b], name); }); }
+  }
+  BigUI.NativeFileHandle = NativeFileHandle;
+  window.showSaveFilePicker = function (opts) {
+    opts = opts || {};
+    const filters = (opts.types || []).map(function (t) {
+      const exts = [];
+      Object.keys(t.accept || {}).forEach(function (k) { (t.accept[k] || []).forEach(function (x) { exts.push(String(x).replace(/^\./, '')); }); });
+      return [t.description || 'File', exts];
+    });
+    return invoke('native_save_dialog', { suggested: opts.suggestedName || 'Untitled', filters: filters }).then(function (path) {
+      if (!path) { const e = new Error('The user aborted a request.'); e.name = 'AbortError'; throw e; }
+      return new NativeFileHandle(path);
+    });
+  };
+  // plain downloads (chart images, fallbacks): ask where to save, then write
+  OX.events.on('init', function (app) {
+    app.download = function (blob, filename) {
+      const ext = String(filename).split('.').pop();
+      return window.showSaveFilePicker({ suggestedName: filename, types: [{ description: ext.toUpperCase() + ' file', accept: { 'application/octet-stream': ['.' + ext] } }] })
+        .then(function (h) { return h.createWritable().then(function (w) { return w.write(blob).then(function () { return w.close(); }); }); })
+        .then(function () { app.toast('Saved ' + filename); }, function (e) { if (!e || e.name !== 'AbortError') app.alert('Could not save ' + filename + ': ' + (e && e.message || e)); });
+    };
+  });
+
   // ----- File › Open and drag-and-drop with real paths -----
   // In the desktop window a dropped or picked File has no path, so these go through the native side: large
   // delimited text becomes a native data table, everything else is read and opened as before.
@@ -236,7 +296,8 @@
         if (big) return BigUI.importPath(app, path);
       }
       const bytes = await invoke('native_read_file', { path: path });
-      app.openFile(new File([bytes], name));
+      // workbook formats keep a handle, so Save writes back to the same file
+      app.openFile(new File([bytes], name), /^(xlsx|xlsm|osheet|ods)$/.test(ext) ? new NativeFileHandle(path) : null);
     } catch (e) { app.alert('Could not open ' + name + ': ' + e); }
     return null;
   };
@@ -263,13 +324,6 @@
     app.open = function () {
       invoke('native_pick_any').then(function (path) { if (path) BigUI.openPath(app, path); }, function (e) { app.alert('Could not show the file panel: ' + e); });
     };
-    try {
-      const cb = TAURI.transformCallback(function (ev) {
-        const paths = ev && ev.payload && ev.payload.paths;
-        if (paths && paths.length) BigUI.openPath(app, paths[0]);
-      });
-      invoke('plugin:event|listen', { event: 'tauri://drag-drop', target: { kind: 'Any' }, handler: cb });
-    } catch (e) { console.warn('drag and drop of files is unavailable', e); }
   });
 
   // Column names, formats, widths and styles of a native table are saved with the table itself, so changing

@@ -130,52 +130,17 @@ fn find_reusable(root: &Path, path: &Path) -> Option<(String, TableMeta)> {
     None
 }
 
-/// Shows the system's open panel for a delimited text file. Returns the chosen path, or `None`.
-#[tauri::command]
-pub async fn native_pick_file(app: AppHandle) -> Option<String> {
-    use tauri_plugin_dialog::DialogExt;
-    app.dialog()
-        .file()
-        .add_filter("Delimited text", &["csv", "tsv", "txt"])
-        .blocking_pick_file()
-        .and_then(|p| p.into_path().ok())
-        .map(|p| p.display().to_string())
-}
-
-/// Shows the system's open panel for any file the app opens (spreadsheets and delimited text).
-#[tauri::command]
-pub async fn native_pick_any(app: AppHandle) -> Option<String> {
-    use tauri_plugin_dialog::DialogExt;
-    app.dialog()
-        .file()
-        .add_filter("Spreadsheets and text", &["xlsx", "xlsm", "ods", "csv", "tsv", "txt", "json", "osheet"])
-        .blocking_pick_file()
-        .and_then(|p| p.into_path().ok())
-        .map(|p| p.display().to_string())
-}
-
-/// Size in bytes of a file the user chose (to decide between a regular sheet and a data table).
-#[tauri::command]
-pub async fn native_file_size(path: String) -> Res<u64> {
-    fs::metadata(&path).map(|m| m.len()).map_err(err)
-}
-
-/// The bytes of a file the user chose or dropped (regular-sized workbooks; large text goes through import).
-#[tauri::command]
-pub async fn native_read_file(path: String) -> Res<tauri::ipc::Response> {
-    const LIMIT: u64 = 1 << 30;
-    let len = fs::metadata(&path).map_err(err)?.len();
-    if len > LIMIT {
-        return Err("this file is too large to open as a regular workbook".into());
-    }
-    Ok(tauri::ipc::Response::new(fs::read(&path).map_err(err)?))
-}
-
 /// Starts importing `path`; returns a job id to poll. `year` is the local year (dates without one).
 #[tauri::command]
-pub fn native_import_start(app: AppHandle, engine: State<'_, Engine>, path: String, year: Option<i32>) -> Res<u64> {
+pub fn native_import_start(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    files: State<'_, crate::files::FileAccess>,
+    path: String,
+    year: Option<i32>,
+) -> Res<u64> {
     let root = engine.root(&app)?;
-    let src = PathBuf::from(&path);
+    let src = files.check(&path)?;
     if !src.is_file() {
         return Err(format!("{path} is not a file"));
     }

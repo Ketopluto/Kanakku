@@ -13,6 +13,7 @@
 #![allow(clippy::needless_pass_by_value)]
 
 mod engine;
+mod files;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -85,6 +86,9 @@ fn deliver_paths(app: &AppHandle, paths: Vec<String>) {
     if paths.is_empty() {
         return;
     }
+    for p in &paths {
+        files::grant(app, std::path::Path::new(p));
+    }
     if PAGE_READY.load(Ordering::SeqCst) {
         if let Some(win) = app.get_webview_window("main") {
             let js = serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into());
@@ -118,6 +122,23 @@ fn begin_quit(app: &AppHandle) {
     });
 }
 
+/// KANAKKU_DIAG=1: a script that forwards the page's errors and warnings to stdout and runs KANAKKU_DIAG_JS
+/// (if set) once the UI is ready. For diagnosing the installed app from a terminal; off by default.
+fn diag_script() -> Option<String> {
+    std::env::var_os("KANAKKU_DIAG")?;
+    let extra = std::env::var("KANAKKU_DIAG_JS").unwrap_or_default();
+    let diag = format!(
+        r"(() => {{
+  const log = m => window.__TAURI_INTERNALS__.invoke('bench_log', {{ msg: String(m) }});
+  for (const k of ['error', 'warn']) {{ const o = console[k]; console[k] = function () {{ log(k + ': ' + Array.from(arguments).map(a => a instanceof Error ? a.name + ': ' + a.message : (typeof a === 'object' ? JSON.stringify(a) : a)).join(' ')); return o.apply(console, arguments); }}; }}
+  window.addEventListener('error', e => log('uncaught: ' + (e.error && e.error.stack || e.message)));
+  window.addEventListener('unhandledrejection', e => log('unhandled rejection: ' + (e.reason && e.reason.stack || e.reason)));
+  (async () => {{ while (!(window.OX && OX.app)) await new Promise(r => setTimeout(r, 50)); log('ui ready'); (window.__kanakkuLog || []).forEach(m => log('early ' + m)); {extra} }})().catch(e => log('diag script failed: ' + (e && e.stack || e)));
+}})();"
+    );
+    Some(diag)
+}
+
 fn main() {
     let start = elapsed();
     let core = model::version();
@@ -128,14 +149,20 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(engine::Engine::default())
         .manage(PendingOpens::default())
+        .manage(files::FileAccess::default())
         .invoke_handler(tauri::generate_handler![
             bench_log,
             take_pending_opens,
             app_quit_ready,
-            engine::native_pick_file,
-            engine::native_pick_any,
-            engine::native_file_size,
-            engine::native_read_file,
+            files::native_pick_file,
+            files::native_pick_any,
+            files::native_save_dialog,
+            files::native_file_size,
+            files::native_read_file,
+            files::native_write_open,
+            files::native_write_chunk,
+            files::native_write_close,
+            files::native_write_abort,
             engine::native_import_start,
             engine::native_import_poll,
             engine::native_import_cancel,
@@ -156,30 +183,23 @@ fn main() {
             }
             Ok(())
         })
-        .on_window_event(|win, ev| {
-            if let WindowEvent::CloseRequested { api, .. } = ev {
+        .on_window_event(|win, ev| match ev {
+            WindowEvent::CloseRequested { api, .. } => {
                 if !QUITTING.load(Ordering::SeqCst) {
                     api.prevent_close();
                     begin_quit(win.app_handle());
                 }
             }
+            // files dropped on the window open like files from Finder
+            WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                deliver_paths(win.app_handle(), paths.iter().map(|p| p.display().to_string()).collect());
+            }
+            _ => {}
         });
 
     let mut scripts: Vec<String> = Vec::new();
-    // KANAKKU_DIAG=1: forward the page's errors and warnings to stdout, and run KANAKKU_DIAG_JS (if set)
-    // once the UI is ready. For diagnosing the installed app from a terminal; off by default.
-    if std::env::var_os("KANAKKU_DIAG").is_some() {
-        let extra = std::env::var("KANAKKU_DIAG_JS").unwrap_or_default();
-        let diag = format!(
-            r"(() => {{
-  const log = m => window.__TAURI_INTERNALS__.invoke('bench_log', {{ msg: String(m) }});
-  for (const k of ['error', 'warn']) {{ const o = console[k]; console[k] = function () {{ log(k + ': ' + Array.from(arguments).map(a => a instanceof Error ? a.name + ': ' + a.message : (typeof a === 'object' ? JSON.stringify(a) : a)).join(' ')); return o.apply(console, arguments); }}; }}
-  window.addEventListener('error', e => log('uncaught: ' + (e.error && e.error.stack || e.message)));
-  window.addEventListener('unhandledrejection', e => log('unhandled rejection: ' + (e.reason && e.reason.stack || e.reason)));
-  (async () => {{ while (!(window.OX && OX.app)) await new Promise(r => setTimeout(r, 50)); log('ui ready'); (window.__kanakkuLog || []).forEach(m => log('early ' + m)); {extra} }})().catch(e => log('diag script failed: ' + (e && e.stack || e)));
-}})();"
-        );
-        scripts.push(diag);
+    if let Some(d) = diag_script() {
+        scripts.push(d);
     }
 
     let mut initial: Vec<String> = Vec::new();
@@ -202,6 +222,12 @@ fn main() {
     });
 
     let app = builder.build(tauri::generate_context!()).expect("failed to start the desktop app");
+    for p in &initial {
+        files::grant(app.handle(), std::path::Path::new(p));
+    }
+    if let Some(p) = std::env::args_os().nth(1).map(std::path::PathBuf::from).filter(|p| p.is_file()) {
+        files::grant(app.handle(), &p); // also for KANAKKU_BENCH, which imports it from the page
+    }
     if let Ok(mut v) = app.state::<PendingOpens>().0.lock() {
         v.extend(initial);
     }
