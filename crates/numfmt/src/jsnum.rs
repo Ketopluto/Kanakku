@@ -333,7 +333,8 @@ mod tests {
         assert_eq!(js_string(1.5e-7), "1.5e-7");
         assert_eq!(js_string(0.000_001), "0.000001");
         assert_eq!(js_string(123_456_789_012_345_680_000.0), "123456789012345680000");
-        assert_eq!(js_string(-784_990_794.253_906_25), "-784990794.2539062"); // tie: even last digit
+        assert_eq!(js_string(-(784_990_794.0 + 65.0 / 256.0)), "-784990794.2539062");
+        // tie: even last digit
     }
 
     #[test]
