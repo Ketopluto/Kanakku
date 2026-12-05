@@ -91,6 +91,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .rgroup:has(.rrow) .rgroup-items { flex-direction: column; justify-content: center; gap: 4px; }
 .rgroup:has(.rrow):has(.rstack) .rgroup-items, .rgroup:has(.rrow):has(.big) .rgroup-items { flex-direction: row; }
 .rgroup-label { text-align: center; color: var(--text-dim); font-size: 11px; padding: 2px 0 3px; white-space: nowrap; }
+/* narrow windows: a group folds into one button (Ribbon.fit) whose popover shows the group's items */
+.rgroup > .rgroup-fold { display: none; }
+.rgroup.collapsed > .rgroup-items, .rgroup.collapsed > .rgroup-label { display: none; }
+.rgroup.collapsed > .rgroup-fold { display: inline-flex; flex-direction: column; align-self: flex-start; height: auto; min-height: 66px; min-width: 52px; max-width: 86px; padding: 4px 5px; gap: 3px; margin-top: 2px; }
+.rgroup-fold .ricon svg { width: 28px; height: 28px; }
+.rgroup-fold .rlabel { white-space: normal; text-align: center; line-height: 1.15; font-size: 12px; }
+.rgroup-fold .rcaret { font-size: 10px; color: var(--text-dim); }
+.rgroup-pop { position: fixed; z-index: 900; display: flex; background: var(--chrome-2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; box-shadow: 0 6px 20px rgba(0,0,0,.18); max-width: calc(100vw - 8px); }
+.rgroup-pop .rgroup-items { flex-wrap: wrap; }
 .rrow { display: flex; align-items: center; gap: 2px; }
 .rstack { display: flex; flex-direction: column; gap: 1px; justify-content: flex-start; }
 .rbtn-wrap { display: inline-flex; align-items: stretch; border-radius: 4px; }

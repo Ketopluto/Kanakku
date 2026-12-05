@@ -555,6 +555,7 @@
           current = { btn: btn, panel: panel };
           try { localStorage.setItem('opensheet.tab', t.id); } catch (e) { /* ignore */ }
           Ribbon.refresh(app);
+          Ribbon.fit();
           app.focusGrid();
         });
         btn.addEventListener('mousedown', function (e) { e.preventDefault(); });
@@ -565,6 +566,11 @@
       try { start = localStorage.getItem('opensheet.tab') || 'home'; } catch (e) { /* ignore */ }
       const st = defs.find(function (t) { return t.id === start; }) || defs[1];
       st._btn.click();
+      if (!Ribbon.fitBound) {
+        Ribbon.fitBound = true;
+        let raf = 0;
+        window.addEventListener('resize', function () { cancelAnimationFrame(raf); raf = requestAnimationFrame(Ribbon.fit); });
+      }
       // quick access toolbar
       const qa = document.getElementById('quick-access');
       if (qa) {
@@ -599,7 +605,64 @@
       lab.className = 'rgroup-label';
       lab.textContent = g.label;
       el.appendChild(lab);
+      // when the window is too narrow, the group folds into one button that opens its items (Ribbon.fit)
+      const fold = document.createElement('button');
+      fold.type = 'button';
+      fold.className = 'rbtn rgroup-fold';   // not 'big': group layouts test :has(.big)
+      fold.title = g.label;
+      const ico = items.querySelector('.ricon');
+      fold.innerHTML = '<span class="ricon">' + (ico ? ico.innerHTML : '') + '</span><span class="rlabel">' + g.label + '</span><span class="rcaret">▾</span>';
+      fold.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      fold.addEventListener('click', function () { Ribbon.openFolded(el, fold); });
+      el.appendChild(fold);
       return el;
+    },
+
+    /** Shows a folded group's items in a popover under its button, until a click outside, Escape or a command. */
+    openFolded: function (el, fold) {
+      if (Ribbon.closeFolded) Ribbon.closeFolded();
+      const items = el.querySelector('.rgroup-items');
+      if (!items) return;
+      const pop = document.createElement('div');
+      pop.className = 'rgroup-pop';
+      pop.setAttribute('role', 'group');
+      pop.setAttribute('aria-label', fold.title);
+      pop.appendChild(items);
+      document.body.appendChild(pop);
+      const r = fold.getBoundingClientRect();
+      pop.style.left = Math.max(4, Math.min(r.left, window.innerWidth - pop.offsetWidth - 4)) + 'px';
+      pop.style.top = (r.bottom + 2) + 'px';
+      fold.classList.add('on');
+      const close = function () {
+        if (Ribbon.closeFolded !== close) return;
+        Ribbon.closeFolded = null;
+        el.insertBefore(items, el.firstChild);
+        pop.remove();
+        fold.classList.remove('on');
+        document.removeEventListener('mousedown', outside, true);
+        document.removeEventListener('keydown', esc, true);
+      };
+      const outside = function (e) {
+        // menus opened from the popover (dropdowns, palettes) live outside it; keep the popover open for them
+        if (pop.contains(e.target) || fold.contains(e.target) || (e.target.closest && e.target.closest('.menu'))) return;
+        close();
+      };
+      const esc = function (e) { if (e.key === 'Escape') close(); };
+      pop.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('.rbtn:not(.has-menu), .rcheck')) setTimeout(close, 0); });
+      setTimeout(function () { document.addEventListener('mousedown', outside, true); document.addEventListener('keydown', esc, true); }, 0);
+      Ribbon.closeFolded = close;
+    },
+
+    /** Folds groups of the active tab, rightmost first, until the tab fits the window (as Excel does). */
+    fit: function () {
+      const body = document.getElementById('ribbon');
+      const panel = body && body.querySelector('.rpanel.active');
+      if (!panel) return;
+      if (Ribbon.closeFolded) Ribbon.closeFolded();
+      const groups = Array.from(panel.children).filter(function (g) { return g.classList.contains('rgroup'); });
+      groups.forEach(function (g) { g.classList.remove('collapsed'); });
+      const avail = body.clientWidth;
+      for (let i = groups.length - 1; i > 0 && panel.scrollWidth > avail; i--) groups[i].classList.add('collapsed');
     },
 
     item: function (app, it) {
