@@ -6,3 +6,4 @@ __pycache__/
 dist/
 node_modules/
 target/
+apps/desktop/src-tauri/gen/

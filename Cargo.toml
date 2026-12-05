@@ -4,7 +4,7 @@ members = [
   "crates/model", "crates/formula", "crates/calc", "crates/ops", "crates/numfmt",
   "crates/io-xlsx", "crates/io-xlsb", "crates/io-xls", "crates/io-csv", "crates/io-ods", "crates/io-native",
   "crates/bindings-wasm", "crates/bindings-py", "crates/bindings-node", "crates/bindings-c",
-  "crates/cli", "crates/bench", "tools/benchgen",
+  "crates/cli", "crates/bench", "tools/benchgen", "apps/desktop/src-tauri",
 ]
 
 [workspace.package]
