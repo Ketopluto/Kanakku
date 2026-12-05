@@ -5,6 +5,7 @@
 //! CSV opening in the desktop app. The rest of the model arrives in M2.
 
 pub mod coledit;
+pub mod colshape;
 pub mod colstore;
 pub mod colview;
 

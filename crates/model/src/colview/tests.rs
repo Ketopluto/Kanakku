@@ -421,3 +421,80 @@ fn aggregate_over_all_rows_sees_edits_without_a_sort() {
     assert_eq!(after.max, Some(1000.0));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn insert_and_delete_rows_in_sorted_and_filtered_views() {
+    use crate::coledit::CellValue as C;
+    let (dir, mut t) = table("rows", &["v", "id"], &mixed_rows(), 5);
+    let (cancel, prog) = ctl_none();
+    let ctl = Control { progress: &prog, cancel: &cancel };
+    // plain table: insert two rows before display row 1, fill one, delete the first row
+    t.insert_rows(1, 2).unwrap();
+    assert_eq!(t.display_rows(), 14);
+    assert_eq!(column(&t, 1)[..4], ["1", "_", "_", "2"]);
+    t.set_cells(&[(1, 0, C::Text("new".into())), (1, 1, C::Num(100.0))]).unwrap();
+    t.delete_rows(0, 1).unwrap();
+    assert_eq!(column(&t, 1)[..3], ["100", "_", "2"]);
+    assert_eq!(t.display_rows(), 13);
+    // sort: deleted rows stay out, inserted rows take part
+    t.sort(&[SortKey { col: 1, asc: false }], &ctl).unwrap();
+    assert_eq!(column(&t, 1), ["100", "12", "11", "10", "9", "8", "7", "6", "5", "4", "3", "2", "_"]);
+    // filter, then insert inside the filtered view: the new row is shown at the cursor until reapplied
+    t.filter(Some(BTreeMap::from([(1, json!({ "cond": { "op": "gt", "v": "9" } }))])), &HashMap::new(), &ctl).unwrap();
+    assert_eq!(column(&t, 1), ["100", "12", "11", "10"]);
+    t.insert_rows(2, 1).unwrap();
+    assert_eq!(column(&t, 1), ["100", "12", "_", "11", "10"]);
+    t.set_cells(&[(2, 1, C::Num(50.0))]).unwrap();
+    // delete inside the filtered view
+    t.delete_rows(0, 1).unwrap();
+    assert_eq!(column(&t, 1), ["12", "50", "11", "10"]);
+    // clearing the filter shows every live row in the sorted order
+    t.filter(None, &HashMap::new(), &ctl).unwrap();
+    assert_eq!(column(&t, 1), ["12", "50", "11", "10", "9", "8", "7", "6", "5", "4", "3", "2", "_"]);
+    // reopen: shape and edits persist; aggregate and export follow the live rows
+    let t = Table::open(&dir).unwrap();
+    assert_eq!(t.display_rows(), 13);
+    assert_eq!(column(&t, 1)[..2], ["12", "50"]);
+    let a = t.aggregate(1, 0, 12).unwrap();
+    assert_eq!((a.count, a.sum), (12, 12.0 + 50.0 + f64::from((2..=11).sum::<i32>())));
+    let mut out = Vec::new();
+    t.export_csv(&mut out, ',', false, &HashMap::new(), &ctl).unwrap();
+    assert_eq!(String::from_utf8(out).unwrap().lines().count(), 14);
+    // distinct counts live rows only (the deleted "banana" row and id 100 are gone)
+    let d = t.distinct(0, 100).unwrap();
+    assert!(d.values.iter().all(|v| v.display.as_deref() != Some("banana")));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn add_and_delete_columns_keep_data_filters_and_edits() {
+    use crate::coledit::CellValue as C;
+    let (dir, mut t) = table("cols", &["v", "id"], &mixed_rows(), 5);
+    let (cancel, prog) = ctl_none();
+    let ctl = Control { progress: &prog, cancel: &cancel };
+    t.filter(Some(BTreeMap::from([(1, json!({ "cond": { "op": "le", "v": "3" } }))])), &HashMap::new(), &ctl).unwrap();
+    assert_eq!(column(&t, 1), ["1", "2", "3"]);
+    // insert a column before "v": data and the filter shift right
+    t.add_column("note", Some(0)).unwrap();
+    assert_eq!(t.meta.cols.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["note", "v", "id"]);
+    assert_eq!(column(&t, 2), ["1", "2", "3"]);
+    assert_eq!(column(&t, 0), ["_", "_", "_"]);
+    assert!(t.meta.filters.as_ref().unwrap().contains_key(&2));
+    t.set_cells(&[(0, 0, C::Text("first".into()))]).unwrap();
+    // delete "v": "note" and "id" keep their data and edits
+    t.delete_columns(1, 1).unwrap();
+    assert_eq!(t.meta.cols.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["note", "id"]);
+    assert_eq!(column(&t, 0), ["first", "_", "_"]);
+    assert_eq!(column(&t, 1), ["1", "2", "3"]);
+    // a new column never reuses the deleted column's storage (its old data must not reappear)
+    t.add_column("again", None).unwrap();
+    assert_eq!(column(&t, 2), ["_", "_", "_"]);
+    // deleting the filtered column removes its filter
+    t.delete_columns(1, 1).unwrap();
+    assert_eq!(t.display_rows(), 12);
+    assert!(t.meta.filters.is_none());
+    assert!(t.delete_columns(0, 1).is_err()); // can't delete every column
+    let t = Table::open(&dir).unwrap();
+    assert_eq!(column(&t, 0)[0], "first");
+    fs::remove_dir_all(dir).unwrap();
+}

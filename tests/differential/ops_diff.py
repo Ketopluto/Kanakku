@@ -3,7 +3,9 @@
 (cli), applying the same steps in sequence and comparing every displayed cell after each step.
 Usage: python3 -I ops_diff.py <legacy-dir> <cli> <csv> <steps.json>
 A step is {"sort": [{"col":c,"asc":b},...]} | {"filter": {col: filter} | null} | {"distinct": col}
-| {"find": {"text": t, "opts": {...}}} | {"export": delimiter}.
+| {"find": {"text": t, "opts": {...}}} | {"export": delimiter}
+| {"insertRows": [row, n]} | {"deleteRows": [row, n]} | {"addColumn": [name, at]} | {"deleteColumns": [c0, c1]}
+| {"setCells": [[row, col, value], ...]}.
 In a filter, "values": {"pick": col, "n": k} picks the first k displays of distinct(col) from the JS engine.
 Find and export are compared with references built from the v0 engine's rows (REF_FIND, REF_EXPORT) that apply
 the native engine's documented rule for numbers: General numbers also match / are written at their full value."""
@@ -135,6 +137,18 @@ try:
                     if x != y: print("   first difference at %d: js %r rust %r" % (i, x, y)); break
                 print("   lengths", len(ja), len(jb))
             continue
+        shape = next((k for k in ("insertRows", "deleteRows", "addColumn", "deleteColumns", "setCells") if k in st), None)
+        if shape:
+            a = st[shape]
+            if shape == "setCells":
+                js_call = "setCells(%s)" % json.dumps([{"row": r, "col": col, "value": v} for r, col, v in a])
+            elif shape == "addColumn":
+                js_call = "addColumn(%s, %s)" % (json.dumps(a[0]), json.dumps(a[1]))
+            else:
+                js_call = "%s(%d, %d)" % (shape, a[0], a[1])
+            c.ev("OX.BigStore.open().then(s => s.table(%s).%s).then(() => 1)" % (json.dumps(tid), js_call))
+            rust("shape", d, json.dumps({shape: a}))
+            ncols = len(json.load(open(os.path.join(d, "table.json")))["cols"])
         if "sort" in st:
             c.ev("OX.BigStore.open().then(s => s.table(%s).sort(%s)).then(() => 1)" % (json.dumps(tid), json.dumps(st["sort"])))
             rust("sort", d, ",".join("%d:%s" % (x["col"], "asc" if x.get("asc", True) else "desc") for x in st["sort"]))
@@ -151,7 +165,7 @@ try:
             label = json.dumps({"filter": f})[:110]
         ja = c.ev(JS_HASH + "(%s)" % json.dumps(tid))
         meta = json.load(open(os.path.join(d, "table.json")))
-        rows_r = meta.get("view_rows", meta["rows"])
+        rows_r = meta.get("view_rows", meta.get("live", meta["rows"]))
         hb = canon_rust(d, rows_r, ncols)
         bad = [i for i, (x, y) in enumerate(zip(ja["hashes"], hb)) if x != y]
         same = ja["rows"] == rows_r and not bad and len(ja["hashes"]) == len(hb)

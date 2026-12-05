@@ -8,7 +8,9 @@
 //! - `cli distinct <table-dir> <col> [limit]`: the filter-menu values of a column, as JSON;
 //! - `cli find <table-dir> <text> [json-options]`: the next matching cell (`{fromRow, fromCol, matchCase,
 //!   wholeCell, backwards}`), as JSON `[row, col]` or `null`;
-//! - `cli export <table-dir> <out.csv> [delimiter]`: write the displayed rows as CSV.
+//! - `cli export <table-dir> <out.csv> [delimiter]`: write the displayed rows as CSV;
+//! - `cli shape <table-dir> <json>`: `{"insertRows":[row,n]}`, `{"deleteRows":[row,n]}`,
+//!   `{"addColumn":[name,at]}`, `{"deleteColumns":[c0,c1]}` or `{"setCells":[[row,col,value],...]}`.
 //!
 //! Recalc, convert, diff and check arrive from M2.
 
@@ -19,7 +21,7 @@ use std::time::Instant;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  cli import <file.csv> <table-dir> [--year Y] [--piece-mb N]\n  cli rows <table-dir> <row0> <count>\n  cli sort <table-dir> <col>:<asc|desc>[,...]\n  cli filter <table-dir> <json|null>\n  cli distinct <table-dir> <col> [limit]\n  cli find <table-dir> <text> [json-options]\n  cli export <table-dir> <out.csv> [delimiter]"
+        "usage:\n  cli import <file.csv> <table-dir> [--year Y] [--piece-mb N]\n  cli rows <table-dir> <row0> <count>\n  cli sort <table-dir> <col>:<asc|desc>[,...]\n  cli filter <table-dir> <json|null>\n  cli distinct <table-dir> <col> [limit]\n  cli find <table-dir> <text> [json-options]\n  cli export <table-dir> <out.csv> [delimiter]\n  cli shape <table-dir> <json>"
     );
     ExitCode::from(2)
 }
@@ -190,6 +192,41 @@ fn export(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn shape(args: &[String]) -> Result<(), String> {
+    let mut t = open_mut(&args[0])?;
+    let op: serde_json::Value = serde_json::from_str(&args[1]).map_err(|e| e.to_string())?;
+    let num = |v: &serde_json::Value, i: usize| v.get(i).and_then(serde_json::Value::as_u64).ok_or("bad argument");
+    let r = if let Some(a) = op.get("insertRows") {
+        t.insert_rows(num(a, 0)?, num(a, 1)?)
+    } else if let Some(a) = op.get("deleteRows") {
+        t.delete_rows(num(a, 0)?, num(a, 1)?)
+    } else if let Some(a) = op.get("addColumn") {
+        let at = a.get(1).and_then(serde_json::Value::as_u64).and_then(|x| usize::try_from(x).ok());
+        t.add_column(a.get(0).and_then(serde_json::Value::as_str).unwrap_or(""), at)
+    } else if let Some(a) = op.get("deleteColumns") {
+        t.delete_columns(usize::try_from(num(a, 0)?).unwrap_or(0), usize::try_from(num(a, 1)?).unwrap_or(0))
+    } else if let Some(cells) = op.get("setCells").and_then(serde_json::Value::as_array) {
+        let parsed = cells
+            .iter()
+            .map(|c| -> Result<_, String> {
+                let row = c.get(0).and_then(serde_json::Value::as_u64).ok_or("bad row")?;
+                let col = c
+                    .get(1)
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|x| usize::try_from(x).ok())
+                    .ok_or("bad col")?;
+                Ok((row, col, model::coledit::CellValue::from_json(c.get(2).unwrap_or(&serde_json::Value::Null))?))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        t.set_cells(&parsed)
+    } else {
+        return Err("unknown shape operation".into());
+    };
+    r.map_err(|e| e.to_string())?;
+    eprintln!("{} of {} rows shown", t.display_rows(), t.live_rows());
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match (args.first().map(String::as_str), args.len()) {
@@ -200,6 +237,7 @@ fn main() -> ExitCode {
         (Some("distinct"), 3 | 4) => distinct(&args[1..]),
         (Some("find"), 3 | 4) => find(&args[1..]),
         (Some("export"), 3 | 4) => export(&args[1..]),
+        (Some("shape"), 3) => shape(&args[1..]),
         (Some("--version"), _) => {
             println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             Ok(())

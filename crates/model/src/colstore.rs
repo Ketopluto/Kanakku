@@ -69,6 +69,10 @@ pub struct ColumnMeta {
     /// Column style (the UI's style object: bold, fill, alignment...), when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<serde_json::Value>,
+    /// Storage index of the column in the blocks (stable when columns are inserted or deleted); `None` means
+    /// the same as its display position (no column was ever inserted or deleted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<usize>,
 }
 
 impl ColumnMeta {
@@ -174,6 +178,12 @@ pub struct TableMeta {
     /// Rows passing the filters, when filters are active.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view_rows: Option<u64>,
+    /// `order.u32` holds the display order even without a sort (rows were inserted or deleted).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub order: bool,
+    /// Rows in the display order (`order.u32`) when rows were deleted; `rows` counts stored rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<u64>,
 }
 
 impl TableMeta {
@@ -601,6 +611,11 @@ impl Table {
         })
     }
 
+    /// Storage index of display column `col`.
+    pub(crate) fn sc(&self, col: usize) -> usize {
+        self.meta.cols.get(col).and_then(|c| c.store).unwrap_or(col)
+    }
+
     /// Segment file `n`, from the bounded handle cache.
     pub(crate) fn file(&self, n: u32) -> io::Result<Arc<File>> {
         let mut hs = self.handles.lock().map_err(|_| io::Error::other("lock"))?;
@@ -675,8 +690,8 @@ impl Table {
             let out0 = usize::try_from(a - row0).unwrap_or(0);
             let f = self.file(b.file)?;
             for (j, c) in (col0..=col1).enumerate() {
-                if let Some(seg) = b.cols.get(c) {
-                    self.read_segment(bi, c, &f, seg, b.rows as usize, r0, n, &mut cols[j], out0)?;
+                if let Some(seg) = b.cols.get(self.sc(c)) {
+                    self.read_segment(bi, self.sc(c), &f, seg, b.rows as usize, r0, n, &mut cols[j], out0)?;
                 }
             }
             bi += 1;
@@ -711,7 +726,7 @@ impl Table {
         while bi < self.meta.blocks.len() && self.meta.blocks[bi].row0 < end {
             let b = &self.meta.blocks[bi];
             bi += 1;
-            let Some(seg) = b.cols.get(col) else { continue };
+            let Some(seg) = b.cols.get(self.sc(col)) else { continue };
             let a = row0.max(b.row0);
             let z = end.min(b.row0 + u64::from(b.rows));
             let (r0, n) = (usize::try_from(a - b.row0).unwrap_or(0), usize::try_from(z - a).unwrap_or(0));

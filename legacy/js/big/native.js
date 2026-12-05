@@ -4,8 +4,8 @@
  *     reusing the stored table when the same file is imported again unchanged;
  *   - reads, the status bar, column names/formats/widths/styles run natively.
  * Tables imported earlier by the JavaScript engine keep working through it (routed by table id: native ids
- * start with "n-"). Sort, filter, find, export and cell editing run natively too. Operations the native
- * engine doesn't have yet (inserting/deleting rows and columns, calculated columns) say
+ * start with "n-"). Sort, filter, find, export, cell editing and inserting/deleting rows and columns run
+ * natively too. What the native engine doesn't have yet (calculated columns, replace-all) says
  * so plainly instead of failing or falling back silently.
  * In a browser this file does nothing. */
 (function (OX) {
@@ -26,7 +26,7 @@
   const invoke = function (cmd, args, opts) { return TAURI.invoke(cmd, args || {}, opts); };
   const isNativeId = function (id) { return typeof id === 'string' && id.indexOf('n-') === 0; };
   const ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#GETTING_DATA'];
-  const NOT_YET_TEXT = 'isn\'t in the new fast engine yet — inserting and deleting rows and columns are coming next.';
+  const NOT_YET_TEXT = 'isn\'t in the new fast engine yet — it arrives with the formula engine.';
 
   function notYet(what) {
     const e = new Error(what + ' ' + NOT_YET_TEXT);
@@ -157,10 +157,10 @@
     /** cells: [{row (display), col, value}] with value a number, string, boolean, {e} or null. */
     setCells(cells) { return invoke('native_set_cells', { id: this.id, cells: cells || [] }).catch(function (e) { throw toError(e); }); }
     setColumnFormula() { return Promise.reject(notYet('Calculated columns')); }
-    addColumn() { return Promise.reject(notYet('Adding columns')); }
-    deleteColumns() { return Promise.reject(notYet('Deleting columns')); }
-    insertRows() { return Promise.reject(notYet('Inserting rows')); }
-    deleteRows() { return Promise.reject(notYet('Deleting rows')); }
+    addColumn(name, at) { return invoke('native_add_column', { id: this.id, name: String(name || ''), at: at === undefined || at === null ? null : at }).catch(function (e) { throw toError(e); }); }
+    deleteColumns(c0, c1) { return invoke('native_delete_columns', { id: this.id, c0: c0, c1: c1 === undefined ? c0 : c1 }).catch(function (e) { throw toError(e); }); }
+    insertRows(row, n) { return invoke('native_insert_rows', { id: this.id, row: row, n: n === undefined ? 1 : n }).catch(function (e) { throw toError(e); }); }
+    deleteRows(row, n) { return invoke('native_delete_rows', { id: this.id, row: row, n: n === undefined ? 1 : n }).catch(function (e) { throw toError(e); }); }
     compact() { return Promise.resolve(); }
   }
 
@@ -387,9 +387,7 @@
   };
 
   // ----- operations the native engine doesn't have yet: say so, never fail silently -----
-  const NOT_YET_CMDS = {
-    insertRows: 'Inserting rows', deleteRows: 'Deleting rows', insertCols: 'Adding columns', deleteCols: 'Deleting columns'
-  };
+  const NOT_YET_CMDS = {};
   const tell = function (app, what) { app.toast(what + ' ' + NOT_YET_TEXT); };
   const route = BigUI.route;
   BigUI.route = function (app, id, arg) {

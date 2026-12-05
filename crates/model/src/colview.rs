@@ -129,7 +129,7 @@ fn num_bits(v: f64) -> u64 {
 // ------------------------------------------------------------------------------------------------
 // Files
 
-fn write_u32s(dir: &Path, name: &str, v: &[u32]) -> io::Result<()> {
+pub(crate) fn write_u32s(dir: &Path, name: &str, v: &[u32]) -> io::Result<()> {
     let tmp = dir.join(format!("{name}.tmp"));
     {
         let mut w = io::BufWriter::with_capacity(1 << 20, File::create(&tmp)?);
@@ -379,6 +379,7 @@ fn is_general(nf: Option<&str>) -> bool {
 impl Table {
     /// Decodes one column of one block, with cell edits applied.
     pub(crate) fn decode_block(&self, bi: usize, col: usize) -> io::Result<BlockCol> {
+        let col = self.sc(col);
         let mut bc = self.decode_stored(bi, col)?;
         let b = &self.meta.blocks[bi];
         let (r0, r1) = (b.row0, b.row0 + u64::from(b.rows));
@@ -415,7 +416,7 @@ impl Table {
         Ok(bc)
     }
 
-    /// Decodes one column of one block as stored (without edits).
+    /// Decodes storage column `col` of one block as stored (without edits).
     fn decode_stored(&self, bi: usize, col: usize) -> io::Result<BlockCol> {
         let b = &self.meta.blocks[bi];
         let n = b.rows as usize;
@@ -490,16 +491,30 @@ impl Table {
         Ok(out)
     }
 
-    /// Rows currently displayed (after filters).
+    /// Rows currently displayed (after filters and deletions).
     pub fn display_rows(&self) -> u64 {
-        self.meta.view_rows.unwrap_or(self.meta.rows)
+        self.meta.view_rows.unwrap_or_else(|| self.live_rows())
     }
 
-    fn has_order(&self) -> bool {
-        self.meta.sort.is_some()
+    /// Rows in the table (not deleted), filtered or not.
+    pub fn live_rows(&self) -> u64 {
+        self.meta.live.unwrap_or(self.meta.rows)
     }
 
-    fn read_u32s(&self, name: &str, start: u64, count: usize) -> io::Result<Vec<u32>> {
+    pub(crate) fn has_order(&self) -> bool {
+        self.meta.sort.is_some() || self.meta.order
+    }
+
+    /// The display order of every live row (physical rows), or `None` for the stored order.
+    pub(crate) fn read_order(&self) -> io::Result<Option<Vec<u32>>> {
+        if self.has_order() {
+            self.read_u32s("order.u32", 0, to_usize(self.live_rows())).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(crate) fn read_u32s(&self, name: &str, start: u64, count: usize) -> io::Result<Vec<u32>> {
         let f = File::open(self.dir.join(name))?;
         let mut buf = vec![0u8; count * 4];
         read_at(&f, &mut buf, start * 4)?;
@@ -571,6 +586,7 @@ impl Table {
                 let f = self.file(b.file)?;
                 let mut out: Cells = Vec::with_capacity(group.len() * (col1 - col0 + 1));
                 for (j, c) in (col0..=col1).enumerate() {
+                    let c = self.sc(c);
                     let Some(seg) = b.cols.get(c) else { continue };
                     if span <= 16 * group.len() {
                         let mut tmp = ColPayload { t: vec![T_BLANK; span], v: vec![0.0; span], s: None };
@@ -613,7 +629,7 @@ impl Table {
         }
         let count = p.count;
         for (j, col) in p.cols.iter_mut().enumerate() {
-            let c = p.col0 + j;
+            let c = self.sc(p.col0 + j);
             let Some(m) = self.edits.by_col.get(&c) else { continue };
             if m.is_empty() {
                 continue;
@@ -713,7 +729,7 @@ impl Table {
         }
         let row1 = row1.min(total - 1);
         let n = to_usize(row1 - row0 + 1);
-        let edited = self.edits.by_col.get(&col).is_some_and(|m| !m.is_empty());
+        let edited = self.edits.by_col.get(&self.sc(col)).is_some_and(|m| !m.is_empty());
         let identity = self.map_rows(0, 0)?.is_none();
         if identity && !edited {
             return self.aggregate_physical(col, row0, row1);
@@ -874,27 +890,19 @@ impl Table {
         if keys.is_empty() || keys.iter().any(|k| k.col >= ncols) {
             return Err(bad("invalid sort keys"));
         }
-        let n = to_usize(self.meta.rows);
-        if u32::try_from(n).is_err() {
+        if u32::try_from(self.meta.rows).is_err() {
             return Err(bad("tables over 4 billion rows can't be sorted yet"));
         }
-        // current display position of each physical row (over all rows, filtered or not)
-        let old_order: Option<Vec<u32>> =
-            if self.has_order() { Some(self.read_u32s("order.u32", 0, n)?) } else { None };
-        let pos_of = |p: usize| -> u32 { u32::try_from(p).unwrap_or(0) };
-        let mut inv: Option<Vec<u32>> = None;
-        if let Some(o) = &old_order {
-            let mut v = vec![0u32; n];
-            for (pos, &p) in o.iter().enumerate() {
-                v[p as usize] = pos_of(pos);
-            }
-            inv = Some(v);
-        }
-        let pos = |p: usize| -> u64 { u64::from(inv.as_ref().map_or_else(|| pos_of(p), |v| v[p])) };
-        let new_positions: Vec<u32> = match keys.len() {
+        // the live rows in their current display order; a row's position there breaks ties (stable sort)
+        let old_order: Option<Vec<u32>> = self.read_order()?;
+        let live = to_usize(self.live_rows());
+        let phys = |pos: usize| -> usize { old_order.as_ref().map_or(pos, |o| o[pos] as usize) };
+        let pos32 = |pos: usize| -> u32 { u32::try_from(pos).unwrap_or(0) };
+        let positions: Vec<u32> = match keys.len() {
             1 => {
                 let r = self.sort_ranks(keys[0], ctl)?;
-                let mut packed: Vec<u64> = (0..n).into_par_iter().map(|p| (u64::from(r[p]) << 32) | pos(p)).collect();
+                let mut packed: Vec<u64> =
+                    (0..live).into_par_iter().map(|q| (u64::from(r[phys(q)]) << 32) | u64::from(pos32(q))).collect();
                 drop(r);
                 ctl.check()?;
                 packed.par_sort_unstable();
@@ -902,9 +910,10 @@ impl Table {
             }
             2 | 3 => {
                 let rs: Vec<Vec<u32>> = keys.iter().map(|k| self.sort_ranks(*k, ctl)).collect::<io::Result<_>>()?;
-                let mut packed: Vec<u128> = (0..n)
+                let mut packed: Vec<u128> = (0..live)
                     .into_par_iter()
-                    .map(|p| {
+                    .map(|q| {
+                        let p = phys(q);
                         let mut x: u128 = 0;
                         for r in &rs {
                             x = (x << 32) | u128::from(r[p]);
@@ -912,7 +921,7 @@ impl Table {
                         if rs.len() == 2 {
                             x <<= 32;
                         }
-                        (x << 32) | u128::from(pos(p))
+                        (x << 32) | u128::from(pos32(q))
                     })
                     .collect();
                 drop(rs);
@@ -921,31 +930,25 @@ impl Table {
                 packed.into_par_iter().map(|x| (x & 0xFFFF_FFFF) as u32).collect()
             }
             _ => {
-                // physical rows, compared by every key, then by current display position
+                // positions, compared by every key, then by the position itself
                 let rs: Vec<Vec<u32>> = keys.iter().map(|k| self.sort_ranks(*k, ctl)).collect::<io::Result<_>>()?;
-                let mut rows: Vec<u32> = (0..n).map(pos_of).collect();
+                let mut qs: Vec<u32> = (0..live).map(pos32).collect();
                 ctl.check()?;
-                rows.par_sort_unstable_by(|&a, &b| {
+                qs.par_sort_unstable_by(|&a, &b| {
+                    let (pa, pb) = (phys(a as usize), phys(b as usize));
                     for r in &rs {
-                        let c = r[a as usize].cmp(&r[b as usize]);
+                        let c = r[pa].cmp(&r[pb]);
                         if c.is_ne() {
                             return c;
                         }
                     }
-                    pos(a as usize).cmp(&pos(b as usize))
+                    a.cmp(&b)
                 });
-                rows
+                qs
             }
         };
-        // positions -> physical rows (for the packed paths the low word is the old position)
-        let order: Vec<u32> = if keys.len() <= 3 {
-            match &old_order {
-                Some(o) => new_positions.into_par_iter().map(|ps| o[ps as usize]).collect(),
-                None => new_positions,
-            }
-        } else {
-            new_positions
-        };
+        // positions -> physical rows
+        let order: Vec<u32> = positions.into_par_iter().map(|q| u32::try_from(phys(q as usize)).unwrap_or(0)).collect();
         ctl.check()?;
         write_u32s(&self.dir, "order.u32", &order)?;
         self.meta.sort = Some(keys.to_vec());
@@ -956,7 +959,7 @@ impl Table {
     }
 
     /// Rewrites `view.u32` from the saved per-column filter bitsets and the given (or current) order.
-    fn rebuild_view(&mut self, order: &[u32]) -> io::Result<()> {
+    pub(crate) fn rebuild_view(&mut self, order: &[u32]) -> io::Result<()> {
         let Some(filters) = &self.meta.filters else {
             let _ = fs::remove_file(self.dir.join("view.u32"));
             self.meta.view_rows = None;
@@ -965,7 +968,8 @@ impl Table {
         let n = to_usize(self.meta.rows);
         let mut all = vec![u64::MAX; n.div_ceil(64)];
         for col in filters.keys() {
-            let b = read_bits(&self.dir, &fbits_name(*col))?;
+            // rows inserted after the filter was applied are beyond its bitset: they pass (they're shown)
+            let b = read_bits(&self.dir, &fbits_name(self.sc(*col)))?;
             for (a, x) in all.iter_mut().zip(b) {
                 *a &= x;
             }
@@ -1041,7 +1045,6 @@ impl Table {
         ctl: &Control,
     ) -> io::Result<()> {
         let filters = filters.filter(|f| !f.is_empty());
-        let n = to_usize(self.meta.rows);
         if let Some(fs_) = &filters {
             let total = fs_.len() as u64;
             for (k, (&col, f)) in fs_.iter().enumerate() {
@@ -1056,7 +1059,7 @@ impl Table {
                     NumDisplay::Map(displays.get(&col).ok_or_else(|| bad("displayed numbers were not supplied"))?)
                 };
                 let bits = self.filter_bits(col, &pred, &nd, ctl)?;
-                write_bits(&self.dir, &fbits_name(col), &bits)?;
+                write_bits(&self.dir, &fbits_name(self.sc(col)), &bits)?;
                 (ctl.progress)(k as u64 + 1, total + 1);
             }
         }
@@ -1064,11 +1067,11 @@ impl Table {
         let old: Vec<usize> = self.meta.filters.as_ref().map(|f| f.keys().copied().collect()).unwrap_or_default();
         for col in old {
             if filters.as_ref().is_none_or(|f| !f.contains_key(&col)) {
-                let _ = fs::remove_file(self.dir.join(fbits_name(col)));
+                let _ = fs::remove_file(self.dir.join(fbits_name(self.sc(col))));
             }
         }
         self.meta.filters = filters;
-        let order = if self.has_order() { self.read_u32s("order.u32", 0, n)? } else { Vec::new() };
+        let order = self.read_order()?.unwrap_or_default();
         self.rebuild_view(&order)?;
         self.meta.save(&self.dir)
     }
@@ -1160,10 +1163,20 @@ impl Table {
         let c = self.meta.cols.get(col).ok_or_else(|| bad("no such column"))?;
         let general = is_general(c.nf.as_deref());
         let n = to_usize(self.meta.rows);
+        // rows to count: live (not deleted) and passing the other columns' filters; rows inserted after a
+        // filter was applied pass it, as they are shown
         let mut others: Option<Vec<u64>> = None;
+        if let Some(order) = self.read_order()? {
+            let mut live = vec![0u64; n.div_ceil(64)];
+            for p in order {
+                live[(p >> 6) as usize] |= 1 << (p & 63);
+            }
+            others = Some(live);
+        }
         if let Some(fs_) = &self.meta.filters {
             for &k in fs_.keys().filter(|&&k| k != col) {
-                let b = read_bits(&self.dir, &fbits_name(k))?;
+                let mut b = read_bits(&self.dir, &fbits_name(self.sc(k)))?;
+                b.resize(n.div_ceil(64), u64::MAX);
                 match &mut others {
                     None => others = Some(b),
                     Some(a) => a.iter_mut().zip(b).for_each(|(x, y)| *x &= y),

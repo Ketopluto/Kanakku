@@ -1,0 +1,21 @@
+[
+ {"insertRows": [3, 2]},
+ {"setCells": [[3, 0, "inserted"], [4, 1, 42.5], [0, 2, true], [10, 4, {"e": "#DIV/0!"}], [11, 5, null]]},
+ {"deleteRows": [0, 5]},
+ {"sort": [{"col": 1, "asc": false}]},
+ {"filter": {"4": {"cond": {"op": "contains", "v": "r"}}}},
+ {"insertRows": [10, 3]},
+ {"setCells": [[10, 4, "fresh"], [11, 0, 7]]},
+ {"deleteRows": [2, 4]},
+ {"addColumn": ["note", 1]},
+ {"setCells": [[0, 1, "a note"], [1, 1, 3.25]]},
+ {"filter": {"5": {"cond": {"op": "contains", "v": "r"}}, "2": {"cond": {"op": "gt", "v": "0"}}}},
+ {"deleteColumns": [3, 3]},
+ {"sort": [{"col": 1, "asc": true}, {"col": 0, "asc": false}]},
+ {"filter": null},
+ {"export": ","},
+ {"find": {"text": "a note"}},
+ {"deleteRows": [100, 50000]},
+ {"insertRows": [0, 1]},
+ {"export": ","}
+]

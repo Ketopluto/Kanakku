@@ -70,7 +70,7 @@ impl CellValue {
 struct Line {
     /// Physical row.
     r: u64,
-    /// Column.
+    /// Storage column.
     c: usize,
     /// Tag.
     t: u8,
@@ -168,8 +168,10 @@ impl Table {
             };
             phys.push(p);
         }
+        // edits are kept by storage column (stable when columns are inserted or deleted)
+        let store: Vec<usize> = cells.iter().map(|(_, c, _)| self.sc(*c)).collect();
         let mut out = String::new();
-        for ((_, c, v), p) in cells.iter().zip(&phys) {
+        for (((_, _, v), p), c) in cells.iter().zip(&phys).zip(&store) {
             let (t, num, s) = match v {
                 CellValue::Blank => (T_BLANK, 0.0, None),
                 CellValue::Num(x) => (T_NUM, *x, None),
@@ -183,11 +185,11 @@ impl Table {
         let mut f = OpenOptions::new().create(true).append(true).open(self.dir.join("edits.jsonl"))?;
         f.write_all(out.as_bytes())?;
         f.sync_data()?;
-        for ((_, c, v), p) in cells.iter().zip(phys) {
+        for (((_, c, v), p), sc) in cells.iter().zip(phys).zip(store) {
             if v.tag() != T_BLANK {
                 self.meta.cols[*c].mask |= 1 << v.tag();
             }
-            self.edits.by_col.entry(*c).or_default().insert(p, v.clone());
+            self.edits.by_col.entry(sc).or_default().insert(p, v.clone());
             self.edits.logged += 1;
         }
         if let Ok(mut fc) = self.find_cache.lock() {

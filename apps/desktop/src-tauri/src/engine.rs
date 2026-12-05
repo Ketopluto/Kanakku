@@ -97,7 +97,8 @@ fn info_json(id: &str, m: &TableMeta, dir: &Path) -> Value {
         .as_ref()
         .map(|f| f.iter().map(|(k, v)| (k.to_string(), v.clone())).collect::<serde_json::Map<_, _>>());
     json!({
-        "id": id, "name": m.name, "rows": m.view_rows.unwrap_or(m.rows), "totalRows": m.rows, "cols": cols,
+        // rows shown (after filters), and rows in the table (after deletions)
+        "id": id, "name": m.name, "rows": m.view_rows.or(m.live).unwrap_or(m.rows), "totalRows": m.live.unwrap_or(m.rows), "cols": cols,
         "sort": m.sort, "filters": filters, "backend": "native", "bytes": bytes,
         "source": m.source.as_ref().map(|s| s.path.clone()),
     })
@@ -452,6 +453,55 @@ pub async fn native_set_cells(app: AppHandle, engine: State<'_, Engine>, id: Str
     let mut t = t.write().map_err(err)?;
     t.set_cells(&parsed).map_err(err)?;
     Ok(info_json(&id, &t.meta, &dir))
+}
+
+fn shape_op(
+    app: &AppHandle,
+    engine: &Engine,
+    id: &str,
+    f: impl FnOnce(&mut Table) -> std::io::Result<()>,
+) -> Res<Value> {
+    let t = engine.table(app, id)?;
+    let dir = engine.root(app)?.join(id);
+    let mut t = t.write().map_err(err)?;
+    f(&mut t).map_err(err)?;
+    Ok(info_json(id, &t.meta, &dir))
+}
+
+/// Inserts `n` blank rows before display row `row`.
+#[tauri::command]
+pub async fn native_insert_rows(app: AppHandle, engine: State<'_, Engine>, id: String, row: u64, n: u64) -> Res<Value> {
+    shape_op(&app, &engine, &id, |t| t.insert_rows(row, n))
+}
+
+/// Deletes `n` display rows from `row`.
+#[tauri::command]
+pub async fn native_delete_rows(app: AppHandle, engine: State<'_, Engine>, id: String, row: u64, n: u64) -> Res<Value> {
+    shape_op(&app, &engine, &id, |t| t.delete_rows(row, n))
+}
+
+/// Inserts a blank column before display column `at` (at the end when null).
+#[tauri::command]
+pub async fn native_add_column(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    id: String,
+    name: String,
+    at: Option<usize>,
+) -> Res<Value> {
+    shape_op(&app, &engine, &id, |t| t.add_column(&name, at))
+}
+
+/// Deletes display columns `c0..=c1`.
+#[tauri::command]
+pub async fn native_delete_columns(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    id: String,
+    c0: usize,
+    c1: usize,
+) -> Res<Value> {
+    shape_op(&app, &engine, &id, |t| t.delete_columns(c0, c1))
 }
 
 /// Asks a running job (import, sort or filter) to stop.
