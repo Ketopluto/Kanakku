@@ -2,7 +2,10 @@
 //! Headless command-line tool. Available now:
 //!
 //! - `cli import <file.csv> <table-dir>`: import a CSV into a data table, with timings;
-//! - `cli rows <table-dir> <row0> <count>`: print rows of a data table as JSON.
+//! - `cli rows <table-dir> <row0> <count>`: print displayed rows of a data table as JSON;
+//! - `cli sort <table-dir> <col>:<asc|desc>[,...]`: sort a data table;
+//! - `cli filter <table-dir> <json|null>`: filter a data table (`{"<col>": {values?, cond?}}`);
+//! - `cli distinct <table-dir> <col> [limit]`: the filter-menu values of a column, as JSON.
 //!
 //! Recalc, convert, diff and check arrive from M2.
 
@@ -13,7 +16,7 @@ use std::time::Instant;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  cli import <file.csv> <table-dir> [--year Y] [--piece-mb N]\n  cli rows <table-dir> <row0> <count>"
+        "usage:\n  cli import <file.csv> <table-dir> [--year Y] [--piece-mb N]\n  cli rows <table-dir> <row0> <count>\n  cli sort <table-dir> <col>:<asc|desc>[,...]\n  cli filter <table-dir> <json|null>\n  cli distinct <table-dir> <col> [limit]"
     );
     ExitCode::from(2)
 }
@@ -84,11 +87,65 @@ fn rows(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn open_mut(dir: &str) -> Result<model::colstore::Table, String> {
+    model::colstore::Table::open(Path::new(dir)).map_err(|e| e.to_string())
+}
+
+fn sort(args: &[String]) -> Result<(), String> {
+    let mut t = open_mut(&args[0])?;
+    let keys: Vec<model::colview::SortKey> = args[1]
+        .split(',')
+        .map(|k| {
+            let (c, d) = k.split_once(':').unwrap_or((k, "asc"));
+            Ok(model::colview::SortKey { col: c.parse().map_err(|_| format!("bad column {c}"))?, asc: d != "desc" })
+        })
+        .collect::<Result<_, String>>()?;
+    let cancel = AtomicBool::new(false);
+    let t0 = Instant::now();
+    t.sort(&keys, &model::colview::Control { progress: &|_, _| {}, cancel: &cancel }).map_err(|e| e.to_string())?;
+    eprintln!("sorted {} rows in {:.2} s", t.meta.rows, t0.elapsed().as_secs_f64());
+    Ok(())
+}
+
+fn filter(args: &[String]) -> Result<(), String> {
+    let mut t = open_mut(&args[0])?;
+    let filters: Option<std::collections::BTreeMap<usize, serde_json::Value>> =
+        serde_json::from_str(&args[1]).map_err(|e| e.to_string())?;
+    if let Some(f) = &filters {
+        let needs = t.filter_display_needs(f, 2_000_000).map_err(|e| e.to_string())?;
+        if !needs.is_empty() {
+            return Err("this filter needs formatted numbers (a non-General column); use the app".into());
+        }
+    }
+    let cancel = AtomicBool::new(false);
+    let t0 = Instant::now();
+    t.filter(
+        filters,
+        &std::collections::HashMap::new(),
+        &model::colview::Control { progress: &|_, _| {}, cancel: &cancel },
+    )
+    .map_err(|e| e.to_string())?;
+    eprintln!("{} of {} rows shown, in {:.2} s", t.display_rows(), t.meta.rows, t0.elapsed().as_secs_f64());
+    Ok(())
+}
+
+fn distinct(args: &[String]) -> Result<(), String> {
+    let t = open_mut(&args[0])?;
+    let col: usize = args[1].parse().map_err(|_| "bad column")?;
+    let limit: usize = args.get(2).map_or(Ok(10_000), |l| l.parse()).map_err(|_| "bad limit")?;
+    let d = t.distinct(col, limit).map_err(|e| e.to_string())?;
+    println!("{}", serde_json::to_string(&d).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match (args.first().map(String::as_str), args.len()) {
         (Some("import"), n) if n >= 3 => import(&args[1..]),
         (Some("rows"), 4) => rows(&args[1..]),
+        (Some("sort"), 3) => sort(&args[1..]),
+        (Some("filter"), 3) => filter(&args[1..]),
+        (Some("distinct"), 3 | 4) => distinct(&args[1..]),
         (Some("--version"), _) => {
             println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             Ok(())

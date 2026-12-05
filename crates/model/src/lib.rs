@@ -5,6 +5,7 @@
 //! CSV opening in the desktop app. The rest of the model arrives in M2.
 
 pub mod colstore;
+pub mod colview;
 
 /// The crate's version, as built.
 #[must_use]

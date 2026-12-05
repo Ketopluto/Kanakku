@@ -4,7 +4,8 @@
  *     reusing the stored table when the same file is imported again unchanged;
  *   - reads, the status bar, column names/formats/widths/styles run natively.
  * Tables imported earlier by the JavaScript engine keep working through it (routed by table id: native ids
- * start with "n-"). Operations the native engine doesn't have yet (sort, filter, find, export, editing) say
+ * start with "n-"). Sorting and filtering run natively too. Operations the native engine doesn't have yet
+ * (find, export, editing) say
  * so plainly instead of failing or falling back silently.
  * In a browser this file does nothing. */
 (function (OX) {
@@ -25,7 +26,7 @@
   const invoke = function (cmd, args) { return TAURI.invoke(cmd, args || {}); };
   const isNativeId = function (id) { return typeof id === 'string' && id.indexOf('n-') === 0; };
   const ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#GETTING_DATA'];
-  const NOT_YET_TEXT = 'isn\'t in the new fast engine yet — sorting, filtering and find are coming next, then editing.';
+  const NOT_YET_TEXT = 'isn\'t in the new fast engine yet — find and export are coming next, then editing.';
 
   function notYet(what) {
     const e = new Error(what + ' ' + NOT_YET_TEXT);
@@ -68,9 +69,63 @@
         .then(function (a) { return { sum: a.sum, count: a.count, numCount: a.numCount, min: a.min, max: a.max }; }, function (e) { throw toError(e); });
     }
     setColumnProps(col, props) { return invoke('native_set_column_props', { id: this.id, col: col, props: props || {} }).catch(function (e) { throw toError(e); }); }
-    sort() { return Promise.reject(notYet('Sorting')); }
-    filter() { return Promise.reject(notYet('Filtering')); }
-    distinct() { return Promise.reject(notYet('Filtering')); }
+    /** Runs a native background job (sort/filter), reporting progress and honouring the abort signal. */
+    _job(startCmd, args, opts) {
+      opts = opts || {};
+      return invoke(startCmd, args).then(function (job) {
+        return new Promise(function (resolve, reject) {
+          if (opts.signal) opts.signal.addEventListener('abort', function () { invoke('native_import_cancel', { job: job }); });
+          (function poll() {
+            invoke('native_import_poll', { job: job }).then(function (st) {
+              if (st.done) {
+                if (!st.error) { resolve(st.info); return; }
+                const e = new Error(st.error);
+                if (/cancel/i.test(st.error)) e.name = 'AbortError';
+                reject(e);
+                return;
+              }
+              if (opts.onProgress && st.total) opts.onProgress({ phase: opts.phase, done: st.bytes, total: st.total });
+              setTimeout(poll, 80);
+            }, function (e) { reject(toError(e)); });
+          })();
+        });
+      }, function (e) { throw toError(e); });
+    }
+    sort(keys, opts) {
+      const k = (keys || []).map(function (x) { return { col: x.col, asc: x.asc !== false }; });
+      return this._job('native_sort_start', { id: this.id, keys: k }, Object.assign({ phase: 'sort' }, opts));
+    }
+    /** Filters by displayed text: numbers in non-General columns are formatted here, as the grid shows them. */
+    async filter(filters, opts) {
+      const f = filters && Object.keys(filters).length ? filters : null;
+      let needs;
+      try { needs = await invoke('native_filter_needs', { id: this.id, filters: f }); } catch (e) { throw toError(e); }
+      let displays = null;
+      const cols = Object.keys(needs || {});
+      if (cols.length) {
+        const info = await this.info();
+        displays = {};
+        cols.forEach(function (c) { const nf = info.cols[c].nf; displays[c] = needs[c].map(function (v) { return [v, OX.NumFmt.format(v, nf).text]; }); });
+      }
+      return this._job('native_filter_start', { id: this.id, filters: f, displays: displays }, Object.assign({ phase: 'filter' }, opts));
+    }
+    /** Values for the filter menu: {values: [{display, count}], truncated}. */
+    async distinct(col, limit) {
+      let r;
+      try { r = await invoke('native_distinct', { id: this.id, col: col, limit: limit === undefined ? 10000 : limit }); } catch (e) { throw toError(e); }
+      if (!r.values.some(function (v) { return v.display === null; })) {
+        return { values: r.values.map(function (v) { return { display: v.display, count: v.count }; }), truncated: r.truncated };
+      }
+      // numbers in a column with a number format: format them and merge equal texts
+      const nf = (await this.info()).cols[col].nf;
+      const out = [], seen = new Map();
+      r.values.forEach(function (v) {
+        const d = v.display !== null ? v.display : OX.NumFmt.format(v.num, nf).text;
+        const key = d.toLowerCase(), e = seen.get(key);
+        if (e) e.count += v.count; else { const n = { display: d, count: v.count }; seen.set(key, n); out.push(n); }
+      });
+      return { values: out, truncated: r.truncated };
+    }
     find() { return Promise.reject(notYet('Find')); }
     replaceAll() { return Promise.reject(notYet('Replace')); }
     exportCSV() { return Promise.reject(notYet('CSV export')); }
@@ -232,8 +287,7 @@
 
   // ----- operations the native engine doesn't have yet: say so, never fail silently -----
   const NOT_YET_CMDS = {
-    sortAsc: 'Sorting', sortDesc: 'Sorting', customSort: 'Sorting', filter: 'Filtering', clearFilter: 'Filtering',
-    reapplyFilter: 'Filtering', find: 'Find', replace: 'Replace', exportCsv: 'CSV export', insertRows: 'Inserting rows',
+    find: 'Find', replace: 'Replace', exportCsv: 'CSV export', insertRows: 'Inserting rows',
     deleteRows: 'Deleting rows', insertCols: 'Adding columns', deleteCols: 'Deleting columns', clearContents: 'Editing',
     undo: 'Undo', redo: 'Redo'
   };
@@ -254,7 +308,6 @@
   };
   wrap('paste', 'Pasting');
   wrap('clear', 'Editing');
-  wrap('filterMenu', 'Filtering');
   wrap('exportCSV', 'CSV export');
   wrap('find', 'Find');
 })(globalThis.OX = globalThis.OX || {});

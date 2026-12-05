@@ -1,0 +1,17 @@
+[
+ {"sort": [{"col": 1, "asc": true}]},
+ {"sort": [{"col": 0, "asc": false}]},
+ {"distinct": 0},
+ {"filter": {"0": {"values": {"pick": 0, "n": 6, "plus": [""]}}}},
+ {"sort": [{"col": 2, "asc": true}, {"col": 5, "asc": false}]},
+ {"distinct": 4},
+ {"filter": {"0": {"values": {"pick": 0, "n": 6, "plus": [""]}}, "4": {"cond": {"op": "contains", "v": "r"}}}},
+ {"filter": {"1": {"cond": {"op": "gt", "v": "0"}}}},
+ {"sort": [{"col": 3, "asc": true}, {"col": 1, "asc": true}, {"col": 0, "asc": false}, {"col": 5, "asc": true}]},
+ {"filter": {"1": {"cond": {"op": "ne", "v": "*1*"}}, "5": {"values": {"pick": 5, "n": 10, "skip": 3}}}},
+ {"filter": {"2": {"cond": {"op": "begins", "v": "q"}}, "0": {"cond": {"op": "le", "v": "abc"}}}},
+ {"filter": {"4": {"cond": {"op": "eq", "v": "TRUE"}}}},
+ {"filter": {"1": {"cond": {"op": "eq", "v": "0.3"}}}},
+ {"filter": null},
+ {"sort": [{"col": 5, "asc": true}]}
+]

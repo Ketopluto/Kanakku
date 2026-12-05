@@ -7,7 +7,7 @@
 // Tauri command signatures take State/AppHandle/String by value; row0/row1 and col0/col1 pair naturally.
 #![allow(clippy::needless_pass_by_value, clippy::similar_names)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use model::colstore::{Table, TableMeta, T_NUM};
+use model::colview::{Control, SortKey};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
 
@@ -90,9 +91,14 @@ fn info_json(id: &str, m: &TableMeta, dir: &Path) -> Value {
         .iter()
         .map(|c| json!({ "name": c.name, "kind": c.kind(), "nf": c.nf, "width": c.width, "formula": null, "style": c.style }))
         .collect();
+    // filters are keyed by column index, as the UI's info.filters is
+    let filters = m
+        .filters
+        .as_ref()
+        .map(|f| f.iter().map(|(k, v)| (k.to_string(), v.clone())).collect::<serde_json::Map<_, _>>());
     json!({
-        "id": id, "name": m.name, "rows": m.rows, "totalRows": m.rows, "cols": cols,
-        "sort": null, "filters": null, "backend": "native", "bytes": bytes,
+        "id": id, "name": m.name, "rows": m.view_rows.unwrap_or(m.rows), "totalRows": m.rows, "cols": cols,
+        "sort": m.sort, "filters": filters, "backend": "native", "bytes": bytes,
         "source": m.source.as_ref().map(|s| s.path.clone()),
     })
 }
@@ -254,7 +260,108 @@ pub fn native_import_poll(engine: State<'_, Engine>, job: u64) -> Res<Value> {
     Ok(v)
 }
 
-/// Asks a running import to stop.
+/// Runs `work` on a background thread as a job (progress via `done`/`total`, result info when finished).
+fn spawn_job(engine: &Engine, work: impl FnOnce(&Job) -> Result<Value, String> + Send + 'static) -> Res<u64> {
+    let job = Arc::new(Job::default());
+    *job.started.lock().map_err(err)? = Some(Instant::now());
+    let jid = engine.next_job.fetch_add(1, Ordering::Relaxed) + 1;
+    engine.jobs.lock().map_err(err)?.insert(jid, Arc::clone(&job));
+    std::thread::spawn(move || {
+        let r = work(&job);
+        let r = match r {
+            Err(_) if job.cancel.load(Ordering::Relaxed) => Err("cancelled".into()),
+            other => other,
+        };
+        if let Ok(mut res) = job.result.lock() {
+            *res = Some(r);
+        }
+    });
+    Ok(jid)
+}
+
+/// Starts sorting a table: `keys` is `[{col, asc}]`. Poll with `native_import_poll`.
+#[tauri::command]
+pub fn native_sort_start(app: AppHandle, engine: State<'_, Engine>, id: String, keys: Vec<SortKey>) -> Res<u64> {
+    let t = engine.table(&app, &id)?;
+    let dir = engine.root(&app)?.join(&id);
+    spawn_job(&engine, move |job| {
+        let t0 = Instant::now();
+        let mut t = t.write().map_err(err)?;
+        let progress = |d: u64, n: u64| {
+            job.bytes.store(d, Ordering::Relaxed);
+            job.total.store(n, Ordering::Relaxed);
+        };
+        t.sort(&keys, &Control { progress: &progress, cancel: &job.cancel }).map_err(err)?;
+        println!("[engine] sorted {} rows by {keys:?} in {:.2} s", t.meta.rows, t0.elapsed().as_secs_f64());
+        Ok(info_json(&id, &t.meta, &dir))
+    })
+}
+
+/// What a filter needs from the UI: for columns with a non-General number format, the distinct numbers whose
+/// displayed text the filter compares (`{col: [numbers]}`; empty when nothing is needed).
+#[tauri::command]
+pub async fn native_filter_needs(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    id: String,
+    filters: Option<BTreeMap<usize, Value>>,
+) -> Res<BTreeMap<usize, Vec<f64>>> {
+    let Some(filters) = filters else { return Ok(BTreeMap::new()) };
+    let t = engine.table(&app, &id)?;
+    let t = t.read().map_err(err)?;
+    t.filter_display_needs(&filters, 2_000_000).map_err(err)
+}
+
+/// Starts filtering a table (`filters`: column index -> filter, or null to clear). `displays` gives, per
+/// column, `[[number, text], ...]` as asked for by `native_filter_needs`. Poll with `native_import_poll`.
+#[tauri::command]
+pub fn native_filter_start(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    id: String,
+    filters: Option<BTreeMap<usize, Value>>,
+    displays: Option<HashMap<usize, Vec<(f64, String)>>>,
+) -> Res<u64> {
+    let t = engine.table(&app, &id)?;
+    let dir = engine.root(&app)?.join(&id);
+    let displays: HashMap<usize, HashMap<u64, String>> = displays
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(c, pairs)| (c, pairs.into_iter().map(|(v, s)| (v.to_bits(), s)).collect()))
+        .collect();
+    spawn_job(&engine, move |job| {
+        let t0 = Instant::now();
+        let mut t = t.write().map_err(err)?;
+        let progress = |d: u64, n: u64| {
+            job.bytes.store(d, Ordering::Relaxed);
+            job.total.store(n, Ordering::Relaxed);
+        };
+        t.filter(filters, &displays, &Control { progress: &progress, cancel: &job.cancel }).map_err(err)?;
+        println!(
+            "[engine] filtered to {} of {} rows in {:.2} s",
+            t.display_rows(),
+            t.meta.rows,
+            t0.elapsed().as_secs_f64()
+        );
+        Ok(info_json(&id, &t.meta, &dir))
+    })
+}
+
+/// The values of one column for the filter menu (rows passing the other columns' filters).
+#[tauri::command]
+pub async fn native_distinct(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    id: String,
+    col: usize,
+    limit: Option<usize>,
+) -> Res<model::colview::Distinct> {
+    let t = engine.table(&app, &id)?;
+    let t = t.read().map_err(err)?;
+    t.distinct(col, limit.unwrap_or(10_000)).map_err(err)
+}
+
+/// Asks a running job (import, sort or filter) to stop.
 #[tauri::command]
 pub fn native_import_cancel(engine: State<'_, Engine>, job: u64) -> Res<()> {
     if let Some(j) = engine.jobs.lock().map_err(err)?.get(&job) {

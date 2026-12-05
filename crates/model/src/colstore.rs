@@ -165,6 +165,15 @@ pub struct TableMeta {
     pub blocks: Vec<BlockMeta>,
     /// Where the data came from.
     pub source: Option<SourceInfo>,
+    /// Active sort keys (the display order is in `order.u32`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort: Option<Vec<crate::colview::SortKey>>,
+    /// Active filters by column index (the visible rows are in `view.u32`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filters: Option<std::collections::BTreeMap<usize, serde_json::Value>>,
+    /// Rows passing the filters, when filters are active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_rows: Option<u64>,
 }
 
 impl TableMeta {
@@ -486,13 +495,22 @@ pub struct Aggregate {
     pub max: Option<f64>,
 }
 
-struct DictData {
-    offsets: Vec<u32>,
-    bytes: Vec<u8>,
+pub(crate) struct DictData {
+    pub(crate) offsets: Vec<u32>,
+    pub(crate) bytes: Vec<u8>,
 }
 
 impl DictData {
-    fn get(&self, i: u64) -> String {
+    pub(crate) fn len(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+    pub(crate) fn bytes_of(&self, i: usize) -> &[u8] {
+        match (self.offsets.get(i), self.offsets.get(i + 1)) {
+            (Some(&a), Some(&b)) => &self.bytes[a as usize..b as usize],
+            _ => &[],
+        }
+    }
+    pub(crate) fn get(&self, i: u64) -> String {
         let i = usize::try_from(i).unwrap_or(usize::MAX);
         match (self.offsets.get(i), self.offsets.get(i + 1)) {
             (Some(&a), Some(&b)) => String::from_utf8_lossy(&self.bytes[a as usize..b as usize]).into_owned(),
@@ -505,15 +523,22 @@ impl DictData {
 pub struct Table {
     /// Its metadata.
     pub meta: TableMeta,
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     /// Recently used segment files, most recent last. Bounded: a large import has hundreds of segment files,
     /// and apps started from Finder may only have 256 descriptors in all.
     handles: Mutex<Vec<(u32, Arc<File>)>>,
-    dicts: Mutex<HashMap<(usize, usize), Arc<DictData>>>,
+    /// Block dictionaries by (block, column), with their total size; cleared when it passes [`DICT_CACHE_BYTES`].
+    dicts: Mutex<(DictCache, usize)>,
 }
 
+/// Cached block dictionaries by (block, column).
+type DictCache = HashMap<(usize, usize), Arc<DictData>>;
+
+/// Bytes of block dictionaries a [`Table`] keeps cached.
+pub const DICT_CACHE_BYTES: usize = 128 << 20;
+
 /// Reads exactly `buf.len()` bytes at `off`.
-fn read_at(f: &File, buf: &mut [u8], off: u64) -> io::Result<()> {
+pub(crate) fn read_at(f: &File, buf: &mut [u8], off: u64) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::FileExt;
@@ -534,18 +559,18 @@ fn read_at(f: &File, buf: &mut [u8], off: u64) -> io::Result<()> {
     }
 }
 
-fn u32_at(b: &[u8], i: usize) -> u32 {
+pub(crate) fn u32_at(b: &[u8], i: usize) -> u32 {
     u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
 }
 
-fn uint_at(b: &[u8], i: usize, w: u8) -> u64 {
+pub(crate) fn uint_at(b: &[u8], i: usize, w: u8) -> u64 {
     let mut x = [0u8; 8];
     let w = usize::from(w);
     x[..w].copy_from_slice(&b[i * w..i * w + w]);
     u64::from_le_bytes(x)
 }
 
-fn f64_at(b: &[u8], i: usize) -> u64 {
+pub(crate) fn f64_at(b: &[u8], i: usize) -> u64 {
     let mut x = [0u8; 8];
     x.copy_from_slice(&b[i * 8..i * 8 + 8]);
     u64::from_le_bytes(x)
@@ -558,11 +583,16 @@ impl Table {
     /// I/O errors, or a malformed `table.json`.
     pub fn open(dir: &Path) -> io::Result<Self> {
         let meta = TableMeta::load(dir)?;
-        Ok(Self { meta, dir: dir.to_path_buf(), handles: Mutex::new(Vec::new()), dicts: Mutex::new(HashMap::new()) })
+        Ok(Self {
+            meta,
+            dir: dir.to_path_buf(),
+            handles: Mutex::new(Vec::new()),
+            dicts: Mutex::new((HashMap::new(), 0)),
+        })
     }
 
     /// Segment file `n`, from the bounded handle cache.
-    fn file(&self, n: u32) -> io::Result<Arc<File>> {
+    pub(crate) fn file(&self, n: u32) -> io::Result<Arc<File>> {
         let mut hs = self.handles.lock().map_err(|_| io::Error::other("lock"))?;
         if let Some(i) = hs.iter().position(|(k, _)| *k == n) {
             let h = hs.remove(i);
@@ -580,8 +610,13 @@ impl Table {
         Ok(f)
     }
 
-    fn dict(&self, bi: usize, ci: usize, f: &File, off: u64) -> io::Result<Arc<DictData>> {
-        if let Some(d) = self.dicts.lock().map_err(|_| io::Error::other("lock"))?.get(&(bi, ci)) {
+    /// The dictionary of (block, column) if it is cached.
+    pub(crate) fn cached_dict(&self, bi: usize, ci: usize) -> Option<Arc<DictData>> {
+        self.dicts.lock().ok()?.0.get(&(bi, ci)).cloned()
+    }
+
+    pub(crate) fn dict(&self, bi: usize, ci: usize, f: &File, off: u64) -> io::Result<Arc<DictData>> {
+        if let Some(d) = self.dicts.lock().map_err(|_| io::Error::other("lock"))?.0.get(&(bi, ci)) {
             return Ok(Arc::clone(d));
         }
         let mut n = [0u8; 4];
@@ -592,20 +627,24 @@ impl Table {
         let offsets: Vec<u32> = (0..=count).map(|i| u32_at(&ob, i * 4)).collect();
         let mut bytes = vec![0u8; offsets[count] as usize];
         read_at(f, &mut bytes, off + 4 + ob.len() as u64)?;
+        let size = bytes.len() + offsets.len() * 4;
         let d = Arc::new(DictData { offsets, bytes });
         let mut cache = self.dicts.lock().map_err(|_| io::Error::other("lock"))?;
-        if cache.len() >= 512 {
-            cache.clear();
+        if cache.1 + size > DICT_CACHE_BYTES {
+            cache.0.clear();
+            cache.1 = 0;
         }
-        cache.insert((bi, ci), Arc::clone(&d));
+        cache.0.insert((bi, ci), Arc::clone(&d));
+        cache.1 += size;
         Ok(d)
     }
 
-    /// Reads up to `count` rows from `row0`, columns `col0..=col1`, clamped to the table.
+    /// Reads up to `count` physical rows from `row0`, columns `col0..=col1`, clamped to the table (stored
+    /// order, ignoring any sort or filter).
     ///
     /// # Errors
     /// I/O errors from the segment files.
-    pub fn get_rows(&self, row0: u64, count: usize, col0: usize, col1: usize) -> io::Result<RowsPayload> {
+    pub fn get_rows_physical(&self, row0: u64, count: usize, col0: usize, col1: usize) -> io::Result<RowsPayload> {
         let total = self.meta.rows;
         let ncols = self.meta.cols.len();
         let row0 = row0.min(total);
@@ -641,7 +680,7 @@ impl Table {
     ///
     /// # Errors
     /// I/O errors from the segment files.
-    pub fn aggregate(&self, col: usize, row0: u64, row1: u64) -> io::Result<Aggregate> {
+    pub fn aggregate_physical(&self, col: usize, row0: u64, row1: u64) -> io::Result<Aggregate> {
         let mut acc = Aggregate::default();
         let (mut sum, mut comp) = (0f64, 0f64);
         let (mut mn, mut mx) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -727,7 +766,7 @@ impl Table {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn read_segment(
+    pub(crate) fn read_segment(
         &self,
         bi: usize,
         ci: usize,
@@ -853,6 +892,7 @@ mod tests {
             cols: (0..6).map(|i| ColumnMeta { name: format!("c{i}"), ..ColumnMeta::default() }).collect(),
             blocks: vec![b],
             source: None,
+            ..TableMeta::default()
         };
         meta.save(&dir).unwrap();
         let t = Table::open(&dir).unwrap();
@@ -908,6 +948,7 @@ mod tests {
             cols: vec![ColumnMeta { name: "n".into(), ..ColumnMeta::default() }],
             blocks,
             source: None,
+            ..TableMeta::default()
         };
         meta.save(&dir).unwrap();
         let t = Table::open(&dir).unwrap();

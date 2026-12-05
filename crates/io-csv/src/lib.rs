@@ -763,6 +763,7 @@ fn assemble(
             size: md.len(),
             mtime_ns,
         }),
+        ..TableMeta::default()
     }
 }
 

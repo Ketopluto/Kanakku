@@ -1,0 +1,1222 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Sorting, filtering and per-column summaries of a [`Table`], with the semantics of the v0 data-table engine
+//! (legacy/js/big/worker.js), so a table behaves the same whichever engine opened it.
+//!
+//! - **Display order.** A sort writes `order.u32`: for each display position, the physical row shown there.
+//!   Filters write `view.u32`: the physical rows that pass, in display order, plus one bitset file per
+//!   filtered column (`fbits-<col>.bits`) so a later sort can rebuild the view without re-evaluating filters,
+//!   and the filter menu can list values "passing the other filters". [`Table::get_rows`] reads through them.
+//! - **Sort order** (stable, multi-key): numbers < text (case-insensitive) < FALSE < TRUE < errors, blanks last
+//!   in either direction; descending reverses everything but blanks. Ties keep the current display order.
+//!   Text compares lower-cased by Unicode code point (v0 compares the first bytes as UTF-8 and the rest as
+//!   UTF-16, which differs only between characters above U+FFFF and U+E000–U+FFFF).
+//! - **Filters** compare displayed text (lower-cased), or numbers to within 15 significant digits. Columns in
+//!   General format are displayed natively ([`numfmt::jsnum::display_general`]); for other formats the caller
+//!   supplies the display text of each distinct number ([`Table::filter_display_needs`]).
+
+// Byte- and row-level loops use short names (i, n, p, b, k) as in the v0 source.
+#![allow(clippy::many_single_char_names, clippy::similar_names, clippy::items_after_statements, clippy::too_many_lines)]
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+
+use numfmt::jsnum::{display_general, js_string, num_eq};
+use rayon::prelude::*;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+use crate::colstore::{
+    f64_at, read_at, uint_at, Aggregate, ColPayload, DictData, RowsPayload, Table, BLANK_F64, T_BLANK, T_BOOL, T_ERR,
+    T_NUM, T_TEXT,
+};
+
+/// Error values, by the index stored in error cells.
+pub const ERRORS: [&str; 10] =
+    ["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#SPILL!", "#CALC!", "#GETTING_DATA"];
+
+/// One sort key.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SortKey {
+    /// Column index.
+    pub col: usize,
+    /// Ascending (A to Z, smallest to largest).
+    #[serde(default = "yes")]
+    pub asc: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Progress reporting and cancellation for long operations.
+pub struct Control<'a> {
+    /// Called with (done, total) work units.
+    pub progress: &'a (dyn Fn(u64, u64) + Sync),
+    /// Set to stop; the operation then fails with `Interrupted` and leaves the table unchanged.
+    pub cancel: &'a AtomicBool,
+}
+
+impl Control<'_> {
+    fn check(&self) -> io::Result<()> {
+        if self.cancel.load(Ordering::Relaxed) {
+            Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// One column of one block, decoded.
+pub(crate) struct BlockCol {
+    pub(crate) tags: Vec<u8>,
+    /// Numbers; 0/1 for booleans; the error index for errors.
+    pub(crate) nums: Vec<f64>,
+    /// Dictionary index for text cells.
+    pub(crate) idx: Vec<u32>,
+    pub(crate) dict: Option<Arc<DictData>>,
+}
+
+/// A value in a column summary ([`Table::distinct`]).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct DistinctValue {
+    /// Displayed text; `None` for a number in a column with a non-General format (the caller formats `num`).
+    pub display: Option<String>,
+    /// The number, for number entries.
+    pub num: Option<f64>,
+    /// Rows with this value.
+    pub count: u64,
+}
+
+/// Result of [`Table::distinct`].
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Distinct {
+    /// Values in filter-menu order: numbers, text, booleans, errors, then blank.
+    pub values: Vec<DistinctValue>,
+    /// More distinct values exist than were listed.
+    pub truncated: bool,
+}
+
+/// The text of an error cell (its stored index), `#VALUE!` if unknown.
+fn error_name(v: f64) -> &'static str {
+    // error indexes are small non-negative integers
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let i = v as usize;
+    ERRORS.get(i).copied().unwrap_or("#VALUE!")
+}
+
+fn bad(msg: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, msg.into())
+}
+
+fn to_usize(x: u64) -> usize {
+    usize::try_from(x).unwrap_or(usize::MAX)
+}
+
+/// Sort key bits of a number: unsigned order equals numeric order (-0 sorts as 0).
+fn num_bits(v: f64) -> u64 {
+    let b = if v == 0.0 { 0 } else { v.to_bits() };
+    if b >> 63 == 1 {
+        !b
+    } else {
+        b | (1 << 63)
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Files
+
+fn write_u32s(dir: &Path, name: &str, v: &[u32]) -> io::Result<()> {
+    let tmp = dir.join(format!("{name}.tmp"));
+    {
+        let mut w = io::BufWriter::with_capacity(1 << 20, File::create(&tmp)?);
+        for chunk in v.chunks(1 << 16) {
+            let mut b = Vec::with_capacity(chunk.len() * 4);
+            for x in chunk {
+                b.extend_from_slice(&x.to_le_bytes());
+            }
+            w.write_all(&b)?;
+        }
+        w.flush()?;
+        w.get_ref().sync_data()?;
+    }
+    fs::rename(tmp, dir.join(name))
+}
+
+fn write_bits(dir: &Path, name: &str, bits: &[u64]) -> io::Result<()> {
+    let tmp = dir.join(format!("{name}.tmp"));
+    let mut b = Vec::with_capacity(bits.len() * 8);
+    for x in bits {
+        b.extend_from_slice(&x.to_le_bytes());
+    }
+    fs::write(&tmp, b)?;
+    fs::rename(tmp, dir.join(name))
+}
+
+fn read_bits(dir: &Path, name: &str) -> io::Result<Vec<u64>> {
+    let b = fs::read(dir.join(name))?;
+    Ok(b.chunks_exact(8).map(|c| u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])).collect())
+}
+
+fn bit(bits: &[u64], p: usize) -> bool {
+    bits[p >> 6] >> (p & 63) & 1 == 1
+}
+
+fn fbits_name(col: usize) -> String {
+    format!("fbits-{col}.bits")
+}
+
+// ------------------------------------------------------------------------------------------------
+// Filters
+
+/// A parsed column filter (v0 `buildPredicate`).
+struct Pred {
+    values: Option<HashSet<String>>,
+    cond: Option<Cond>,
+}
+
+struct Cond {
+    op: String,
+    numeric: bool,
+    nv: f64,
+    sv: String,
+    wild: Option<Regex>,
+}
+
+/// ECMAScript `/^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/` (v0 `isNumericString`).
+fn is_numeric_string(s: &str) -> bool {
+    let t = numfmt::input::js_trim(s);
+    let b = t.as_bytes();
+    let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+    let int0 = i;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    let int_digits = i - int0;
+    let mut frac_digits = 0;
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        let f0 = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        frac_digits = i - f0;
+    }
+    if int_digits == 0 && frac_digits == 0 {
+        return false;
+    }
+    if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+        i += 1;
+        if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+            i += 1;
+        }
+        let e0 = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == e0 {
+            return false;
+        }
+    }
+    i == b.len()
+}
+
+/// v0 `FH.wildcardToRegex`: `*` and `?` with `~` escapes, whole text, case-insensitive.
+fn wildcard_regex(pat: &str) -> Option<Regex> {
+    let cs: Vec<char> = pat.chars().collect();
+    let mut re = String::from("(?is)^");
+    let mut i = 0;
+    while i < cs.len() {
+        let ch = cs[i];
+        if ch == '~' && i + 1 < cs.len() && matches!(cs[i + 1], '*' | '?' | '~') {
+            re.push_str(&regex::escape(&cs[i + 1].to_string()));
+            i += 2;
+            continue;
+        }
+        match ch {
+            '*' => re.push_str(".*"),
+            '?' => re.push('.'),
+            _ => re.push_str(&regex::escape(&ch.to_string())),
+        }
+        i += 1;
+    }
+    re.push('$');
+    Regex::new(&re).ok()
+}
+
+/// v0 `FH.hasWildcard`: a `*` or `?` not escaped with `~`.
+fn has_wildcard(s: &str) -> bool {
+    let cs: Vec<char> = s.chars().collect();
+    cs.iter().enumerate().any(|(i, &c)| (c == '*' || c == '?') && (i == 0 || cs[i - 1] != '~'))
+}
+
+impl Pred {
+    fn parse(f: &serde_json::Value) -> io::Result<Self> {
+        let values = match f.get("values") {
+            Some(serde_json::Value::Array(a)) => Some(
+                a.iter()
+                    .map(|v| match v {
+                        serde_json::Value::Null => String::new(),
+                        serde_json::Value::String(s) => s.to_lowercase(),
+                        other => other.to_string().to_lowercase(),
+                    })
+                    .collect(),
+            ),
+            None | Some(serde_json::Value::Null) => None,
+            Some(_) => return Err(bad("filter values must be a list")),
+        };
+        let cond = match f.get("cond") {
+            Some(c) if c.get("op").and_then(|o| o.as_str()).is_some_and(|o| !o.is_empty()) => {
+                let op = c["op"].as_str().unwrap_or_default().to_string();
+                let raw = c.get("v").cloned().unwrap_or(serde_json::Value::Null);
+                let (num_like, nv) = match &raw {
+                    serde_json::Value::Number(n) => (true, n.as_f64().unwrap_or(0.0)),
+                    serde_json::Value::String(s) if is_numeric_string(s) => {
+                        (true, numfmt::input::js_trim(s).parse::<f64>().unwrap_or(0.0))
+                    }
+                    _ => (false, 0.0),
+                };
+                let numeric = num_like && matches!(op.as_str(), "gt" | "lt" | "ge" | "le" | "eq" | "ne");
+                let sv = match &raw {
+                    serde_json::Value::Null => String::new(),
+                    serde_json::Value::String(s) => s.to_lowercase(),
+                    serde_json::Value::Number(n) => js_string(n.as_f64().unwrap_or(0.0)).to_lowercase(),
+                    other => other.to_string().to_lowercase(),
+                };
+                let wild = if (op == "eq" || op == "ne") && has_wildcard(&sv) { wildcard_regex(&sv) } else { None };
+                Some(Cond { op, numeric, nv: if numeric { nv } else { 0.0 }, sv, wild })
+            }
+            _ => None,
+        };
+        Ok(Self { values, cond })
+    }
+
+    /// Whether number cells need their displayed text to be judged.
+    fn needs_number_display(&self) -> bool {
+        self.values.is_some() || self.cond.as_ref().is_some_and(|c| !c.numeric)
+    }
+
+    /// v0 `cond(tag, v)`; `disp` is the lower-cased displayed text (computed only when needed).
+    fn cond_ok(&self, tag: u8, v: f64, disp: &mut dyn FnMut() -> String) -> bool {
+        let Some(c) = &self.cond else { return true };
+        let op = c.op.as_str();
+        if tag == T_BLANK {
+            return op == "ne" || op == "notContains" || (op == "eq" && c.sv.is_empty());
+        }
+        if c.numeric && tag == T_NUM {
+            return match op {
+                "gt" => v > c.nv && !num_eq(v, c.nv),
+                "lt" => v < c.nv && !num_eq(v, c.nv),
+                "ge" => v >= c.nv || num_eq(v, c.nv),
+                "le" => v <= c.nv || num_eq(v, c.nv),
+                "eq" => num_eq(v, c.nv),
+                "ne" => !num_eq(v, c.nv),
+                _ => false,
+            };
+        }
+        let t = disp();
+        match op {
+            "eq" => c.wild.as_ref().map_or(t == c.sv, |w| w.is_match(&t)),
+            "ne" => c.wild.as_ref().map_or(t != c.sv, |w| !w.is_match(&t)),
+            "contains" => t.contains(&c.sv),
+            "notContains" => !t.contains(&c.sv),
+            "begins" => t.starts_with(&c.sv),
+            "ends" => t.ends_with(&c.sv),
+            "gt" => !c.numeric && tag == T_TEXT && t > c.sv,
+            "lt" => !c.numeric && tag == T_TEXT && t < c.sv,
+            "ge" => !c.numeric && tag == T_TEXT && t >= c.sv,
+            "le" => !c.numeric && tag == T_TEXT && t <= c.sv,
+            _ => false,
+        }
+    }
+
+    /// The whole predicate for one cell; `disp` gives the lower-cased displayed text.
+    fn test(&self, tag: u8, v: f64, disp: &mut dyn FnMut() -> String) -> bool {
+        if let Some(vals) = &self.values {
+            let d = if tag == T_BLANK { String::new() } else { disp() };
+            if !vals.contains(&d) {
+                return false;
+            }
+        }
+        self.cond_ok(tag, v, disp)
+    }
+}
+
+/// How numbers of one column are displayed: General natively, otherwise from a caller-supplied map.
+enum NumDisplay<'a> {
+    General,
+    Map(&'a HashMap<u64, String>),
+    /// Not needed by the filter.
+    Unused,
+}
+
+impl NumDisplay<'_> {
+    fn text(&self, v: f64) -> io::Result<String> {
+        match self {
+            Self::General | Self::Unused => Ok(display_general(v)),
+            Self::Map(m) => m
+                .get(&v.to_bits())
+                .cloned()
+                .ok_or_else(|| bad("a displayed value needed by the filter was not supplied")),
+        }
+    }
+}
+
+fn is_general(nf: Option<&str>) -> bool {
+    nf.is_none_or(|f| f.is_empty() || f == "General")
+}
+
+// ------------------------------------------------------------------------------------------------
+
+impl Table {
+    /// Decodes one column of one block.
+    pub(crate) fn decode_block(&self, bi: usize, col: usize) -> io::Result<BlockCol> {
+        let b = &self.meta.blocks[bi];
+        let n = b.rows as usize;
+        let mut out = BlockCol { tags: vec![T_BLANK; n], nums: vec![0.0; n], idx: Vec::new(), dict: None };
+        let Some(seg) = b.cols.get(col) else { return Ok(out) };
+        if seg.k == 0 {
+            return Ok(out);
+        }
+        let f = self.file(b.file)?;
+        match seg.k {
+            1 => {
+                let mut buf = vec![0u8; n * 8];
+                read_at(&f, &mut buf, seg.o)?;
+                for i in 0..n {
+                    let bits = f64_at(&buf, i);
+                    if bits != BLANK_F64 {
+                        out.tags[i] = T_NUM;
+                        out.nums[i] = f64::from_bits(bits);
+                    }
+                }
+            }
+            2 => {
+                let w = usize::from(seg.w);
+                let blank = (1u64 << (8 * u32::from(seg.w))) - 1;
+                let mut buf = vec![0u8; n * w];
+                read_at(&f, &mut buf, seg.o)?;
+                for i in 0..n {
+                    let x = uint_at(&buf, i, seg.w);
+                    if x != blank {
+                        out.tags[i] = T_NUM;
+                        #[allow(clippy::cast_precision_loss, clippy::cast_possible_wrap)]
+                        let v = seg.base.wrapping_add(x as i64) as f64;
+                        out.nums[i] = v;
+                    }
+                }
+            }
+            3 => {
+                let w = usize::from(seg.w);
+                let mut buf = vec![0u8; n * w];
+                read_at(&f, &mut buf, seg.o)?;
+                out.idx = vec![0; n];
+                for i in 0..n {
+                    let x = uint_at(&buf, i, seg.w);
+                    if x != 0 {
+                        out.tags[i] = T_TEXT;
+                        out.idx[i] = u32::try_from(x - 1).unwrap_or(0);
+                    }
+                }
+                out.dict = Some(self.dict(bi, col, &f, seg.d)?);
+            }
+            4 => {
+                read_at(&f, &mut out.tags, seg.o)?;
+                let mut vals = vec![0u8; n * 8];
+                read_at(&f, &mut vals, seg.o + n as u64)?;
+                out.idx = vec![0; n];
+                for i in 0..n {
+                    let x = f64_at(&vals, i);
+                    match out.tags[i] {
+                        T_NUM => out.nums[i] = f64::from_bits(x),
+                        T_TEXT => out.idx[i] = u32::try_from(x).unwrap_or(0),
+                        #[allow(clippy::cast_precision_loss)]
+                        T_BOOL | T_ERR => out.nums[i] = x as f64,
+                        _ => {}
+                    }
+                }
+                if seg.d != 0 {
+                    out.dict = Some(self.dict(bi, col, &f, seg.d)?);
+                }
+            }
+            k => return Err(io::Error::new(io::ErrorKind::InvalidData, format!("unknown segment encoding {k}"))),
+        }
+        Ok(out)
+    }
+
+    /// Rows currently displayed (after filters).
+    pub fn display_rows(&self) -> u64 {
+        self.meta.view_rows.unwrap_or(self.meta.rows)
+    }
+
+    fn has_order(&self) -> bool {
+        self.meta.sort.is_some()
+    }
+
+    fn read_u32s(&self, name: &str, start: u64, count: usize) -> io::Result<Vec<u32>> {
+        let f = File::open(self.dir.join(name))?;
+        let mut buf = vec![0u8; count * 4];
+        read_at(&f, &mut buf, start * 4)?;
+        Ok(buf.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
+    }
+
+    /// Physical rows shown at display rows `row0..row0+count`, or `None` when display order is the stored
+    /// order (no sort or filter).
+    ///
+    /// # Errors
+    /// I/O errors reading the order/view files.
+    pub fn map_rows(&self, row0: u64, count: usize) -> io::Result<Option<Vec<u32>>> {
+        if self.meta.view_rows.is_some() {
+            self.read_u32s("view.u32", row0, count).map(Some)
+        } else if self.has_order() {
+            self.read_u32s("order.u32", row0, count).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Reads up to `count` displayed rows from display row `row0`, columns `col0..=col1`, clamped.
+    ///
+    /// # Errors
+    /// I/O errors from the table files.
+    pub fn get_rows(&self, row0: u64, count: usize, col0: usize, col1: usize) -> io::Result<RowsPayload> {
+        let total = self.display_rows();
+        let row0 = row0.min(total);
+        let count = count.min(to_usize(total - row0));
+        let Some(phys) = self.map_rows(row0, count)? else {
+            return self.get_rows_physical(row0, count, col0, col1);
+        };
+        let ncols = self.meta.cols.len();
+        let col1 = col1.min(ncols.saturating_sub(1));
+        let mut cols: Vec<ColPayload> =
+            (col0..=col1).map(|_| ColPayload { t: vec![T_BLANK; count], v: vec![0.0; count], s: None }).collect();
+        if count == 0 || ncols == 0 || col0 > col1 {
+            return Ok(RowsPayload { row0, count, col0, cols: if ncols == 0 { Vec::new() } else { cols } });
+        }
+        // group the requested rows by block; dense groups are read as one span, sparse ones cell by cell
+        // (text through point lookups, so a sorted screen doesn't load a dictionary per block); blocks in
+        // parallel
+        let mut by_pos: Vec<(u32, usize)> = phys.iter().copied().zip(0..).collect();
+        by_pos.sort_unstable();
+        let mut groups: Vec<(usize, std::ops::Range<usize>)> = Vec::new();
+        let mut g = 0;
+        while g < by_pos.len() {
+            let p0 = u64::from(by_pos[g].0);
+            let bi = self.meta.blocks.partition_point(|b| b.row0 + u64::from(b.rows) <= p0);
+            let bend = self.meta.blocks[bi].row0 + u64::from(self.meta.blocks[bi].rows);
+            let mut h = g;
+            while h < by_pos.len() && u64::from(by_pos[h].0) < bend {
+                h += 1;
+            }
+            groups.push((bi, g..h));
+            g = h;
+        }
+        type Cells = Vec<(usize, usize, u8, f64, Option<String>)>;
+        let parts: Vec<Cells> = groups
+            .into_par_iter()
+            .map(|(bi, range)| -> io::Result<Cells> {
+                let group = &by_pos[range];
+                let b = &self.meta.blocks[bi];
+                let first = to_usize(u64::from(group[0].0) - b.row0);
+                let last = to_usize(u64::from(group[group.len() - 1].0) - b.row0);
+                let span = last - first + 1;
+                let f = self.file(b.file)?;
+                let mut out: Cells = Vec::with_capacity(group.len() * (col1 - col0 + 1));
+                for (j, c) in (col0..=col1).enumerate() {
+                    let Some(seg) = b.cols.get(c) else { continue };
+                    if span <= 16 * group.len() {
+                        let mut tmp = ColPayload { t: vec![T_BLANK; span], v: vec![0.0; span], s: None };
+                        self.read_segment(bi, c, &f, seg, b.rows as usize, first, span, &mut tmp, 0)?;
+                        for &(p, out_i) in group {
+                            let k = to_usize(u64::from(p) - b.row0) - first;
+                            let s = tmp.s.as_ref().and_then(|s| s[k].clone());
+                            out.push((j, out_i, tmp.t[k], tmp.v[k], s));
+                        }
+                    } else {
+                        for &(p, out_i) in group {
+                            let k = to_usize(u64::from(p) - b.row0);
+                            let (t, v, s) = self.read_point(bi, c, &f, seg, b.rows as usize, k)?;
+                            out.push((j, out_i, t, v, s));
+                        }
+                    }
+                }
+                Ok(out)
+            })
+            .collect::<io::Result<_>>()?;
+        for part in parts {
+            for (j, i, t, v, s) in part {
+                let col = &mut cols[j];
+                col.t[i] = t;
+                col.v[i] = v;
+                if let Some(s) = s {
+                    col.s.get_or_insert_with(|| vec![None; count])[i] = Some(s);
+                }
+            }
+        }
+        Ok(RowsPayload { row0, count, col0, cols })
+    }
+
+    /// One cell, read with the fewest bytes: text is looked up in the block dictionary entry by entry unless
+    /// the whole dictionary is already cached.
+    fn read_point(
+        &self,
+        bi: usize,
+        c: usize,
+        f: &File,
+        seg: &crate::colstore::SegMeta,
+        block_rows: usize,
+        k: usize,
+    ) -> io::Result<(u8, f64, Option<String>)> {
+        let text_at = |ix: u64| -> io::Result<String> {
+            if let Some(d) = self.cached_dict(bi, c) {
+                return Ok(d.get(ix));
+            }
+            let mut n = [0u8; 4];
+            read_at(f, &mut n, seg.d)?;
+            let count = u64::from(u32::from_le_bytes(n));
+            if ix >= count {
+                return Ok(String::new());
+            }
+            let mut pair = [0u8; 8];
+            read_at(f, &mut pair, seg.d + 4 + ix * 4)?;
+            let a = u64::from(u32::from_le_bytes([pair[0], pair[1], pair[2], pair[3]]));
+            let z = u64::from(u32::from_le_bytes([pair[4], pair[5], pair[6], pair[7]]));
+            let mut bytes = vec![0u8; to_usize(z.saturating_sub(a))];
+            read_at(f, &mut bytes, seg.d + 4 + (count + 1) * 4 + a)?;
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        };
+        match seg.k {
+            3 => {
+                let w = usize::from(seg.w);
+                let mut b = [0u8; 8];
+                read_at(f, &mut b[..w], seg.o + (k * w) as u64)?;
+                let x = uint_at(&b, 0, seg.w);
+                if x == 0 {
+                    Ok((T_BLANK, 0.0, None))
+                } else {
+                    Ok((T_TEXT, 0.0, Some(text_at(x - 1)?)))
+                }
+            }
+            4 => {
+                let mut tag = [0u8; 1];
+                read_at(f, &mut tag, seg.o + k as u64)?;
+                let mut vb = [0u8; 8];
+                read_at(f, &mut vb, seg.o + block_rows as u64 + k as u64 * 8)?;
+                let x = u64::from_le_bytes(vb);
+                match tag[0] {
+                    T_NUM => Ok((T_NUM, f64::from_bits(x), None)),
+                    T_TEXT => Ok((T_TEXT, 0.0, Some(text_at(x)?))),
+                    #[allow(clippy::cast_precision_loss)]
+                    t @ (T_BOOL | T_ERR) => Ok((t, x as f64, None)),
+                    _ => Ok((T_BLANK, 0.0, None)),
+                }
+            }
+            _ => {
+                let mut tmp = ColPayload { t: vec![T_BLANK; 1], v: vec![0.0; 1], s: None };
+                self.read_segment(bi, c, f, seg, block_rows, k, 1, &mut tmp, 0)?;
+                Ok((tmp.t[0], tmp.v[0], None))
+            }
+        }
+    }
+
+    /// Status-bar statistics for column `col` over display rows `row0..=row1` (v0 `aggregate`: up to 200,000
+    /// rows are summed in display order, larger ranges in stored order).
+    ///
+    /// # Errors
+    /// I/O errors from the table files.
+    pub fn aggregate(&self, col: usize, row0: u64, row1: u64) -> io::Result<Aggregate> {
+        let total = self.display_rows();
+        if total == 0 || row1 < row0 || row0 >= total {
+            return Ok(Aggregate::default());
+        }
+        let row1 = row1.min(total - 1);
+        let n = to_usize(row1 - row0 + 1);
+        if self.map_rows(0, 0)?.is_none() {
+            return self.aggregate_physical(col, row0, row1);
+        }
+        let mut acc = Acc::default();
+        if n <= 200_000 {
+            for start in (0..n).step_by(10_000) {
+                let k = (n - start).min(10_000);
+                let p = self.get_rows(row0 + start as u64, k, col, col)?;
+                if let Some(c) = p.cols.first() {
+                    for i in 0..k {
+                        acc.add(c.t[i], c.v[i]);
+                    }
+                }
+            }
+        } else {
+            let phys = self.map_rows(row0, n)?.unwrap_or_default();
+            let mut bits = vec![0u64; to_usize(self.meta.rows).div_ceil(64)];
+            for p in phys {
+                bits[(p >> 6) as usize] |= 1 << (p & 63);
+            }
+            for bi in 0..self.meta.blocks.len() {
+                let b0 = to_usize(self.meta.blocks[bi].row0);
+                let bc = self.decode_block(bi, col)?;
+                for i in 0..bc.tags.len() {
+                    if bit(&bits, b0 + i) {
+                        acc.add(bc.tags[i], bc.nums[i]);
+                    }
+                }
+            }
+        }
+        Ok(acc.finish())
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // Sort
+
+    /// Dense sort rank of every physical row for one key (blanks get `u32::MAX`).
+    fn sort_ranks(&self, key: SortKey, ctl: &Control) -> io::Result<Vec<u32>> {
+        let nb = self.meta.blocks.len();
+        // pass 1: the distinct values of each class
+        struct Seen {
+            nums: Vec<u64>,
+            texts: Vec<String>,
+        }
+        let seen: Vec<Seen> = (0..nb)
+            .into_par_iter()
+            .map(|bi| -> io::Result<Seen> {
+                ctl.check()?;
+                let bc = self.decode_block(bi, key.col)?;
+                let mut s = Seen { nums: Vec::new(), texts: Vec::new() };
+                let mut used = vec![false; bc.dict.as_ref().map_or(0, |d| d.len())];
+                for i in 0..bc.tags.len() {
+                    match bc.tags[i] {
+                        T_NUM => s.nums.push(num_bits(bc.nums[i])),
+                        T_TEXT => {
+                            if let Some(u) = used.get_mut(bc.idx[i] as usize) {
+                                *u = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                s.nums.sort_unstable();
+                s.nums.dedup();
+                if let Some(d) = &bc.dict {
+                    for (k, u) in used.iter().enumerate() {
+                        if *u {
+                            s.texts.push(String::from_utf8_lossy(d.bytes_of(k)).to_lowercase());
+                        }
+                    }
+                }
+                Ok(s)
+            })
+            .collect::<io::Result<_>>()?;
+        (ctl.progress)(1, 4);
+        let mut nums: Vec<u64> = seen.iter().flat_map(|s| s.nums.iter().copied()).collect();
+        nums.par_sort_unstable();
+        nums.dedup();
+        let mut texts: Vec<String> = seen.iter().flat_map(|s| s.texts.iter().cloned()).collect();
+        texts.par_sort_unstable();
+        texts.dedup();
+        drop(seen);
+        let text_rank: HashMap<&str, u32> =
+            texts.iter().enumerate().map(|(i, t)| (t.as_str(), u32::try_from(i).unwrap_or(u32::MAX))).collect();
+        let (nn, nt) = (nums.len() as u64, texts.len() as u64);
+        // rank layout ascending: numbers, texts, FALSE, TRUE, errors; descending reverses it
+        let total = nn + nt + 3;
+        if total >= u64::from(u32::MAX) {
+            return Err(bad("too many distinct values to sort"));
+        }
+        let rank_of = |class: u8, within: u64| -> u32 {
+            let asc = match class {
+                0 => within,
+                1 => nn + within,
+                2 => nn + nt + within, // within: 0 = FALSE, 1 = TRUE
+                _ => nn + nt + 2,
+            };
+            let r = if key.asc { asc } else { total - 1 - asc };
+            u32::try_from(r).unwrap_or(u32::MAX - 1)
+        };
+        (ctl.progress)(2, 4);
+        // pass 2: rank of every row
+        let mut ranks = vec![u32::MAX; to_usize(self.meta.rows)];
+        let mut slices: Vec<(usize, &mut [u32])> = Vec::with_capacity(nb);
+        let mut rest: &mut [u32] = &mut ranks;
+        for (bi, b) in self.meta.blocks.iter().enumerate() {
+            let (a, r) = rest.split_at_mut(b.rows as usize);
+            slices.push((bi, a));
+            rest = r;
+        }
+        slices.into_par_iter().try_for_each(|(bi, out)| -> io::Result<()> {
+            ctl.check()?;
+            let bc = self.decode_block(bi, key.col)?;
+            let mut memo: Vec<u32> = vec![u32::MAX; bc.dict.as_ref().map_or(0, |d| d.len())];
+            for i in 0..out.len() {
+                out[i] = match bc.tags[i] {
+                    T_NUM => {
+                        let k = num_bits(bc.nums[i]);
+                        rank_of(0, nums.binary_search(&k).unwrap_or(0) as u64)
+                    }
+                    T_TEXT => {
+                        let ix = bc.idx[i] as usize;
+                        if memo.get(ix).copied().unwrap_or(u32::MAX) == u32::MAX {
+                            let s = bc.dict.as_ref().map(|d| String::from_utf8_lossy(d.bytes_of(ix)).to_lowercase());
+                            let w = s.and_then(|s| text_rank.get(s.as_str()).copied()).unwrap_or(0);
+                            if let Some(m) = memo.get_mut(ix) {
+                                *m = rank_of(1, u64::from(w));
+                            }
+                        }
+                        memo.get(ix).copied().unwrap_or(0)
+                    }
+                    T_BOOL => rank_of(2, u64::from(bc.nums[i] != 0.0)),
+                    T_ERR => rank_of(3, 0),
+                    _ => u32::MAX,
+                };
+            }
+            Ok(())
+        })?;
+        (ctl.progress)(3, 4);
+        Ok(ranks)
+    }
+
+    /// Sorts the table by `keys` (stable; ties keep the current display order), then re-applies the filters.
+    ///
+    /// # Errors
+    /// Bad keys, I/O errors, or `Interrupted` when cancelled (the table is then unchanged).
+    pub fn sort(&mut self, keys: &[SortKey], ctl: &Control) -> io::Result<()> {
+        let ncols = self.meta.cols.len();
+        if keys.is_empty() || keys.iter().any(|k| k.col >= ncols) {
+            return Err(bad("invalid sort keys"));
+        }
+        let n = to_usize(self.meta.rows);
+        if u32::try_from(n).is_err() {
+            return Err(bad("tables over 4 billion rows can't be sorted yet"));
+        }
+        // current display position of each physical row (over all rows, filtered or not)
+        let old_order: Option<Vec<u32>> =
+            if self.has_order() { Some(self.read_u32s("order.u32", 0, n)?) } else { None };
+        let pos_of = |p: usize| -> u32 { u32::try_from(p).unwrap_or(0) };
+        let mut inv: Option<Vec<u32>> = None;
+        if let Some(o) = &old_order {
+            let mut v = vec![0u32; n];
+            for (pos, &p) in o.iter().enumerate() {
+                v[p as usize] = pos_of(pos);
+            }
+            inv = Some(v);
+        }
+        let pos = |p: usize| -> u64 { u64::from(inv.as_ref().map_or_else(|| pos_of(p), |v| v[p])) };
+        let new_positions: Vec<u32> = match keys.len() {
+            1 => {
+                let r = self.sort_ranks(keys[0], ctl)?;
+                let mut packed: Vec<u64> = (0..n).into_par_iter().map(|p| (u64::from(r[p]) << 32) | pos(p)).collect();
+                drop(r);
+                ctl.check()?;
+                packed.par_sort_unstable();
+                packed.into_par_iter().map(|x| (x & 0xFFFF_FFFF) as u32).collect()
+            }
+            2 | 3 => {
+                let rs: Vec<Vec<u32>> = keys.iter().map(|k| self.sort_ranks(*k, ctl)).collect::<io::Result<_>>()?;
+                let mut packed: Vec<u128> = (0..n)
+                    .into_par_iter()
+                    .map(|p| {
+                        let mut x: u128 = 0;
+                        for r in &rs {
+                            x = (x << 32) | u128::from(r[p]);
+                        }
+                        if rs.len() == 2 {
+                            x <<= 32;
+                        }
+                        (x << 32) | u128::from(pos(p))
+                    })
+                    .collect();
+                drop(rs);
+                ctl.check()?;
+                packed.par_sort_unstable();
+                packed.into_par_iter().map(|x| (x & 0xFFFF_FFFF) as u32).collect()
+            }
+            _ => {
+                // physical rows, compared by every key, then by current display position
+                let rs: Vec<Vec<u32>> = keys.iter().map(|k| self.sort_ranks(*k, ctl)).collect::<io::Result<_>>()?;
+                let mut rows: Vec<u32> = (0..n).map(pos_of).collect();
+                ctl.check()?;
+                rows.par_sort_unstable_by(|&a, &b| {
+                    for r in &rs {
+                        let c = r[a as usize].cmp(&r[b as usize]);
+                        if c.is_ne() {
+                            return c;
+                        }
+                    }
+                    pos(a as usize).cmp(&pos(b as usize))
+                });
+                rows
+            }
+        };
+        // positions -> physical rows (for the packed paths the low word is the old position)
+        let order: Vec<u32> = if keys.len() <= 3 {
+            match &old_order {
+                Some(o) => new_positions.into_par_iter().map(|ps| o[ps as usize]).collect(),
+                None => new_positions,
+            }
+        } else {
+            new_positions
+        };
+        ctl.check()?;
+        write_u32s(&self.dir, "order.u32", &order)?;
+        self.meta.sort = Some(keys.to_vec());
+        self.rebuild_view(&order)?;
+        self.meta.save(&self.dir)?;
+        (ctl.progress)(4, 4);
+        Ok(())
+    }
+
+    /// Rewrites `view.u32` from the saved per-column filter bitsets and the given (or current) order.
+    fn rebuild_view(&mut self, order: &[u32]) -> io::Result<()> {
+        let Some(filters) = &self.meta.filters else {
+            let _ = fs::remove_file(self.dir.join("view.u32"));
+            self.meta.view_rows = None;
+            return Ok(());
+        };
+        let n = to_usize(self.meta.rows);
+        let mut all = vec![u64::MAX; n.div_ceil(64)];
+        for col in filters.keys() {
+            let b = read_bits(&self.dir, &fbits_name(*col))?;
+            for (a, x) in all.iter_mut().zip(b) {
+                *a &= x;
+            }
+        }
+        let view: Vec<u32> = if order.is_empty() {
+            (0..n).filter(|&p| bit(&all, p)).map(|p| u32::try_from(p).unwrap_or(0)).collect()
+        } else {
+            order.iter().copied().filter(|&p| bit(&all, p as usize)).collect()
+        };
+        write_u32s(&self.dir, "view.u32", &view)?;
+        self.meta.view_rows = Some(view.len() as u64);
+        Ok(())
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // Filter
+
+    /// For each filter that needs displayed text of numbers in a column with a non-General format, the
+    /// distinct numbers of that column (the caller formats them and passes the texts to [`Table::filter`]).
+    ///
+    /// # Errors
+    /// Malformed filters, I/O errors, or more than `cap` distinct numbers in one column.
+    pub fn filter_display_needs(
+        &self,
+        filters: &BTreeMap<usize, serde_json::Value>,
+        cap: usize,
+    ) -> io::Result<BTreeMap<usize, Vec<f64>>> {
+        let mut out = BTreeMap::new();
+        for (&col, f) in filters {
+            let Some(c) = self.meta.cols.get(col) else { return Err(bad("filter on a missing column")) };
+            if is_general(c.nf.as_deref()) || c.mask & (1 << T_NUM) == 0 || !Pred::parse(f)?.needs_number_display() {
+                continue;
+            }
+            let found = AtomicU64::new(0);
+            let parts: Vec<Vec<u64>> = (0..self.meta.blocks.len())
+                .into_par_iter()
+                .map(|bi| -> io::Result<Vec<u64>> {
+                    let bc = self.decode_block(bi, col)?;
+                    let mut v: Vec<u64> =
+                        (0..bc.tags.len()).filter(|&i| bc.tags[i] == T_NUM).map(|i| bc.nums[i].to_bits()).collect();
+                    v.sort_unstable();
+                    v.dedup();
+                    if found.fetch_add(v.len() as u64, Ordering::Relaxed) > (cap as u64) * 64 {
+                        return Err(bad("too many distinct numbers"));
+                    }
+                    Ok(v)
+                })
+                .collect::<io::Result<_>>()?;
+            let mut all: Vec<u64> = parts.into_iter().flatten().collect();
+            all.par_sort_unstable();
+            all.dedup();
+            if all.len() > cap {
+                return Err(bad(format!(
+                    "column \"{}\" has more than {cap} different numbers; filter it with a number condition instead",
+                    c.name
+                )));
+            }
+            out.insert(col, all.into_iter().map(f64::from_bits).collect());
+        }
+        Ok(out)
+    }
+
+    /// Applies `filters` (column index -> v0 filter object), replacing the current ones; `None` or an empty
+    /// map clears them. `displays` gives, per column with a non-General format, the displayed text of each
+    /// number the filter needs (keyed by the number's bits; see [`Table::filter_display_needs`]).
+    ///
+    /// # Errors
+    /// Malformed filters, missing displays, I/O errors, or `Interrupted` (the table is then unchanged).
+    pub fn filter(
+        &mut self,
+        filters: Option<BTreeMap<usize, serde_json::Value>>,
+        displays: &HashMap<usize, HashMap<u64, String>>,
+        ctl: &Control,
+    ) -> io::Result<()> {
+        let filters = filters.filter(|f| !f.is_empty());
+        let n = to_usize(self.meta.rows);
+        if let Some(fs_) = &filters {
+            let total = fs_.len() as u64;
+            for (k, (&col, f)) in fs_.iter().enumerate() {
+                ctl.check()?;
+                let c = self.meta.cols.get(col).ok_or_else(|| bad("filter on a missing column"))?;
+                let pred = Pred::parse(f)?;
+                let nd = if !pred.needs_number_display() {
+                    NumDisplay::Unused
+                } else if is_general(c.nf.as_deref()) {
+                    NumDisplay::General
+                } else {
+                    NumDisplay::Map(displays.get(&col).ok_or_else(|| bad("displayed numbers were not supplied"))?)
+                };
+                let bits = self.filter_bits(col, &pred, &nd, ctl)?;
+                write_bits(&self.dir, &fbits_name(col), &bits)?;
+                (ctl.progress)(k as u64 + 1, total + 1);
+            }
+        }
+        // drop bitsets of columns no longer filtered
+        let old: Vec<usize> = self.meta.filters.as_ref().map(|f| f.keys().copied().collect()).unwrap_or_default();
+        for col in old {
+            if filters.as_ref().is_none_or(|f| !f.contains_key(&col)) {
+                let _ = fs::remove_file(self.dir.join(fbits_name(col)));
+            }
+        }
+        self.meta.filters = filters;
+        let order = if self.has_order() { self.read_u32s("order.u32", 0, n)? } else { Vec::new() };
+        self.rebuild_view(&order)?;
+        self.meta.save(&self.dir)
+    }
+
+    /// Bitset of physical rows passing `pred` in column `col`.
+    fn filter_bits(&self, col: usize, pred: &Pred, nd: &NumDisplay, ctl: &Control) -> io::Result<Vec<u64>> {
+        let n = to_usize(self.meta.rows);
+        let words: Vec<Vec<(usize, u64)>> = (0..self.meta.blocks.len())
+            .into_par_iter()
+            .map(|bi| -> io::Result<Vec<(usize, u64)>> {
+                ctl.check()?;
+                let b0 = to_usize(self.meta.blocks[bi].row0);
+                let bc = self.decode_block(bi, col)?;
+                let mut text_memo: Vec<Option<bool>> = vec![None; bc.dict.as_ref().map_or(0, |d| d.len())];
+                let mut num_memo: HashMap<u64, bool> = HashMap::new();
+                let mut err: Option<io::Error> = None;
+                let mut out: Vec<(usize, u64)> = Vec::new();
+                for i in 0..bc.tags.len() {
+                    let (tag, v) = (bc.tags[i], bc.nums[i]);
+                    let ok = match tag {
+                        T_TEXT => {
+                            let ix = bc.idx[i] as usize;
+                            if let Some(r) = text_memo.get(ix).copied().flatten() {
+                                r
+                            } else {
+                                let t = bc
+                                    .dict
+                                    .as_ref()
+                                    .map(|d| String::from_utf8_lossy(d.bytes_of(ix)).to_lowercase())
+                                    .unwrap_or_default();
+                                let r = pred.test(tag, v, &mut || t.clone());
+                                if let Some(m) = text_memo.get_mut(ix) {
+                                    *m = Some(r);
+                                }
+                                r
+                            }
+                        }
+                        T_NUM => {
+                            if let Some(&r) = num_memo.get(&v.to_bits()) {
+                                r
+                            } else {
+                                let mut disp = || match nd.text(v) {
+                                    Ok(s) => s.to_lowercase(),
+                                    Err(e) => {
+                                        err.get_or_insert(e);
+                                        String::new()
+                                    }
+                                };
+                                let r = pred.test(tag, v, &mut disp);
+                                if num_memo.len() < 1 << 16 {
+                                    num_memo.insert(v.to_bits(), r);
+                                }
+                                r
+                            }
+                        }
+                        T_BOOL => pred.test(tag, v, &mut || if v == 0.0 { "false".into() } else { "true".into() }),
+                        T_ERR => pred.test(tag, v, &mut || error_name(v).to_lowercase()),
+                        _ => pred.test(T_BLANK, 0.0, &mut String::new),
+                    };
+                    if ok {
+                        let p = b0 + i;
+                        match out.last_mut() {
+                            Some((w, x)) if *w == p >> 6 => *x |= 1 << (p & 63),
+                            _ => out.push((p >> 6, 1 << (p & 63))),
+                        }
+                    }
+                }
+                if let Some(e) = err {
+                    return Err(e);
+                }
+                Ok(out)
+            })
+            .collect::<io::Result<_>>()?;
+        let mut bits = vec![0u64; n.div_ceil(64)];
+        for part in words {
+            for (w, x) in part {
+                bits[w] |= x;
+            }
+        }
+        Ok(bits)
+    }
+
+    /// The values of column `col` among rows passing the *other* columns' filters, grouped by displayed text
+    /// (case-insensitive; the first spelling seen is shown), at most `limit` of them (v0 `distinct`).
+    ///
+    /// # Errors
+    /// I/O errors.
+    pub fn distinct(&self, col: usize, limit: usize) -> io::Result<Distinct> {
+        let c = self.meta.cols.get(col).ok_or_else(|| bad("no such column"))?;
+        let general = is_general(c.nf.as_deref());
+        let n = to_usize(self.meta.rows);
+        let mut others: Option<Vec<u64>> = None;
+        if let Some(fs_) = &self.meta.filters {
+            for &k in fs_.keys().filter(|&&k| k != col) {
+                let b = read_bits(&self.dir, &fbits_name(k))?;
+                match &mut others {
+                    None => others = Some(b),
+                    Some(a) => a.iter_mut().zip(b).for_each(|(x, y)| *x &= y),
+                }
+            }
+        }
+        // key -> (entry, first-seen sort info); scanned in stored order so "first seen" matches v0
+        #[derive(Clone)]
+        enum K {
+            Num(f64),
+            Text(String),
+            Bool(bool),
+            Err,
+            Blank,
+        }
+        let mut map: HashMap<String, usize> = HashMap::new();
+        let mut entries: Vec<(DistinctValue, K)> = Vec::new();
+        let mut truncated = false;
+        for bi in 0..self.meta.blocks.len() {
+            let b0 = to_usize(self.meta.blocks[bi].row0);
+            let bc = self.decode_block(bi, col)?;
+            let mut text_memo: Vec<Option<usize>> = vec![None; bc.dict.as_ref().map_or(0, |d| d.len())];
+            for i in 0..bc.tags.len() {
+                if b0 + i >= n || others.as_ref().is_some_and(|o| !bit(o, b0 + i)) {
+                    continue;
+                }
+                let tag = bc.tags[i];
+                if tag == T_TEXT {
+                    if let Some(Some(e)) = text_memo.get(bc.idx[i] as usize) {
+                        entries[*e].0.count += 1;
+                        continue;
+                    }
+                }
+                let v = bc.nums[i];
+                let (display, key, k): (Option<String>, String, K) = match tag {
+                    T_NUM if general => {
+                        let d = display_general(v);
+                        (Some(d.clone()), d.to_lowercase(), K::Num(v))
+                    }
+                    T_NUM => (None, format!("\u{0}num:{:016x}", v.to_bits()), K::Num(v)),
+                    T_TEXT => {
+                        let d = bc
+                            .dict
+                            .as_ref()
+                            .map(|d| String::from_utf8_lossy(d.bytes_of(bc.idx[i] as usize)).into_owned())
+                            .unwrap_or_default();
+                        let l = d.to_lowercase();
+                        (Some(d), l.clone(), K::Text(l))
+                    }
+                    T_BOOL => {
+                        let d = if v == 0.0 { "FALSE" } else { "TRUE" };
+                        (Some(d.into()), d.to_lowercase(), K::Bool(v != 0.0))
+                    }
+                    T_ERR => {
+                        let d = error_name(v);
+                        (Some(d.into()), d.to_lowercase(), K::Err)
+                    }
+                    _ => (Some(String::new()), String::new(), K::Blank),
+                };
+                let e = if let Some(&e) = map.get(&key) {
+                    e
+                } else {
+                    if map.len() >= limit {
+                        truncated = true;
+                        continue;
+                    }
+                    entries.push((DistinctValue { display, num: matches!(k, K::Num(_)).then_some(v), count: 0 }, k));
+                    map.insert(key, entries.len() - 1);
+                    entries.len() - 1
+                };
+                entries[e].0.count += 1;
+                if tag == T_TEXT {
+                    if let Some(m) = text_memo.get_mut(bc.idx[i] as usize) {
+                        *m = Some(e);
+                    }
+                }
+            }
+        }
+        let rank = |k: &K| match k {
+            K::Num(_) => 0,
+            K::Text(_) => 1,
+            K::Bool(_) => 2,
+            K::Err => 3,
+            K::Blank => 9,
+        };
+        // stable sort, as v0's Array.sort
+        entries.sort_by(|a, b| {
+            let (ra, rb) = (rank(&a.1), rank(&b.1));
+            if ra != rb {
+                return ra.cmp(&rb);
+            }
+            match (&a.1, &b.1) {
+                (K::Num(x), K::Num(y)) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
+                (K::Bool(x), K::Bool(y)) => x.cmp(y),
+                (K::Text(x), K::Text(y)) => x.cmp(y),
+                _ => std::cmp::Ordering::Equal,
+            }
+        });
+        Ok(Distinct { values: entries.into_iter().map(|e| e.0).collect(), truncated })
+    }
+}
+
+/// Neumaier-compensated statistics, as v0's `aggregate`.
+#[derive(Default)]
+struct Acc {
+    sum: f64,
+    comp: f64,
+    count: u64,
+    num_count: u64,
+    min: f64,
+    max: f64,
+}
+
+impl Acc {
+    fn add(&mut self, tag: u8, v: f64) {
+        if tag == T_BLANK {
+            return;
+        }
+        self.count += 1;
+        if tag == T_NUM {
+            let t = self.sum + v;
+            self.comp += if self.sum.abs() >= v.abs() { (self.sum - t) + v } else { (v - t) + self.sum };
+            self.sum = t;
+            if self.num_count == 0 || v < self.min {
+                self.min = v;
+            }
+            if self.num_count == 0 || v > self.max {
+                self.max = v;
+            }
+            self.num_count += 1;
+        }
+    }
+    fn finish(self) -> Aggregate {
+        Aggregate {
+            sum: self.sum + self.comp,
+            count: self.count,
+            num_count: self.num_count,
+            min: (self.num_count > 0).then_some(self.min),
+            max: (self.num_count > 0).then_some(self.max),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
