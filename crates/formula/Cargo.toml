@@ -1,0 +1,11 @@
+[package]
+name = "formula"
+description = "Formula lexer, parser, AST, A1/R1C1/structured references and function library (M2+)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

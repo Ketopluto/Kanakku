@@ -1,0 +1,11 @@
+[package]
+name = "benchgen"
+description = "Deterministic generator for the SPEC benchmark workbooks."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

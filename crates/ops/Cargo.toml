@@ -1,0 +1,11 @@
+[package]
+name = "ops"
+description = "Serializable operations with inverses: undo/redo, history, recording, collaboration (M2–M3)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
