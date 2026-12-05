@@ -26,6 +26,32 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>LSMinimumSystemVersion</key><string>10.15</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Delimited text</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array>
+        <string>public.comma-separated-values-text</string>
+        <string>public.tab-separated-values-text</string>
+        <string>public.plain-text</string>
+      </array>
+      <key>CFBundleTypeExtensions</key><array><string>csv</string><string>tsv</string><string>txt</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Spreadsheet</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array>
+        <string>org.openxmlformats.spreadsheetml.sheet</string>
+        <string>org.openxmlformats.spreadsheetml.sheet.macroenabled</string>
+        <string>org.oasis-open.opendocument.spreadsheet</string>
+        <string>public.json</string>
+      </array>
+      <key>CFBundleTypeExtensions</key><array><string>xlsx</string><string>xlsm</string><string>ods</string><string>json</string><string>osheet</string></array>
+    </dict>
+  </array>
 </dict></plist>
 PLIST
 codesign --force --deep -s - "$STAGE" >/dev/null 2>&1 || true

@@ -238,6 +238,7 @@
   /** Write pending deltas now (cheap: proportional to the number of touched cells). */
   function flush() {
     clearTimeout(J.timer);
+    J.timer = null;
     J.firstChange = 0;
     const wb = J.wb, app = J.app;
     if (!wb || !J.ok || !OX.Native) return;
@@ -255,6 +256,20 @@
     });
     J.pending.clear();
     write(list, true).then(function () { if (J.ok) setStatus(app.dirty ? 'autosaved' : (app.fileFormat ? 'saved' : '')); });
+  }
+  /** Flush now and resolve once everything is written (pending deltas, a base snapshot in progress), or after
+   * maxMs. Used before the desktop app quits. Also marks this session closed. */
+  function settle(maxMs) {
+    const until = Date.now() + (maxMs || 3000);
+    flush();
+    return new Promise(function (resolve) {
+      (function wait() {
+        if ((J.base || J.timer) && Date.now() < until) { if (!J.base) flush(); setTimeout(wait, 30); return; }
+        J.writing.then(function () {
+          if (J.ok && J.baseSeq !== null) return Store.putHead(head({ alive: 0 }));
+        }).catch(function () { /* ignore */ }).then(resolve);
+      })();
+    });
   }
   function heartbeat() {
     if (!J.ok || !J.app || J.baseSeq === null) return;
@@ -442,27 +457,32 @@
     try { prevSid = sessionStorage.getItem('opensheet.journal.sid'); sessionStorage.setItem('opensheet.journal.sid', J.sid); } catch (e) { prevSid = null; }
     const legacy = OX.Store ? OX.Store.get(LEGACY_KEY).catch(function () { return null; }) : Promise.resolve(null);
     const heads = Store.heads().catch(function (e) { storageFailed(e); return []; });
-    Promise.all([heads, legacy]).then(function (res) {
+    J.ready = Promise.all([heads, legacy]).then(function (res) {
       const now = Date.now();
-      const cands = (res[0] || []).filter(function (hd) { return hd && hd.sid !== J.sid && hd.baseSeq !== null && hd.baseSeq !== undefined && (hd.sid === prevSid || now - (hd.alive || 0) > staleMs()); })
+      // A single-window app (the desktop app) has no other live tabs: every earlier session is over, even one
+      // that was quit a moment ago without writing its closing heartbeat.
+      const single = !!OX.SINGLE_WINDOW;
+      const cands = (res[0] || []).filter(function (hd) { return hd && hd.sid !== J.sid && hd.baseSeq !== null && hd.baseSeq !== undefined && (single || hd.sid === prevSid || now - (hd.alive || 0) > staleMs()); })
         .map(function (hd) { return { head: hd }; });
       const rec = res[1];
       if (rec && rec.json) cands.push({ legacy: true, rec: rec, head: { fileName: rec.fileName, fileFormat: rec.fileFormat, dirty: !!rec.dirty, t: rec.t || 0 } });
       // sessions that never got a base are useless: clean them up
       (res[0] || []).forEach(function (hd) { if (hd && hd.sid !== J.sid && (hd.baseSeq === null || hd.baseSeq === undefined) && now - (hd.alive || 0) > staleMs()) Store.dropSession(hd.sid).catch(function () { /* ignore */ }); });
       cands.sort(function (a, b) { return (b.head.t || 0) - (a.head.t || 0); });
-      const dirty = cands.filter(function (c) { return c.head.dirty; });
+      // In the desktop app a session with no cells in its regular sheets (only data tables, whose data is
+      // stored on disk already) has nothing to lose: restore it without asking.
+      const dirty = cands.filter(function (c) { return c.head.dirty && !(single && !c.head.cells); });
       if (app.dirty) return;   // the user already started working
       if (dirty.length) { recoveryPrompt(app, dirty); return; }
       const clean = cands[0];
       if (!clean) return;
-      loadCandidate(clean).then(function (wb) {
+      return loadCandidate(clean).then(function (wb) {
         if (app.dirty) return;
         adopt(app, clean, wb, 'restored');
         cands.slice(1).forEach(discard);
         app.toast('Restored your previous session. Use File › New to start fresh.');
       }).catch(function (e) { console.warn('Session restore failed', e); });
-    });
+    }).catch(function (e) { console.warn('Session restore failed', e); });
     setInterval(heartbeat, HEARTBEAT_MS);
     const bye = function () { flush(); if (J.ok && J.baseSeq !== null) Store.putHead(head({ alive: 0 })).catch(function () { /* ignore */ }); };
     window.addEventListener('pagehide', bye);
@@ -505,7 +525,9 @@
   }
 
   OX.Persistence = {
-    startup: startup, onWorkbook: onWorkbook, onSaved: onSaved, flush: flush, schedule: schedule, setStatus: setStatus,
+    startup: startup, onWorkbook: onWorkbook, onSaved: onSaved, flush: flush, settle: settle,
+    /** Resolves once the startup restore has finished (or found nothing to restore). */
+    ready: function () { return J.ready || Promise.resolve(); }, schedule: schedule, setStatus: setStatus,
     status: function () { return curStatus; }, discardCurrent: discardCurrent,
     validateExport: validateExport, confirmExport: confirmExport, showNotes: showNotes,
     rebuild: rebuild, session: function () { return { sid: J.sid, seq: J.seq, baseSeq: J.baseSeq, ok: J.ok, basing: !!J.base }; },

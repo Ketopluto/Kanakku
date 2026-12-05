@@ -11,7 +11,17 @@
   'use strict';
   const TAURI = typeof window !== 'undefined' && window.__TAURI_INTERNALS__;
   if (!TAURI || !OX.BigUI) return;
+  // keep the last warnings/errors from startup on, for diagnosing the installed app (KANAKKU_DIAG prints them)
+  const early = window.__kanakkuLog = [];
+  ['warn', 'error'].forEach(function (k) {
+    const orig = console[k];
+    console[k] = function () {
+      try { early.push(k + ': ' + Array.from(arguments).map(function (a) { return a instanceof Error ? a.name + ': ' + a.message : (typeof a === 'object' ? JSON.stringify(a) : String(a)); }).join(' ')); if (early.length > 50) early.shift(); } catch (e) { /* ignore */ }
+      return orig.apply(console, arguments);
+    };
+  });
   const BigUI = OX.BigUI;
+  OX.SINGLE_WINDOW = true;   // one window: any earlier autosave session is over (see persistence.js startup)
   const invoke = function (cmd, args) { return TAURI.invoke(cmd, args || {}); };
   const isNativeId = function (id) { return typeof id === 'string' && id.indexOf('n-') === 0; };
   const ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#GETTING_DATA'];
@@ -136,8 +146,14 @@
     }
     const info = st.info;
     const existing = app.wb.sheets.find(function (s) { return s.tableId === info.id; });
+    // Opening a file isn't an unsaved change: the data lives in the stored table, and the sheet comes back
+    // with the session. Save the session at once so a quick quit doesn't lose it.
+    const wasDirty = app.dirty;
     const sh = existing || BigUI.addSheet(app, store, info);
     if (existing) app.activateSheet(app.wb.sheets.indexOf(existing));
+    await new Promise(function (r) { setTimeout(r, 0); });   // let the workbook's change events run first
+    if (!wasDirty && app.dirty) { app.dirty = false; if (app.updateTitle) app.updateTitle(); }
+    if (OX.Persistence && OX.Persistence.flush) OX.Persistence.flush();
     const secs = (performance.now() - t0) / 1000;
     const took = secs < 60 ? secs.toFixed(1) + ' s' : Math.floor(secs / 60) + ' min ' + Math.round(secs % 60) + ' s';
     app.toast(st.reused
@@ -169,7 +185,26 @@
     } catch (e) { app.alert('Could not open ' + name + ': ' + e); }
     return null;
   };
+  // the desktop shell asks before quitting, and delivers files opened from Finder / the Dock / the command line
+  window.__kanakkuBeforeQuit = function () {
+    return (OX.Persistence && OX.Persistence.settle ? OX.Persistence.settle(3000) : Promise.resolve()).then(function () { return invoke('app_quit_ready'); });
+  };
+  let appReady = null;
+  const queued = [];
+  window.__kanakkuOpenPaths = function (paths) {
+    (paths || []).forEach(function (p) { if (appReady) BigUI.openPath(appReady, p); else queued.push(p); });
+  };
   OX.events.on('init', function (app) {
+    // after the session restore has had its turn (it would replace a workbook opened before it), open what the
+    // shell delivered; data-table sheets the restore brought back reattach first (BigUI.attach)
+    setTimeout(function () {
+      const restored = OX.Persistence && OX.Persistence.ready ? OX.Persistence.ready() : Promise.resolve();
+      restored.catch(function () { /* nothing restored */ }).then(function () {
+        appReady = app;
+        queued.splice(0).forEach(function (p) { BigUI.openPath(app, p); });
+        return invoke('take_pending_opens').then(function (paths) { window.__kanakkuOpenPaths(paths); }, function () { /* older shell */ });
+      });
+    }, 0);
     app.open = function () {
       invoke('native_pick_any').then(function (path) { if (path) BigUI.openPath(app, path); }, function (e) { app.alert('Could not show the file panel: ' + e); });
     };
@@ -181,6 +216,19 @@
       invoke('plugin:event|listen', { event: 'tauri://drag-drop', target: { kind: 'Any' }, handler: cb });
     } catch (e) { console.warn('drag and drop of files is unavailable', e); }
   });
+
+  // Column names, formats, widths and styles of a native table are saved with the table itself, so changing
+  // them isn't an unsaved workbook change.
+  const refreshInfo = OX.BigSheet.prototype.refreshInfo;
+  OX.BigSheet.prototype.refreshInfo = async function () {
+    const app = OX.app, was = app ? app.dirty : true;
+    await refreshInfo.apply(this, arguments);
+    if (app && !was && isNativeId(this.tableId)) {
+      await new Promise(function (r) { setTimeout(r, 0); });
+      app.dirty = false;
+      if (app.updateTitle) app.updateTitle();
+    }
+  };
 
   // ----- operations the native engine doesn't have yet: say so, never fail silently -----
   const NOT_YET_CMDS = {

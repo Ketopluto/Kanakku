@@ -42,6 +42,9 @@ pub const T_BOOL: u8 = 3;
 /// Error value.
 pub const T_ERR: u8 = 4;
 
+/// Segment files a [`Table`] keeps open at once.
+pub const MAX_OPEN_SEGMENTS: usize = 32;
+
 /// Rows per block.
 pub const BLOCK_ROWS: usize = 65_536;
 /// The NaN bit pattern that marks a blank in a number segment (imports never produce NaN).
@@ -502,7 +505,10 @@ impl DictData {
 pub struct Table {
     /// Its metadata.
     pub meta: TableMeta,
-    files: Vec<Option<File>>,
+    dir: PathBuf,
+    /// Recently used segment files, most recent last. Bounded: a large import has hundreds of segment files,
+    /// and apps started from Finder may only have 256 descriptors in all.
+    handles: Mutex<Vec<(u32, Arc<File>)>>,
     dicts: Mutex<HashMap<(usize, usize), Arc<DictData>>>,
 }
 
@@ -552,20 +558,26 @@ impl Table {
     /// I/O errors, or a malformed `table.json`.
     pub fn open(dir: &Path) -> io::Result<Self> {
         let meta = TableMeta::load(dir)?;
-        let nfiles = meta.blocks.iter().map(|b| b.file as usize + 1).max().unwrap_or(0);
-        let mut files = Vec::with_capacity(nfiles);
-        for n in 0..nfiles {
-            let p = segment_path(dir, u32::try_from(n).unwrap_or(u32::MAX));
-            files.push(if p.exists() { Some(File::open(p)?) } else { None });
-        }
-        Ok(Self { meta, files, dicts: Mutex::new(HashMap::new()) })
+        Ok(Self { meta, dir: dir.to_path_buf(), handles: Mutex::new(Vec::new()), dicts: Mutex::new(HashMap::new()) })
     }
 
-    fn file(&self, n: u32) -> io::Result<&File> {
-        self.files
-            .get(n as usize)
-            .and_then(Option::as_ref)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("segment {n} missing")))
+    /// Segment file `n`, from the bounded handle cache.
+    fn file(&self, n: u32) -> io::Result<Arc<File>> {
+        let mut hs = self.handles.lock().map_err(|_| io::Error::other("lock"))?;
+        if let Some(i) = hs.iter().position(|(k, _)| *k == n) {
+            let h = hs.remove(i);
+            let f = Arc::clone(&h.1);
+            hs.push(h);
+            return Ok(f);
+        }
+        let f = Arc::new(File::open(segment_path(&self.dir, n)).map_err(|e| {
+            io::Error::new(e.kind(), format!("segment {n} of the data table could not be opened: {e}"))
+        })?);
+        if hs.len() >= MAX_OPEN_SEGMENTS {
+            hs.remove(0);
+        }
+        hs.push((n, Arc::clone(&f)));
+        Ok(f)
     }
 
     fn dict(&self, bi: usize, ci: usize, f: &File, off: u64) -> io::Result<Arc<DictData>> {
@@ -615,7 +627,7 @@ impl Table {
             let f = self.file(b.file)?;
             for (j, c) in (col0..=col1).enumerate() {
                 if let Some(seg) = b.cols.get(c) {
-                    self.read_segment(bi, c, f, seg, b.rows as usize, r0, n, &mut cols[j], out0)?;
+                    self.read_segment(bi, c, &f, seg, b.rows as usize, r0, n, &mut cols[j], out0)?;
                 }
             }
             bi += 1;
@@ -658,7 +670,7 @@ impl Table {
             match seg.k {
                 1 => {
                     let mut buf = vec![0u8; n * 8];
-                    read_at(f, &mut buf, seg.o + r0 as u64 * 8)?;
+                    read_at(&f, &mut buf, seg.o + r0 as u64 * 8)?;
                     for i in 0..n {
                         let bits = f64_at(&buf, i);
                         if bits != BLANK_F64 {
@@ -671,7 +683,7 @@ impl Table {
                     let w = usize::from(seg.w);
                     let blank = (1u64 << (8 * u32::from(seg.w))) - 1;
                     let mut buf = vec![0u8; n * w];
-                    read_at(f, &mut buf, seg.o + (r0 * w) as u64)?;
+                    read_at(&f, &mut buf, seg.o + (r0 * w) as u64)?;
                     for i in 0..n {
                         let x = uint_at(&buf, i, seg.w);
                         if x != blank {
@@ -684,14 +696,14 @@ impl Table {
                 3 => {
                     let w = usize::from(seg.w);
                     let mut buf = vec![0u8; n * w];
-                    read_at(f, &mut buf, seg.o + (r0 * w) as u64)?;
+                    read_at(&f, &mut buf, seg.o + (r0 * w) as u64)?;
                     acc.count += (0..n).filter(|&i| uint_at(&buf, i, seg.w) != 0).count() as u64;
                 }
                 4 => {
                     let mut tags = vec![0u8; n];
-                    read_at(f, &mut tags, seg.o + r0 as u64)?;
+                    read_at(&f, &mut tags, seg.o + r0 as u64)?;
                     let mut vals = vec![0u8; n * 8];
-                    read_at(f, &mut vals, seg.o + u64::from(b.rows) + r0 as u64 * 8)?;
+                    read_at(&f, &mut vals, seg.o + u64::from(b.rows) + r0 as u64 * 8)?;
                     for (i, &tag) in tags.iter().enumerate() {
                         match tag {
                             T_BLANK => {}
@@ -869,6 +881,40 @@ mod tests {
         let m = t.aggregate(3, 0, 7).unwrap();
         assert_eq!((m.count, m.num_count, m.sum), (8, 2, 0.0));
         assert_eq!(t.aggregate(4, 0, 999).unwrap(), Aggregate::default());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A table with far more segment files than [`MAX_OPEN_SEGMENTS`] (a big parallel import makes hundreds)
+    /// keeps at most that many open, so it works under the 256-descriptor limit of apps started from Finder.
+    #[test]
+    fn many_segment_files_stay_within_the_handle_cap() {
+        let dir = tmp("many");
+        let nseg: u32 = 300;
+        let mut blocks = Vec::new();
+        for n in 0..nseg {
+            let mut w = SegmentWriter::create(&dir, n).unwrap();
+            let mut cols = vec![ColBuilder::default()];
+            cols[0].cells.push(Cell::Num(f64::from(n)));
+            let mut b = w.write_block(&mut cols, 1).unwrap();
+            w.finish().unwrap();
+            b.row0 = u64::from(n);
+            blocks.push(b);
+        }
+        let meta = TableMeta {
+            format: FORMAT.into(),
+            version: VERSION,
+            name: "many".into(),
+            rows: u64::from(nseg),
+            cols: vec![ColumnMeta { name: "n".into(), ..ColumnMeta::default() }],
+            blocks,
+            source: None,
+        };
+        meta.save(&dir).unwrap();
+        let t = Table::open(&dir).unwrap();
+        let p = t.get_rows(0, nseg as usize, 0, 0).unwrap();
+        assert_eq!(p.cols[0].v, (0..nseg).map(f64::from).collect::<Vec<_>>());
+        assert!(t.handles.lock().unwrap().len() <= MAX_OPEN_SEGMENTS);
+        assert_eq!(t.aggregate(0, 0, u64::from(nseg) - 1).unwrap().sum, f64::from(nseg * (nseg - 1) / 2));
         fs::remove_dir_all(dir).unwrap();
     }
 

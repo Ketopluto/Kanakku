@@ -2,18 +2,25 @@
 //! Desktop shell (Tauri 2). Opens the app window; the UI is the v0 interface (ADR-0010) and data tables run
 //! on the native Rust engine ([`engine`]: io-csv import and the model column store).
 //!
-//! `Kanakku <file.csv>` imports that file as a data table on launch, and prints timings to stdout (import
-//! time and screen-read latency over IPC), so the release app can be measured from a script.
+//! Files reach the app from the command line (`Kanakku <file>`), from Finder (Open With, double-click) and
+//! from the Dock: they are queued until the UI has restored the previous session, then opened. Quitting asks
+//! the UI to finish its autosave first (bounded wait), so a quick quit-and-reopen restores the session.
+//!
+//! `KANAKKU_BENCH=1 Kanakku <file.csv>` also prints import and read timings to stdout; `KANAKKU_DIAG=1`
+//! forwards page errors to stdout. Both are for measuring/diagnosing the installed app from a terminal.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Tauri command signatures take State/AppHandle by value.
+#![allow(clippy::needless_pass_by_value)]
 
 mod engine;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 
 static START: OnceLock<Instant> = OnceLock::new();
 
@@ -52,6 +59,65 @@ fn open_script(path: &str) -> String {
     )
 }
 
+/// Files to open once the UI is ready.
+#[derive(Default)]
+struct PendingOpens(Mutex<Vec<String>>);
+
+/// Set once the page has loaded: later file-open events go straight to the UI.
+static PAGE_READY: AtomicBool = AtomicBool::new(false);
+/// Set once quitting has started, so the quit handshake runs once.
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// The UI takes the files that arrived before it was ready.
+#[tauri::command]
+fn take_pending_opens(pending: tauri::State<'_, PendingOpens>) -> Vec<String> {
+    pending.0.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
+}
+
+/// The UI has saved its session: quit now.
+#[tauri::command]
+fn app_quit_ready(app: AppHandle) {
+    app.exit(0);
+}
+
+/// Opens files in the UI, or queues them until it is ready.
+fn deliver_paths(app: &AppHandle, paths: Vec<String>) {
+    if paths.is_empty() {
+        return;
+    }
+    if PAGE_READY.load(Ordering::SeqCst) {
+        if let Some(win) = app.get_webview_window("main") {
+            let js = serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into());
+            let _ = win.eval(format!("window.__kanakkuOpenPaths && window.__kanakkuOpenPaths({js})"));
+            let _ = win.set_focus();
+            return;
+        }
+    }
+    if let Ok(mut v) = app.state::<PendingOpens>().0.lock() {
+        v.extend(paths);
+    }
+}
+
+/// Asks the UI to save its session, then quits (after at most 4 s even if the UI doesn't answer).
+fn begin_quit(app: &AppHandle) {
+    if QUITTING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let answered = app.get_webview_window("main").is_some_and(|w| {
+        w.eval("(window.__kanakkuBeforeQuit ? window.__kanakkuBeforeQuit() : window.__TAURI_INTERNALS__.invoke('app_quit_ready')).catch(() => window.__TAURI_INTERNALS__.invoke('app_quit_ready'))")
+            .is_ok()
+    });
+    if !answered {
+        app.exit(0);
+        return;
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        handle.exit(0);
+    });
+}
+
 fn main() {
     let start = elapsed();
     let core = model::version();
@@ -61,8 +127,11 @@ fn main() {
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(engine::Engine::default())
+        .manage(PendingOpens::default())
         .invoke_handler(tauri::generate_handler![
             bench_log,
+            take_pending_opens,
+            app_quit_ready,
             engine::native_pick_file,
             engine::native_pick_any,
             engine::native_file_size,
@@ -78,23 +147,73 @@ fn main() {
             engine::native_delete,
         ])
         .setup(move |app| {
-            use tauri::Manager;
             if let Some(win) = app.get_webview_window("main") {
                 win.set_title(&format!("Kanakku — core {core}"))?;
             }
             Ok(())
-        });
-
-    if let Some(path) = file {
-        let script = open_script(&path.display().to_string());
-        println!("[{start:8.1}s] opening {}", path.display());
-        builder = builder.on_page_load(move |webview, payload| {
-            if payload.event() == PageLoadEvent::Finished && !opened.swap(true, Ordering::SeqCst) {
-                bench_log("page loaded; starting import");
-                let _ = webview.eval(&script);
+        })
+        .on_window_event(|win, ev| {
+            if let WindowEvent::CloseRequested { api, .. } = ev {
+                if !QUITTING.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    begin_quit(win.app_handle());
+                }
             }
         });
+
+    let mut scripts: Vec<String> = Vec::new();
+    // KANAKKU_DIAG=1: forward the page's errors and warnings to stdout, and run KANAKKU_DIAG_JS (if set)
+    // once the UI is ready. For diagnosing the installed app from a terminal; off by default.
+    if std::env::var_os("KANAKKU_DIAG").is_some() {
+        let extra = std::env::var("KANAKKU_DIAG_JS").unwrap_or_default();
+        let diag = format!(
+            r"(() => {{
+  const log = m => window.__TAURI_INTERNALS__.invoke('bench_log', {{ msg: String(m) }});
+  for (const k of ['error', 'warn']) {{ const o = console[k]; console[k] = function () {{ log(k + ': ' + Array.from(arguments).map(a => a instanceof Error ? a.name + ': ' + a.message : (typeof a === 'object' ? JSON.stringify(a) : a)).join(' ')); return o.apply(console, arguments); }}; }}
+  window.addEventListener('error', e => log('uncaught: ' + (e.error && e.error.stack || e.message)));
+  window.addEventListener('unhandledrejection', e => log('unhandled rejection: ' + (e.reason && e.reason.stack || e.reason)));
+  (async () => {{ while (!(window.OX && OX.app)) await new Promise(r => setTimeout(r, 50)); log('ui ready'); (window.__kanakkuLog || []).forEach(m => log('early ' + m)); {extra} }})().catch(e => log('diag script failed: ' + (e && e.stack || e)));
+}})();"
+        );
+        scripts.push(diag);
     }
 
-    builder.run(tauri::generate_context!()).expect("failed to start the desktop app");
+    let mut initial: Vec<String> = Vec::new();
+    if let Some(path) = file {
+        println!("[{start:8.1}s] opening {}", path.display());
+        if std::env::var_os("KANAKKU_BENCH").is_some() {
+            scripts.push(open_script(&path.display().to_string()));
+        } else {
+            initial.push(path.display().to_string());
+        }
+    }
+    // one handler: a later on_page_load call would replace an earlier one
+    builder = builder.on_page_load(move |webview, payload| {
+        if payload.event() == PageLoadEvent::Finished && !opened.swap(true, Ordering::SeqCst) {
+            PAGE_READY.store(true, Ordering::SeqCst);
+            for s in &scripts {
+                let _ = webview.eval(s);
+            }
+        }
+    });
+
+    let app = builder.build(tauri::generate_context!()).expect("failed to start the desktop app");
+    if let Ok(mut v) = app.state::<PendingOpens>().0.lock() {
+        v.extend(initial);
+    }
+    app.run(|handle, event| match event {
+        RunEvent::ExitRequested { api, code, .. } => {
+            // user-initiated quit (Cmd+Q, last window closed): save the session first
+            if code.is_none() && !QUITTING.load(Ordering::SeqCst) {
+                api.prevent_exit();
+                begin_quit(handle);
+            }
+        }
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        RunEvent::Opened { urls } => {
+            let paths = urls.iter().filter_map(|u| u.to_file_path().ok()).map(|p| p.display().to_string()).collect();
+            deliver_paths(handle, paths);
+        }
+        _ => {}
+    });
 }
