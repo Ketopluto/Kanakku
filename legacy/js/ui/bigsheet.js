@@ -198,9 +198,9 @@
       const go = await new Promise(function (resolve) {
         const h = OX.h, gb = (file.size / 1e9).toFixed(1);
         OX.Dialogs.dialog({ title: 'Large file without disk storage', width: 540, body: [
-          h('p', '“' + (file.name || 'This file') + '” is ' + gb + ' GB. OpenSheet is running from a local file, where browsers don\'t allow disk storage, so the data would be held in memory and may exceed what this browser tab can use.'),
+          h('p', '“' + (file.name || 'This file') + '” is ' + gb + ' GB. Instinct is running from a local file, where browsers don\'t allow disk storage, so the data would be held in memory and may exceed what this browser tab can use.'),
           h('p', 'For data of this size, use disk storage — it has no practical size limit:'),
-          h('ul', h('li', 'Desktop app: run OpenSheet with the desktop app, or'), h('li', 'Browser: serve the OpenSheet folder (for example: python3 -m http.server 8000) and open http://localhost:8000.'))],
+          h('ul', h('li', 'Desktop app: run Instinct with the desktop app, or'), h('li', 'Browser: serve the Instinct folder (for example: python3 -m http.server 8000) and open http://localhost:8000.'))],
         buttons: [{ label: 'Cancel', action: function () { resolve(false); } }, { label: 'Import into Memory Anyway', primary: true, action: function () { resolve(true); } }],
         onClose: function () { resolve(false); } });
       });

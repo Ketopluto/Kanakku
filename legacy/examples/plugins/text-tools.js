@@ -1,6 +1,6 @@
-/* Example OpenSheet plugin: text functions plus a command that changes the selection.
+/* Example Instinct plugin: text functions plus a command that changes the selection.
  * Install: Extensions › Plugin Manager › Install from File… and choose this file. */
-OpenSheet.Plugins.register({
+Instinct.Plugins.register({
   id: 'example.text-tools',
   name: 'Text Tools',
   version: '1.0.0',

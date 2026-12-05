@@ -1,6 +1,6 @@
-/* Example OpenSheet plugin: a side panel with live statistics for the selection, and a STDDEVRANGE()
+/* Example Instinct plugin: a side panel with live statistics for the selection, and a STDDEVRANGE()
  * function that takes a whole range (raw: true). Demonstrates panels, events and settings. */
-OpenSheet.Plugins.register({
+Instinct.Plugins.register({
   id: 'example.selection-stats',
   name: 'Selection Statistics',
   version: '1.0.0',

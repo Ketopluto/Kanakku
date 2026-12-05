@@ -1,9 +1,9 @@
 """Cross-check Excel tables (ListObjects) + structured references in .xlsx against openpyxl, both directions.
 
 Run:  python3 -I tests/verify_tables_xlsx.py      (also run by ./tests/verify_xlsx.sh)
- (a) OpenSheet writes a workbook with two tables (calculated column, totals row, filter, style options) -> openpyxl
+ (a) Instinct writes a workbook with two tables (calculated column, totals row, filter, style options) -> openpyxl
      must load it without warnings and see the table parts, columns, formulas and style info.
- (b) openpyxl writes a workbook with a table and structured-reference formulas -> OpenSheet imports and evaluates it.
+ (b) openpyxl writes a workbook with a table and structured-reference formulas -> Instinct imports and evaluates it.
 """
 import base64
 import json
@@ -73,7 +73,7 @@ EXPORT_DRIVER = r"""
 
 
 def verify_export():
-    print('(a) OpenSheet tables -> openpyxl')
+    print('(a) Instinct tables -> openpyxl')
     path = os.path.join(OUT, 'tables_export.xlsx')
     with open(path, 'wb') as f:
         f.write(base64.b64decode(run_jsc(EXPORT_DRIVER, 'tables_export_driver.js')))
@@ -145,7 +145,7 @@ IMPORT_DRIVER = r"""
 
 
 def verify_import():
-    print('(b) openpyxl tables -> OpenSheet')
+    print('(b) openpyxl tables -> Instinct')
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = 'Data'

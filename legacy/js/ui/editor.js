@@ -310,7 +310,7 @@
         // data validation
         const bad = OX.Ops.validate(app.wb, this.sheet, this.r, this.c, text);
         if (bad) {
-          app.alert(bad, 'Microsoft Excel'.replace('Microsoft Excel', 'Data Validation'));
+          app.alert(bad, 'Data Validation');
           this.focus();
           return false;
         }

@@ -82,7 +82,7 @@ with Chrome(os.path.join(ROOT, "index.html"), port=9471) as c:
     # 8. every ribbon control with the data table active: no errors, app stays usable
     c.ev("OX.app.activateSheet(OX.app.wb.sheets.findIndex(s => s.kind === 'table')); window.__errs = []; window.addEventListener('error', e => window.__errs.push(e.message)); 1")
     swept = c.ev("""(function(){
-      const skip = /^(Open|Save|Save As|Print|New|From Text\\/CSV|From JSON|Excel Workbook|CSV|OpenSheet|ODS|JSON|Import Large File|Data Tables)/;
+      const skip = /^(Open|Save|Save As|Print|New|From Text\\/CSV|From JSON|Workbook \\(\\.xlsx\\)|CSV|Instinct Workbook|ODS|JSON|Import Large File|Data Tables)/;
       let n = 0;
       const tabs = [...document.querySelectorAll('.rtab')].filter(t => !t.hidden);
       tabs.forEach(function (tab) {

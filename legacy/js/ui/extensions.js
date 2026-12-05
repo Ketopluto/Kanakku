@@ -266,15 +266,16 @@
     evaluate: function (source) {
       capturing = [];
       try {
-        const fn = new Function('OX', 'OpenSheet', '"use strict";\n' + source + '\n//# sourceURL=opensheet-plugin.js');
-        fn(OX, { Plugins: { register: Plugins.register }, version: API_VERSION });
+        const fn = new Function('OX', 'Instinct', 'OpenSheet', '"use strict";\n' + source + '\n//# sourceURL=instinct-plugin.js');
+        const pluginApi = { Plugins: { register: Plugins.register }, version: API_VERSION };
+        fn(OX, pluginApi, pluginApi);
         return capturing;
       } finally { capturing = null; }
     },
     /** Install from source: evaluates, stores (IndexedDB), and enables when `enable` is true. */
     install: function (source, origin, enable) {
       const defs = Plugins.evaluate(source);
-      if (!defs.length) throw new Error('The file did not register a plugin. Plugins call OpenSheet.Plugins.register({...}).');
+      if (!defs.length) throw new Error('The file did not register a plugin. Plugins call Instinct.Plugins.register({...}).');
       const def = defs[0];
       if (plugins.get(def.id) && plugins.get(def.id).active) Plugins.deactivate(def.id);
       const rec = { id: def.id, name: def.name || def.id, version: String(def.version || ''), description: def.description || '', source: source, origin: origin || 'file', enabled: !!enable, trusted: !!enable, installed: new Date().toISOString() };
@@ -334,7 +335,7 @@
   function trustDialog(name, origin, onYes) {
     const cb = h('input', { type: 'checkbox' });
     OX.Dialogs.dialog({ title: 'Enable Third-Party Code?', width: 440, body: [
-      h('p.trust-warn', h('strong', 'Only enable plugins from people you trust.'), ' A plugin runs as code inside OpenSheet. It can read and change your open workbooks and anything this page can access.'),
+      h('p.trust-warn', h('strong', 'Only enable plugins from people you trust.'), ' A plugin runs as code inside Instinct. It can read and change your open workbooks and anything this page can access.'),
       h('p', 'Plugin: ', h('strong', name), origin ? ' (' + origin + ')' : ''),
       h('label.check', cb, ' I trust the source of this plugin')],
     buttons: [{ label: 'Cancel' }, { label: 'Enable', primary: true, action: function () { if (!cb.checked) { cb.focus(); OX.announce('Confirm that you trust this plugin first', true); return false; } onYes(); } }] });
@@ -342,7 +343,7 @@
   Plugins.installFromSource = function (source, origin) {
     let def;
     try { def = Plugins.evaluate(source)[0]; } catch (e) { app().alert('This plugin has an error: ' + (e.message || e)); return; }
-    if (!def) { app().alert('The file did not register a plugin. Plugins call OpenSheet.Plugins.register({...}).'); return; }
+    if (!def) { app().alert('The file did not register a plugin. Plugins call Instinct.Plugins.register({...}).'); return; }
     trustDialog(def.name || def.id, origin, function () {
       try { Plugins.install(source, origin, true); app().toast('Installed and enabled "' + (def.name || def.id) + '".'); OX.announce('Plugin enabled'); }
       catch (e) { app().alert(e.message || String(e)); }
@@ -462,7 +463,7 @@
     if (editName) { list.value = editName; load(editName); }
     const field = function (l, i) { return h('label.field', h('span.field-label', l), i); };
     OX.Dialogs.dialog({ title: 'Custom Functions', width: 500, body: [
-      h('p.hint', 'Custom functions are saved in the workbook as named LAMBDA formulas, so they work in Excel too. Use them like any function: =' + 'NAME(arguments).'),
+      h('p.hint', 'Custom functions are saved in the workbook as named LAMBDA formulas, so they keep working when the file is opened in other apps compatible with Excel files. Use them like any function: =' + 'NAME(arguments).'),
       list, h('div.grid2', field('Name', name), field('Parameters (comma-separated)', params)), field('Formula (use the parameter names)', body), field('Description', desc), err,
       h('div.btn-row', h('button.btn', { type: 'button', onclick: function () { name.value = ''; params.value = ''; body.value = ''; desc.value = ''; name.focus(); } }, 'New'),
         h('button.btn', { type: 'button', onclick: function () { if (!list.value) return; Custom.remove(a, list.value); fill(); name.value = ''; params.value = ''; body.value = ''; desc.value = ''; } }, 'Delete'),

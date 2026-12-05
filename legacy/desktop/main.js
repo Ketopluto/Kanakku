@@ -26,7 +26,7 @@ function createWindow() {
   const win = new BrowserWindow({
     width: 1400,
     height: 900,
-    title: 'OpenSheet',
+    title: 'Instinct',
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   win.loadURL('app://opensheet/index.html');

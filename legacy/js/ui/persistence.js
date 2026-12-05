@@ -414,7 +414,7 @@
     const name = c.head.fileName || 'Book1';
     const more = list.length - 1;
     OX.Dialogs.dialog({ title: 'Recover unsaved changes?', width: 460, body: [
-      h('p', 'OpenSheet closed before your changes to “' + name + '” were saved to a file.'),
+      h('p', 'Instinct closed before your changes to “' + name + '” were saved to a file.'),
       h('p.hint', 'Last change ' + ago(c.head.t) + (c.head.cells ? ' · ' + c.head.cells.toLocaleString() + ' cells' : '') + (more ? ' · ' + more + ' other unsaved session(s) will be offered next.' : '')),
       h('p.hint', 'Discard permanently deletes this recovery copy.')],
     buttons: [

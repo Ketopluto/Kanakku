@@ -1,14 +1,14 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Spreadsheet Preview",
+  "productName": "Instinct",
   "version": "0.1.0",
-  "identifier": "dev.spreadsheet.preview",
+  "identifier": "dev.instinct.desktop",
   "build": {
     "frontendDist": "../../../legacy"
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "Spreadsheet (preview)", "width": 1400, "height": 900, "minWidth": 720, "minHeight": 480 }
+      { "label": "main", "title": "Instinct (preview)", "width": 1400, "height": 900, "minWidth": 720, "minHeight": 480 }
     ],
     "security": { "csp": null }
   },

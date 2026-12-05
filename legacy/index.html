@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>OpenSheet</title>
+<title>Instinct</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23217346'/%3E%3Cpath d='M8 8h16v16H8z' fill='none' stroke='white' stroke-width='2'/%3E%3Cpath d='M8 14h16M8 19h16M14 8v16' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/app.css">
 </head>
@@ -13,7 +13,7 @@
   <header id="titlebar">
     <div class="brand">
       <svg viewBox="0 0 32 32" width="20" height="20" aria-hidden="true"><rect width="32" height="32" rx="6" fill="#fff" opacity=".18"/><path d="M8 8h16v16H8z" fill="none" stroke="white" stroke-width="2"/><path d="M8 14h16M8 19h16M14 8v16" stroke="white" stroke-width="1.6"/></svg>
-      <span>OpenSheet</span>
+      <span>Instinct</span>
     </div>
     <div id="quick-access"></div>
     <div id="doc-title" class="doc-title">Book1</div>
@@ -62,7 +62,7 @@
 <div id="print-root"></div>
 <div id="a11y-status" class="sr-only" role="status" aria-live="polite"></div>
 <div id="a11y-alert" class="sr-only" role="alert" aria-live="assertive"></div>
-<noscript><p style="padding:2em">OpenSheet needs JavaScript enabled.</p></noscript>
+<noscript><p style="padding:2em">Instinct needs JavaScript enabled.</p></noscript>
 
 <!-- Core engine (pure JS, no DOM) -->
 <script src="js/core/util.js"></script>
@@ -132,7 +132,7 @@
       OX.app.init();
     } catch (e) {
       console.error(e);
-      document.body.insertAdjacentHTML('afterbegin', '<pre style="color:#b00;padding:1em;white-space:pre-wrap">OpenSheet failed to start: ' + String(e && e.stack || e).replace(/</g, '&lt;') + '</pre>');
+      document.body.insertAdjacentHTML('afterbegin', '<pre style="color:#b00;padding:1em;white-space:pre-wrap">Instinct failed to start: ' + String(e && e.stack || e).replace(/</g, '&lt;') + '</pre>');
     }
   })();
 </script>

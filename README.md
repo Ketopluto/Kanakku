@@ -1,4 +1,4 @@
-# (working title, name to be chosen): a spreadsheet compatible with Excel files
+# Instinct: a spreadsheet compatible with Excel files
 
 An open-source, cross-platform spreadsheet with a Rust core, a TypeScript UI, a Tauri desktop app and a WASM
 web app. It is being built milestone by milestone from [SPEC.md](SPEC.md).

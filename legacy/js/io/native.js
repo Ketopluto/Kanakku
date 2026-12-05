@@ -166,8 +166,8 @@
   }
 
   function build(header, chunks) {
-    if (!header || header.format !== FORMAT) throw new Error('Not an OpenSheet file');
-    if (header.version > VERSION) throw new Error('This file was saved by a newer version of OpenSheet (format ' + header.version + ')');
+    if (!header || header.format !== FORMAT) throw new Error('Not an Instinct file');
+    if (header.version > VERSION) throw new Error('This file was saved by a newer version of Instinct (format ' + header.version + ')');
     const wb = new OX.Workbook();
     const styles = (header.styles || []).map(function (s) { return OX.Style.intern(dec(s)); });
     (header.sheets || []).forEach(function (so) {

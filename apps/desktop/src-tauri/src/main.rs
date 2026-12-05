@@ -9,7 +9,7 @@ fn main() {
         .setup(move |app| {
             use tauri::Manager;
             if let Some(win) = app.get_webview_window("main") {
-                win.set_title(&format!("Spreadsheet (preview) — core {core}"))?;
+                win.set_title(&format!("Instinct (preview) — core {core}"))?;
             }
             Ok(())
         })

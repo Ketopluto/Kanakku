@@ -82,7 +82,7 @@
     const before = app.sheet.getInput(1, 1);
     const depth = app.wb.undoStack.length;
     const snap = OX.Native ? OX.Native.serialize(app.wb) : null;
-    const skip = /^(Open|Save|Save As|Print \/ PDF|New|From Text\/CSV|Excel Workbook|CSV \(active|OpenSheet \(\.osheet\))/;
+    const skip = /^(Open|Save|Save As|Print \/ PDF|New|From Text\/CSV|Workbook \(\.xlsx\)|CSV \(active|Instinct Workbook \(\.osheet\))/;
     document.querySelectorAll('.rpanel').forEach(function (panel) {
       document.querySelectorAll('.rtab')[Array.from(document.querySelectorAll('.rpanel')).indexOf(panel)].click();
       panel.querySelectorAll('.rbtn, .rdrop, .rselect-drop').forEach(function (b) {

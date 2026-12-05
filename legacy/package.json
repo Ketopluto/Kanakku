@@ -15,11 +15,11 @@
   },
   "build": {
     "appId": "org.opensheet.app",
-    "productName": "OpenSheet",
+    "productName": "Instinct",
     "files": ["index.html", "css/**", "js/**", "desktop/**"],
     "fileAssociations": [
       { "ext": "xlsx", "name": "Excel Workbook", "role": "Editor" },
-      { "ext": "osheet", "name": "OpenSheet Workbook", "role": "Editor" }
+      { "ext": "osheet", "name": "Instinct Workbook", "role": "Editor" }
     ],
     "mac": { "target": "dmg", "category": "public.app-category.productivity" },
     "win": { "target": "nsis" }

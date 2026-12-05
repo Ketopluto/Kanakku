@@ -1,4 +1,4 @@
-"""Drive OpenSheet in headless Chrome with real (trusted) key events via the DevTools protocol."""
+"""Drive Instinct in headless Chrome with real (trusted) key events via the DevTools protocol."""
 import base64, json, os, socket, struct, subprocess, sys, tempfile, time, urllib.request
 
 ROOT = sys.argv[1]

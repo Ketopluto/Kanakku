@@ -53,9 +53,9 @@ new|New Workbook|File|Mod+N|create blank empty
 open|Open…|File|Mod+O|load import xlsx csv file
 save|Save|File|Mod+S|write store
 saveAs|Save As…|File|Mod+Shift+S|export download copy
-exportXlsx|Export as Excel Workbook (.xlsx)|File||save xlsx excel
+exportXlsx|Export as Workbook (.xlsx) — compatible with Excel files|File||save xlsx excel
 exportCsv|Export Sheet as CSV|File||save csv comma
-exportOsheet|Export as OpenSheet (.osheet)|File||save native json
+exportOsheet|Export as Instinct Workbook (.osheet)|File||save native json
 print|Print / Save as PDF…|File|Mod+P|pdf printer
 undo|Undo|Edit|Mod+Z|revert back
 redo|Redo|Edit|Mod+Y|repeat again
@@ -163,7 +163,7 @@ zoomOut|Zoom Out|View|Mod+-|smaller
 zoom100|Zoom to 100%|View||actual size reset zoom
 zoomSelection|Zoom to Selection|View||fit
 shortcuts|Keyboard Shortcuts|Help|Mod+/|hotkeys keys help
-about|About OpenSheet|Help||version license
+about|About Instinct|Help||version license
 commandSearch|Search Commands…|Help|{"mac":"Mod+Shift+P","win":"Ctrl+Shift+P"}|command palette tell me
 toggleRibbon|Collapse / Expand Ribbon|View|Mod+F1|hide show ribbon toolbar
 `;
