@@ -1,11 +1,19 @@
 [package]
 name = "calc"
-description = "Dependency graph, dirty tracking, recalculation scheduler, spill manager, iterative calculation (M2)."
+description = "Formula evaluation: values, coercion, evaluator, function library."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[dependencies]
+formula = { path = "../formula" }
+numfmt = { path = "../numfmt" }
+regex = "1"
+
+[dev-dependencies]
+serde_json = "1"
 
 [lints]
 workspace = true

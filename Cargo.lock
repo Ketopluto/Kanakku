@@ -255,6 +255,12 @@ dependencies = [
 [[package]]
 name = "calc"
 version = "0.1.0"
+dependencies = [
+ "formula",
+ "numfmt",
+ "regex",
+ "serde_json",
+]
 
 [[package]]
 name = "camino"

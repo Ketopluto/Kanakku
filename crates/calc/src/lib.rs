@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Dependency graph, dirty tracking, recalculation scheduler, spill manager, iterative calculation (M2).
+//! Formula evaluation: values, Excel's coercion rules, the evaluator and the function library.
 //!
-//! Milestone 1 skeleton: this crate only identifies itself. Its behaviour arrives in the milestone listed in
-//! `docs/plan/`; until then it exposes no functionality (no stubs that pretend to work).
+//! A port of the v0 engine (legacy/js/core/engine.js and functions/*.js), function by function, checked
+//! against it on generated formulas (`examples/eval_lines.rs`, tests/differential). Cell values come from a
+//! [`Host`], so the same evaluator serves workbooks, data-table calculated columns and tests.
+
+pub mod eval;
+pub mod fns;
+pub mod value;
+
+pub use eval::{evaluate, Ctx, Host};
+pub use value::{ErrCode, Matrix, RefV, Value};
 
 /// The crate's version, as built.
 #[must_use]

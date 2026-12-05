@@ -1,0 +1,521 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! The evaluator (v0 `engine.js`: `eval`, `invoke`, `deref`, `matrix`, operators, `finalizeValue`).
+//!
+//! Cell values come from a [`Host`], so the same evaluator serves workbooks, data-table calculated
+//! columns (where `C2` means "this row's C") and tests.
+
+// Port of v0 engine.js: short names and exact float tests mirror the JavaScript.
+#![allow(clippy::many_single_char_names, clippy::float_cmp)]
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use formula::{Node, RefKind};
+
+use crate::fns::{registry, FnKind};
+use crate::value::{compare, to_bool, to_number, to_text, ErrCode, Lambda, Matrix, RefV, Value, R};
+
+/// Where values come from.
+pub trait Host: Sync {
+    /// The (calculated) value of a cell; [`Value::Blank`] when empty.
+    fn cell_value(&self, sheet: usize, r: u32, c: u32) -> Value;
+    /// A sheet by name (case-insensitive).
+    fn sheet_index(&self, name: &str) -> Option<usize>;
+    /// The last used row and column of a sheet (whole-column ranges are trimmed to it).
+    fn used_extent(&self, sheet: usize) -> (u32, u32);
+    /// A defined name: its formula and the sheet it is evaluated on.
+    fn lookup_name(&self, _name: &str, _sheet: usize) -> Option<(Arc<Node>, usize)> {
+        None
+    }
+    /// The local year (dates typed without a year).
+    fn current_year(&self) -> i32 {
+        2026
+    }
+}
+
+/// Variables bound by `LET` / `LAMBDA`.
+#[derive(Debug, Default)]
+pub struct Scope {
+    /// Name (upper case) -> value.
+    pub map: HashMap<String, Value>,
+    /// The enclosing scope.
+    pub parent: Option<Arc<Scope>>,
+}
+
+/// Where a formula is being evaluated.
+#[derive(Clone)]
+pub struct Ctx<'a> {
+    /// The values.
+    pub host: &'a dyn Host,
+    /// Sheet of the formula.
+    pub sheet: usize,
+    /// Row of the formula.
+    pub row: u32,
+    /// Column of the formula.
+    pub col: u32,
+    /// `LET` / `LAMBDA` variables.
+    pub vars: Option<Arc<Scope>>,
+    /// Depth of defined-name evaluation (guards against cycles).
+    pub name_depth: u32,
+}
+
+impl<'a> Ctx<'a> {
+    /// A context for a formula at (sheet, row, col).
+    pub fn new(host: &'a dyn Host, sheet: usize, row: u32, col: u32) -> Self {
+        Self { host, sheet, row, col, vars: None, name_depth: 0 }
+    }
+    /// The local year.
+    pub fn year(&self) -> i32 {
+        self.host.current_year()
+    }
+    /// v0 `toNumber`.
+    ///
+    /// # Errors
+    /// See [`to_number`].
+    pub fn num(&self, v: &Value) -> R<f64> {
+        to_number(v, self.year())
+    }
+
+    /// Reads a reference: one cell's value, or the matrix of a range; other values pass through (v0 `deref`).
+    pub fn deref(&self, v: Value) -> Value {
+        match v {
+            Value::Ref(r) if r.is_cell() => self.host.cell_value(r.sheet, r.r1, r.c1),
+            Value::Ref(r) => Value::arr(self.matrix(&r)),
+            other => other,
+        }
+    }
+
+    /// The values of a range; ranges over 100,000 cells are trimmed to the used area (v0 `matrix`).
+    pub fn matrix(&self, r: &RefV) -> Matrix {
+        let (mut r2, mut c2) = (r.r2, r.c2);
+        if u64::from(r.rows()) * u64::from(r.cols()) > 100_000 {
+            let (er, ec) = self.host.used_extent(r.sheet);
+            r2 = r2.min(er.max(r.r1));
+            c2 = c2.min(ec.max(r.c1));
+        }
+        let rows = (r2 - r.r1 + 1) as usize;
+        let cols = (c2 - r.c1 + 1) as usize;
+        let mut cells = Vec::with_capacity(rows * cols);
+        for i in r.r1..=r2 {
+            for j in r.c1..=c2 {
+                cells.push(self.host.cell_value(r.sheet, i, j));
+            }
+        }
+        Matrix { rows, cols, cells }
+    }
+
+    /// Evaluates a node (v0 `eval`).
+    pub fn eval(&self, n: &Node) -> Value {
+        match n {
+            Node::Num(v) => Value::Num(*v),
+            Node::Str(s) => Value::text(s),
+            Node::Bool(b) => Value::Bool(*b),
+            Node::Err(e) => Value::Err(ErrCode::from_text(e).unwrap_or(ErrCode::Value)),
+            Node::Missing => Value::Missing,
+            // structured references need a table model (workbook tables arrive with the workbook model)
+            Node::RefErr(_) | Node::SRef(_) => Value::Err(ErrCode::Ref),
+            Node::Paren(a) => self.eval(a),
+            Node::Ref(r) => {
+                let sheet = match &r.sheet {
+                    Some(name) => match self.host.sheet_index(name) {
+                        Some(s) => s,
+                        None => return Value::Err(ErrCode::Ref),
+                    },
+                    None => self.sheet,
+                };
+                let to_u = |x: i64| u32::try_from(x).unwrap_or(0);
+                let _ = RefKind::Cell;
+                Value::Ref(RefV { sheet, r1: to_u(r.r1), c1: to_u(r.c1), r2: to_u(r.r2), c2: to_u(r.c2) })
+            }
+            Node::Name(name, sheet) => self.eval_name(name, sheet.as_deref()),
+            Node::Arr(rows) => {
+                Value::arr(Matrix::from_rows(rows.iter().map(|r| r.iter().map(|x| self.eval(x)).collect()).collect()))
+            }
+            Node::Fn(name, args) => self.call(name, args),
+            Node::Un(op, a) => {
+                let v = self.deref(self.eval(a));
+                if *op == "-" {
+                    map_unary(&v, &|x| Ok(Value::Num(-self.num(x)?)))
+                } else {
+                    // unary plus keeps the value
+                    map_unary(&v, &|x| Ok(x.clone()))
+                }
+            }
+            Node::Pct(a) => {
+                let v = self.deref(self.eval(a));
+                map_unary(&v, &|x| Ok(Value::Num(self.num(x)? / 100.0)))
+            }
+            Node::Bin(op, a, b) => {
+                if *op == ":" {
+                    let (x, y) = (self.eval(a), self.eval(b));
+                    if let Value::Err(e) = x {
+                        return Value::Err(e);
+                    }
+                    if let Value::Err(e) = y {
+                        return Value::Err(e);
+                    }
+                    return match (x, y) {
+                        (Value::Ref(p), Value::Ref(q)) if p.sheet == q.sheet => Value::Ref(RefV {
+                            sheet: p.sheet,
+                            r1: p.r1.min(q.r1),
+                            c1: p.c1.min(q.c1),
+                            r2: p.r2.max(q.r2),
+                            c2: p.c2.max(q.c2),
+                        }),
+                        _ => Value::Err(ErrCode::Value),
+                    };
+                }
+                let x = self.deref(self.eval(a));
+                let y = self.deref(self.eval(b));
+                binary(self, op, &x, &y)
+            }
+        }
+    }
+
+    fn eval_name(&self, name: &str, sheet: Option<&str>) -> Value {
+        if sheet.is_none() {
+            let up = name.to_uppercase();
+            let mut s = self.vars.as_deref();
+            while let Some(scope) = s {
+                if let Some(v) = scope.map.get(&up) {
+                    return v.clone();
+                }
+                s = scope.parent.as_deref();
+            }
+        }
+        let scope_sheet = match sheet {
+            Some(n) => match self.host.sheet_index(n) {
+                Some(s) => s,
+                None => return Value::Err(ErrCode::Name),
+            },
+            None => self.sheet,
+        };
+        let Some((ast, host_sheet)) = self.host.lookup_name(name, scope_sheet) else {
+            return Value::Err(ErrCode::Name);
+        };
+        if self.name_depth >= 50 {
+            return Value::Err(ErrCode::Name);
+        }
+        let mut c = self.clone();
+        c.sheet = host_sheet;
+        c.name_depth += 1;
+        c.eval(&ast)
+    }
+
+    fn call(&self, name: &str, args: &[Node]) -> Value {
+        let Some(def) = registry().get(name) else {
+            // a LET-bound or named LAMBDA called by name
+            let mut lam = None;
+            let mut s = self.vars.as_deref();
+            while let Some(scope) = s {
+                if let Some(v) = scope.map.get(name) {
+                    lam = Some(v.clone());
+                    break;
+                }
+                s = scope.parent.as_deref();
+            }
+            if lam.is_none() && self.vars.is_none() {
+                if let Some((ast, _)) = self.host.lookup_name(name, self.sheet) {
+                    lam = Some(self.eval(&ast));
+                }
+            }
+            if let Some(Value::Lambda(l)) = lam {
+                let vals: Vec<Value> = args.iter().map(|a| self.eval(a)).collect();
+                return self.call_lambda(&l, &vals);
+            }
+            return Value::Err(ErrCode::Name);
+        };
+        if let FnKind::Lazy(f) = def.kind {
+            return f(args, self).unwrap_or_else(Value::Err);
+        }
+        let n = args.len();
+        if n < def.min || def.max.is_some_and(|m| n > m) {
+            return Value::Err(ErrCode::Value);
+        }
+        let vals: Vec<Value> = args.iter().map(|a| self.eval(a)).collect();
+        self.invoke(def.kind, vals)
+    }
+
+    /// Calls a `LAMBDA` with evaluated arguments.
+    pub fn call_lambda(&self, l: &Lambda, args: &[Value]) -> Value {
+        if args.len() > l.params.len() {
+            return Value::Err(ErrCode::Value);
+        }
+        let mut map = HashMap::new();
+        for (k, p) in l.params.iter().enumerate() {
+            map.insert(p.clone(), args.get(k).cloned().unwrap_or(Value::Missing));
+        }
+        let mut c = self.clone();
+        c.vars = Some(Arc::new(Scope { map, parent: self.vars.clone() }));
+        c.eval(&l.body)
+    }
+
+    /// Calls a function with evaluated arguments, lifting scalar functions over arrays (v0 `invoke`).
+    pub fn invoke(&self, kind: FnKind, mut args: Vec<Value>) -> Value {
+        match kind {
+            FnKind::Plain(f) => f(&args, self).unwrap_or_else(Value::Err),
+            FnKind::Scalar(f, array_args) => {
+                let (mut lift, mut rows, mut cols) = (false, 1usize, 1usize);
+                for (i, a) in args.iter_mut().enumerate() {
+                    if array_args.contains(&i) {
+                        continue;
+                    }
+                    if let Value::Ref(r) = a {
+                        *a = if r.is_cell() {
+                            self.host.cell_value(r.sheet, r.r1, r.c1)
+                        } else {
+                            Value::arr(self.matrix(r))
+                        };
+                    }
+                    if let Value::Arr(m) = a {
+                        if m.rows == 1 && m.cols == 1 {
+                            *a = m.cells[0].clone();
+                            continue;
+                        }
+                        lift = true;
+                        rows = rows.max(m.rows);
+                        cols = cols.max(m.cols);
+                    }
+                }
+                if !lift {
+                    return f(&args, self).unwrap_or_else(Value::Err);
+                }
+                let mut cells = Vec::with_capacity(rows * cols);
+                for i in 0..rows {
+                    for j in 0..cols {
+                        let sa: Vec<Value> = args
+                            .iter()
+                            .enumerate()
+                            .map(|(k, a)| match a {
+                                Value::Arr(m) if !array_args.contains(&k) => {
+                                    let ri = if m.rows == 1 { 0 } else { i };
+                                    let ci = if m.cols == 1 { 0 } else { j };
+                                    if ri >= m.rows || ci >= m.cols {
+                                        Value::Err(ErrCode::NA)
+                                    } else {
+                                        m.get(ri, ci).clone()
+                                    }
+                                }
+                                other => other.clone(),
+                            })
+                            .collect();
+                        let v = f(&sa, self).unwrap_or_else(Value::Err);
+                        cells.push(match v {
+                            Value::Arr(m) => m.cells.first().cloned().unwrap_or(Value::Blank),
+                            other => other,
+                        });
+                    }
+                }
+                Value::arr(Matrix { rows, cols, cells })
+            }
+            FnKind::Lazy(_) => Value::Err(ErrCode::Value),
+        }
+    }
+
+    /// The final value of a formula: references read, a blank result as 0, non-finite numbers as `#NUM!`,
+    /// a 1x1 array as its value (v0 `finalizeValue`).
+    pub fn finalize(&self, v: Value) -> Value {
+        let v = self.deref(v);
+        match v {
+            Value::Arr(m) => {
+                if m.rows == 0 || m.cols == 0 {
+                    return Value::Err(ErrCode::Calc);
+                }
+                if m.rows == 1 && m.cols == 1 {
+                    return Self::finalize_scalar(m.cells[0].clone());
+                }
+                let cells = m
+                    .cells
+                    .iter()
+                    .map(|x| if matches!(x, Value::Ref(_)) { Value::Err(ErrCode::Value) } else { x.clone() })
+                    .collect();
+                Value::arr(Matrix { rows: m.rows, cols: m.cols, cells })
+            }
+            other => Self::finalize_scalar(other),
+        }
+    }
+
+    fn finalize_scalar(v: Value) -> Value {
+        match v {
+            Value::Blank | Value::Missing => Value::Num(0.0),
+            Value::Num(x) if !x.is_finite() => Value::Err(ErrCode::Num),
+            Value::Lambda(_) => Value::Err(ErrCode::Calc),
+            other => other,
+        }
+    }
+}
+
+/// Evaluates formula text at (sheet, row, col) to its final value.
+pub fn evaluate(host: &dyn Host, src: &str, sheet: usize, row: u32, col: u32) -> Value {
+    match formula::parse(src) {
+        Ok(ast) => {
+            let ctx = Ctx::new(host, sheet, row, col);
+            ctx.finalize(ctx.eval(&ast))
+        }
+        Err(_) => Value::Err(ErrCode::Name),
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Operators (v0 mapUnary / binary / scalarBinary)
+
+fn map_unary(v: &Value, f: &dyn Fn(&Value) -> R) -> Value {
+    let one = |x: &Value| -> Value {
+        match x {
+            Value::Err(e) => Value::Err(*e),
+            Value::Missing => f(&Value::Num(0.0)).unwrap_or_else(Value::Err),
+            other => f(other).unwrap_or_else(Value::Err),
+        }
+    };
+    match v {
+        Value::Arr(m) => Value::arr(Matrix { rows: m.rows, cols: m.cols, cells: m.cells.iter().map(one).collect() }),
+        other => one(other),
+    }
+}
+
+/// A binary operator over values, broadcasting arrays (v0 `binary`).
+pub fn binary(ctx: &Ctx, op: &str, a: &Value, b: &Value) -> Value {
+    if matches!(a, Value::Arr(_)) || matches!(b, Value::Arr(_)) {
+        let one = |v: &Value| Arc::new(Matrix { rows: 1, cols: 1, cells: vec![v.clone()] });
+        let ma = if let Value::Arr(m) = a { m.clone() } else { one(a) };
+        let mb = if let Value::Arr(m) = b { m.clone() } else { one(b) };
+        let rows = ma.rows.max(mb.rows);
+        let cols = ma.cols.max(mb.cols);
+        let pick = |m: &Matrix, i: usize, j: usize| -> Option<Value> {
+            let ri = if m.rows == 1 { 0 } else { i };
+            let ci = if m.cols == 1 { 0 } else { j };
+            (ri < m.rows && ci < m.cols).then(|| m.get(ri, ci).clone())
+        };
+        let mut cells = Vec::with_capacity(rows * cols);
+        for i in 0..rows {
+            for j in 0..cols {
+                cells.push(match (pick(&ma, i, j), pick(&mb, i, j)) {
+                    (Some(x), Some(y)) => scalar_binary(ctx, op, &x, &y),
+                    _ => Value::Err(ErrCode::NA),
+                });
+            }
+        }
+        return Value::arr(Matrix { rows, cols, cells });
+    }
+    scalar_binary(ctx, op, a, b)
+}
+
+fn check_num(x: f64) -> Value {
+    if x.is_finite() {
+        Value::Num(x)
+    } else {
+        Value::Err(ErrCode::Num)
+    }
+}
+
+/// JavaScript's `Math.pow` as JavaScriptCore computes it: whole exponents from 0 to 1000 by repeated
+/// squaring (so the last digit matches the v0 engine), others by the C library.
+pub fn js_pow(x: f64, y: f64) -> f64 {
+    if y.is_nan() || (y.is_infinite() && x.abs() == 1.0) {
+        return f64::NAN;
+    }
+    if y.fract() == 0.0 && (0.0..=1000.0).contains(&y) {
+        // y is a whole number in 0..=1000
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let mut n = y as u32;
+        let (mut result, mut base) = (1.0f64, x);
+        while n != 0 {
+            if n & 1 == 1 {
+                result *= base;
+            }
+            base *= base;
+            n >>= 1;
+        }
+        return result;
+    }
+    // JavaScriptCore computes these through sqrt
+    if x.is_finite() && x != 0.0 {
+        if y == 0.5 {
+            return x.sqrt();
+        }
+        if y == -0.5 {
+            return 1.0 / x.sqrt();
+        }
+    }
+    x.powf(y)
+}
+
+/// JavaScript's `Math.sign` (keeps -0 and NaN).
+pub fn js_sign(x: f64) -> f64 {
+    if x > 0.0 {
+        1.0
+    } else if x < 0.0 {
+        -1.0
+    } else {
+        x
+    }
+}
+
+/// `x ^ y` with Excel's special cases (v0 `^`).
+pub fn power(x: f64, y: f64) -> Value {
+    if x == 0.0 && y == 0.0 {
+        return Value::Err(ErrCode::Num);
+    }
+    if x == 0.0 && y < 0.0 {
+        return Value::Err(ErrCode::Div0);
+    }
+    if x < 0.0 && y.floor() != y {
+        // odd roots like (-8)^(1/3)
+        let inv = 1.0 / y;
+        if (inv - inv.round()).abs() < 1e-10 && inv.round() % 2.0 != 0.0 {
+            return Value::Num(-js_pow(-x, y));
+        }
+        return Value::Err(ErrCode::Num);
+    }
+    check_num(js_pow(x, y))
+}
+
+fn scalar_binary(ctx: &Ctx, op: &str, a: &Value, b: &Value) -> Value {
+    let a = if matches!(a, Value::Missing) { &Value::Blank } else { a };
+    let b = if matches!(b, Value::Missing) { &Value::Blank } else { b };
+    if let Value::Err(e) = a {
+        return Value::Err(*e);
+    }
+    if let Value::Err(e) = b {
+        return Value::Err(*e);
+    }
+    let r = (|| -> R {
+        Ok(match op {
+            "+" | "-" => {
+                let (x, y) = (ctx.num(a)?, ctx.num(b)?);
+                let r = if op == "+" { x + y } else { x - y };
+                // Excel snaps cancellation noise to zero
+                if r != 0.0 && r.abs() < x.abs().max(y.abs()) * 1e-15 {
+                    return Ok(Value::Num(0.0));
+                }
+                check_num(r)
+            }
+            "*" => check_num(ctx.num(a)? * ctx.num(b)?),
+            "/" => {
+                let (x, y) = (ctx.num(a)?, ctx.num(b)?);
+                if y == 0.0 {
+                    return Ok(Value::Err(ErrCode::Div0));
+                }
+                check_num(x / y)
+            }
+            "^" => power(ctx.num(a)?, ctx.num(b)?),
+            "&" => Value::text(&(to_text(a)? + &to_text(b)?)),
+            "=" => Value::Bool(compare(a, b).is_eq()),
+            "<>" => Value::Bool(compare(a, b).is_ne()),
+            "<" => Value::Bool(compare(a, b).is_lt()),
+            ">" => Value::Bool(compare(a, b).is_gt()),
+            "<=" => Value::Bool(compare(a, b).is_le()),
+            ">=" => Value::Bool(compare(a, b).is_ge()),
+            _ => Value::Err(ErrCode::Value),
+        })
+    })();
+    r.unwrap_or_else(Value::Err)
+}
+
+/// v0 `toBool` with the evaluator's blank handling.
+///
+/// # Errors
+/// See [`to_bool`].
+pub fn truthy(v: &Value) -> R<bool> {
+    to_bool(v)
+}
