@@ -189,9 +189,23 @@
   };
 
   /** Stream a CSV file into a new data table. */
-  BigUI.importCSV = async function (app, file) {
+  BigUI.RAM_WARN_BYTES = 512 * 1048576;
+  BigUI.importCSV = async function (app, file, opts_force) {
     let store;
     try { store = await BigUI.store(); } catch (e) { app.alert(e.message); return null; }
+    // Without disk storage the whole table lives in RAM: warn *before* a large import, not after.
+    if (store.backend === 'memory' && file.size > BigUI.RAM_WARN_BYTES && !opts_force) {
+      const go = await new Promise(function (resolve) {
+        const h = OX.h, gb = (file.size / 1e9).toFixed(1);
+        OX.Dialogs.dialog({ title: 'Large file without disk storage', width: 540, body: [
+          h('p', '“' + (file.name || 'This file') + '” is ' + gb + ' GB. OpenSheet is running from a local file, where browsers don\'t allow disk storage, so the data would be held in memory and may exceed what this browser tab can use.'),
+          h('p', 'For data of this size, use disk storage — it has no practical size limit:'),
+          h('ul', h('li', 'Desktop app: run OpenSheet with the desktop app, or'), h('li', 'Browser: serve the OpenSheet folder (for example: python3 -m http.server 8000) and open http://localhost:8000.'))],
+        buttons: [{ label: 'Cancel', action: function () { resolve(false); } }, { label: 'Import into Memory Anyway', primary: true, action: function () { resolve(true); } }],
+        onClose: function () { resolve(false); } });
+      });
+      if (!go) return null;
+    }
     const pr = progress('Importing ' + (file.name || 'data'), true);
     try {
       const info = await store.importCSV(file, { name: (file.name || 'Data').replace(/\.[^.]+$/, ''), signal: pr.signal, onProgress: pr.update });
@@ -422,7 +436,7 @@
     await sh.refreshInfo();
   };
 
-  BigUI.exportCSV = async function (app) {
+  BigUI.exportCSV = async function (app, delimiter) {
     const sh = app.sheet;
     const name = sh.name + '.csv';
     let writable = null;
@@ -431,7 +445,7 @@
       catch (e) { if (e && e.name === 'AbortError') return; writable = null; }
     }
     await runLong(app, 'Exporting ' + sh.info.rows.toLocaleString() + ' rows', async function (pr) {
-      const out = await sh.t.exportCSV(writable, { delimiter: ',', onProgress: pr.update, signal: pr.signal });
+      const out = await sh.t.exportCSV(writable, { delimiter: delimiter || ',', onProgress: pr.update, signal: pr.signal });
       if (!writable && out) app.download(out, name);
     });
     app.toast('Exported ' + name);
@@ -593,4 +607,92 @@
     await sh.refreshInfo();
     app.toast('Pasted ' + edits.length.toLocaleString() + ' cells.');
   };
+})(globalThis.OX = globalThis.OX || {});
+(function (OX) {
+  'use strict';
+  const BigUI = OX.BigUI;
+  const SHEET_ROW_LIMIT = OX.MAX_ROWS;   // .xlsx/.ods row limit (incl. header row)
+
+  /** Copy a data table into a regular in-memory sheet (header + up to the format's row limit). */
+  async function materialize(app, bs, onProgress, signal) {
+    const sh = new OX.Sheet(app.wb, bs.name);
+    const cols = bs.info.cols, ncols = cols.length;
+    const styles = cols.map(function (c) { return OX.Style.intern(Object.assign({}, c.style || {}, c.nf ? { nf: c.nf } : {})); });
+    cols.forEach(function (c, j) { sh.cells.set(j, { v: c.name, s: OX.Style.intern({ b: true }) }); if (c.width) sh.colWidths.set(j, c.width); });
+    const n = Math.min(bs.info.rows, SHEET_ROW_LIMIT - 1);
+    for (let start = 0; start < n; start += 10000) {
+      if (signal && signal.aborted) throw Object.assign(new Error('cancelled'), { name: 'AbortError' });
+      const res = await bs.t.getRows(start, Math.min(10000, n - start), 0, ncols - 1);
+      res.values.forEach(function (row, i) {
+        const r = start + i + 1;
+        row.forEach(function (v, j) {
+          if (v === null || v === undefined || v === '') return;
+          const cell = { v: v && typeof v === 'object' && v.e ? OX.err(v.e) : v };
+          if (styles[j]) cell.s = styles[j];
+          sh.cells.set(r * 16384 + j, cell);
+        });
+      });
+      if (onProgress) onProgress({ phase: 'preparing', done: start, total: n });
+    }
+    sh.freezeRows = 1;
+    return { sheet: sh, truncated: bs.info.rows > n };
+  }
+
+  /** Returns true when it took over the save (async decision / alternative export). */
+  BigUI.interceptSave = function (app, fmt, name, reuseHandle) {
+    const bigs = app.wb.sheets.filter(BigUI.isBig);
+    if (!bigs.length) return false;
+    // a decision made for this save flow (it may call saveAs again, e.g. after export validation) still applies
+    const d = app._bigSaveDecision;
+    // (only when export validation re-enters this same save; every new save asks again)
+    if (d && d.fmt === fmt && (app._bigSaveGo || app._exportChecked) && Date.now() - d.t < 600000) { app._bigSaveGo = false; app._bigSwap = d.swap; return false; }
+    const active = BigUI.isBig(app.sheet);
+    const h = OX.h;
+    if (fmt === 'csv' || fmt === 'tsv') {
+      if (!active) return false;
+      BigUI.exportCSV(app, fmt === 'tsv' ? '\t' : ',');
+      return true;
+    }
+    if (fmt === 'html' || fmt === 'json') {
+      if (!active) return false;
+      app.alert('Data tables can be exported as CSV (File › Export › CSV). ' + fmt.toUpperCase() + ' export works for regular sheets.');
+      return true;
+    }
+    const again = function (swap) {
+      app._bigSaveDecision = { fmt: fmt, swap: swap, version: app.wb.version, t: Date.now() };
+      app._bigSaveGo = true;   // one-shot: this call proceeds with the decision
+      try { app.saveAs(fmt, name, reuseHandle); } finally { app._bigSaveGo = false; setTimeout(function () { app._bigSwap = null; }, 0); }
+    };
+    const list = h('ul', bigs.map(function (b) { return h('li', '“' + b.name + '” — ' + b.info.rows.toLocaleString() + ' rows × ' + b.info.cols.length + ' columns'); }));
+    if (fmt === 'osheet') {
+      OX.Dialogs.dialog({ title: 'Data tables and .osheet files', width: 520, body: [
+        h('p', 'This workbook contains data tables:'), list,
+        h('p', 'Their data stays in this browser\'s storage on this computer (it can be far larger than a file). The .osheet file keeps a link, so the tables reopen here. To move the data elsewhere, export each data table as CSV.')],
+      buttons: [{ label: 'Cancel' }, { label: 'Save', primary: true, action: function () { setTimeout(function () { again(null); }, 0); } }] });
+      return true;
+    }
+    // xlsx / ods
+    const tooBig = bigs.some(function (b) { return b.info.rows > SHEET_ROW_LIMIT - 1; });
+    OX.Dialogs.dialog({ title: 'Data tables in a .' + fmt + ' file', width: 560, body: [
+      h('p', 'This workbook contains data tables, which aren\'t stored in .' + fmt + ' files automatically:'), list,
+      h('p', 'Include them to write their rows as regular sheets' + (tooBig ? ' — .' + fmt + ' sheets hold at most 1,048,576 rows, so only the first 1,048,575 data rows of larger tables fit (export those as CSV to keep everything).' : '.')),
+      h('p.hint', 'Leaving them out saves the other sheets only. Nothing is ever dropped silently.')],
+    buttons: [
+      { label: 'Cancel' },
+      { label: 'Save Without Data Tables', action: function () { setTimeout(function () { again(function (sheets) { return sheets.filter(function (s) { return !BigUI.isBig(s); }); }); }, 0); } },
+      { label: 'Include Data Tables', primary: true, action: function () {
+        setTimeout(async function () {
+          const pr = BigUI.progress('Preparing data tables', true);
+          const map = new Map();
+          try {
+            for (const b of bigs) { const m = await materialize(app, b, pr.update, pr.signal); map.set(b, m.sheet); }
+          } catch (e) { pr.close(); if (!(e && e.name === 'AbortError')) app.alert('Could not prepare the data tables: ' + e.message); return; }
+          pr.close();
+          again(function (sheets) { return sheets.map(function (s) { return map.get(s) || s; }); });
+          if (tooBig) app.toast('Saved the first 1,048,575 rows of the larger data tables (the .' + fmt + ' limit). Use CSV export for the full data.');
+        }, 0);
+      } }] });
+    return true;
+  };
+  BigUI.materialize = materialize;
 })(globalThis.OX = globalThis.OX || {});

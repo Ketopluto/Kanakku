@@ -115,7 +115,8 @@
   // ---------- pages ----------
   function listRange(a, b, hidden) { const out = []; for (let i = a; i <= b; i++) if (!hidden(i)) out.push(i); return out; }
   function buildJob(app, scope) {
-    const sheets = scope === 'workbook' ? app.wb.sheets.filter(function (s) { return !s.hidden; }) : [app.sheet];
+    // data tables (100M-row mode) are not paginated: printing them is not meaningful; export as CSV instead
+    const sheets = scope === 'workbook' ? app.wb.sheets.filter(function (s) { return !s.hidden && !(OX.BigUI && OX.BigUI.isBig(s)); }) : [app.sheet];
     const job = [];
     sheets.forEach(function (sh) {
       let opts = null;

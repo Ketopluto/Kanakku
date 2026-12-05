@@ -1007,7 +1007,16 @@
     }
 
     /** Build file bytes for a format. */
+    /** Build file bytes; data-table sheets are swapped for their materialized copies (or left out) when requested. */
     buildFile(fmt) {
+      const swap = this._bigSwap;
+      if (!swap) return this._buildFile(fmt);
+      const wb = this.wb, orig = wb.sheets, origActive = wb.activeSheet, active = orig[origActive];
+      wb.sheets = swap(orig);
+      wb.activeSheet = Math.max(0, wb.sheets.indexOf(active));
+      try { return this._buildFile(fmt); } finally { wb.sheets = orig; wb.activeSheet = origActive; }
+    }
+    _buildFile(fmt) {
       if (fmt === 'xlsx') return { data: OX.XLSX.write(this.wb), mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ext: 'xlsx' };
       if (fmt === 'osheet') return { data: OX.Native.serializeBytes(this.wb), mime: 'application/json', ext: 'osheet' };
       if (fmt === 'csv' || fmt === 'tsv') {
@@ -1023,11 +1032,17 @@
 
     saveAs(fmt, name, reuseHandle) {
       const self = this;
+      // workbooks containing data tables need a decision first (they don't fit inside the file formats)
+      if (OX.BigUI && OX.BigUI.interceptSave(this, fmt, name, reuseHandle)) return;
       let out;
       try { out = this.buildFile(fmt); } catch (e) { console.error(e); this.alert('Could not save: ' + e.message); return; }
       // read the produced file back and compare before writing it (never silently write a corrupt file)
       if (OX.Persistence && (fmt === 'xlsx' || fmt === 'ods') && !this._exportChecked) {
-        const check = OX.Persistence.validateExport(this.wb, fmt, out.data);
+        // validate against exactly the sheets that went into the file (data tables may be materialized or left out)
+        let check;
+        const swap = this._bigSwap, origSheets = this.wb.sheets;
+        if (swap) this.wb.sheets = swap(origSheets);
+        try { check = OX.Persistence.validateExport(this.wb, fmt, out.data); } finally { this.wb.sheets = origSheets; }
         if (!check.ok) { OX.Persistence.confirmExport(this, fmt, check, function () { self._exportChecked = true; try { self.saveAs(fmt, name, reuseHandle); } finally { self._exportChecked = false; } }); return; }
       }
       if (OX.Persistence) OX.Persistence.setStatus('saving');

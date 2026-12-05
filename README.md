@@ -39,8 +39,9 @@ npm run dist:mac     # build a .dmg (on macOS)
 npm run dist:win     # build an installer (on Windows)
 ```
 
-> The desktop wrapper (`desktop/main.js`) is a minimal standard Electron shell. It has not been built yet,
-> because no Node.js was available during development; the browser version is what has been tested.
+> The desktop wrapper (`desktop/main.js`) serves the app from a secure `app://` origin, so data tables can use
+> disk storage there too. It has **not been built or run yet**, because no Node.js was available during
+> development. The browser version is what has been tested.
 
 ## Highlights
 
@@ -69,6 +70,25 @@ Shortcuts:
 | Editing a cell on a 100k-cell sheet with 50k dependent formulas | ~20 ms (incremental recalc) |
 | Opening a 1.4M-cell `.xlsx` | Seconds (see the workflow E timings in `tests/e2e/workflows_test.py`) |
 | **Data table: 100,000,000 rows × 6 columns (4.36 GB CSV)**, 8 GB RAM, served over localhost | Import 75 s; jump to the last row 35 ms; random jumps 24–36 ms; sum of 100M values 2.3 s; sort 28.5 s; filter 25 s; calculated column 2.6 s; cell edit about 15 ms; about 650 MB memory |
+
+## Limits and what hasn't been tested
+
+- **Regular sheets:**
+  - The grid is Excel's 1,048,576 × 16,384.
+  - A single sheet holds up to about 16.7 million non-empty cells (a JavaScript `Map` limit), within the
+    browser tab's memory (a few GB).
+  - Bigger datasets belong in data tables. Large CSV files open as data tables automatically; large `.xlsx`
+    files open as regular sheets.
+- **Data tables:**
+  - The data lives in this browser's storage on this computer (on disk when served over `http(s)`), not inside
+    `.osheet` or `.xlsx` files. An `.osheet` keeps a link to it.
+  - Saving to `.xlsx` or `.ods` asks whether to include the data, up to the formats' 1,048,576 rows.
+  - CSV export always has everything.
+- **Not tested yet:**
+  - Microsoft Excel opening our exports. They are verified with openpyxl, in both directions.
+  - Safari and Firefox. All code parses in JavaScriptCore, Safari's engine, but the app hasn't been run there.
+  - A real Windows machine. Windows keyboard behavior was tested in Chrome's Windows emulation.
+  - The Electron desktop build.
 
 ## Development
 

@@ -1,0 +1,1 @@
+const files = arguments; let bad = 0; for (let i = 0; i < files.length; i++) { try { new Function(read(files[i])); } catch (e) { bad++; print("SYNTAX " + files[i] + ": " + e); } } print("checked " + files.length + " files, " + bad + " syntax errors");
