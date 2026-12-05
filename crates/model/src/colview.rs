@@ -377,8 +377,46 @@ fn is_general(nf: Option<&str>) -> bool {
 // ------------------------------------------------------------------------------------------------
 
 impl Table {
-    /// Decodes one column of one block.
+    /// Decodes one column of one block, with cell edits applied.
     pub(crate) fn decode_block(&self, bi: usize, col: usize) -> io::Result<BlockCol> {
+        let mut bc = self.decode_stored(bi, col)?;
+        let b = &self.meta.blocks[bi];
+        let (r0, r1) = (b.row0, b.row0 + u64::from(b.rows));
+        let mut extra: Vec<Arc<str>> = Vec::new();
+        let base = bc.dict.as_ref().map_or(0, |d| d.len());
+        for (p, v) in self.edits.range(col, r0..r1) {
+            let i = to_usize(p - r0);
+            bc.tags[i] = v.tag();
+            bc.nums[i] = 0.0;
+            match v {
+                crate::coledit::CellValue::Num(x) => bc.nums[i] = *x,
+                crate::coledit::CellValue::Bool(x) => bc.nums[i] = if *x { 1.0 } else { 0.0 },
+                crate::coledit::CellValue::Err(e) => bc.nums[i] = f64::from(*e),
+                crate::coledit::CellValue::Text(s) => {
+                    if bc.idx.len() < bc.tags.len() {
+                        bc.idx = vec![0; bc.tags.len()];
+                    }
+                    bc.idx[i] = u32::try_from(base + extra.len()).unwrap_or(u32::MAX);
+                    extra.push(Arc::clone(s));
+                }
+                crate::coledit::CellValue::Blank => {}
+            }
+        }
+        if !extra.is_empty() {
+            // the block's dictionary plus the edited texts
+            let (mut offsets, mut bytes) =
+                bc.dict.as_ref().map_or_else(|| (vec![0u32], Vec::new()), |d| (d.offsets.clone(), d.bytes.clone()));
+            for s in &extra {
+                bytes.extend_from_slice(s.as_bytes());
+                offsets.push(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
+            }
+            bc.dict = Some(Arc::new(DictData { offsets, bytes }));
+        }
+        Ok(bc)
+    }
+
+    /// Decodes one column of one block as stored (without edits).
+    fn decode_stored(&self, bi: usize, col: usize) -> io::Result<BlockCol> {
         let b = &self.meta.blocks[bi];
         let n = b.rows as usize;
         let mut out = BlockCol { tags: vec![T_BLANK; n], nums: vec![0.0; n], idx: Vec::new(), dict: None };
@@ -492,7 +530,9 @@ impl Table {
         let row0 = row0.min(total);
         let count = count.min(to_usize(total - row0));
         let Some(phys) = self.map_rows(row0, count)? else {
-            return self.get_rows_physical(row0, count, col0, col1);
+            let mut p = self.get_rows_physical(row0, count, col0, col1)?;
+            self.apply_edits(&mut p, |i| row0 + i as u64);
+            return Ok(p);
         };
         let ncols = self.meta.cols.len();
         let col1 = col1.min(ncols.saturating_sub(1));
@@ -561,7 +601,41 @@ impl Table {
                 }
             }
         }
-        Ok(RowsPayload { row0, count, col0, cols })
+        let mut payload = RowsPayload { row0, count, col0, cols };
+        self.apply_edits(&mut payload, |i| u64::from(phys[i]));
+        Ok(payload)
+    }
+
+    /// Replaces cells of a payload with their edits; `phys(i)` is the physical row of output row `i`.
+    fn apply_edits(&self, p: &mut RowsPayload, phys: impl Fn(usize) -> u64) {
+        if self.edits.is_empty() {
+            return;
+        }
+        let count = p.count;
+        for (j, col) in p.cols.iter_mut().enumerate() {
+            let c = p.col0 + j;
+            let Some(m) = self.edits.by_col.get(&c) else { continue };
+            if m.is_empty() {
+                continue;
+            }
+            for i in 0..count {
+                let Some(v) = m.get(&phys(i)) else { continue };
+                col.t[i] = v.tag();
+                col.v[i] = 0.0;
+                if let Some(s) = col.s.as_mut() {
+                    s[i] = None;
+                }
+                match v {
+                    crate::coledit::CellValue::Num(x) => col.v[i] = *x,
+                    crate::coledit::CellValue::Bool(x) => col.v[i] = if *x { 1.0 } else { 0.0 },
+                    crate::coledit::CellValue::Err(e) => col.v[i] = f64::from(*e),
+                    crate::coledit::CellValue::Text(s) => {
+                        col.s.get_or_insert_with(|| vec![None; count])[i] = Some(s.to_string());
+                    }
+                    crate::coledit::CellValue::Blank => {}
+                }
+            }
+        }
     }
 
     /// One cell, read with the fewest bytes: text is looked up in the block dictionary entry by entry unless
@@ -639,7 +713,9 @@ impl Table {
         }
         let row1 = row1.min(total - 1);
         let n = to_usize(row1 - row0 + 1);
-        if self.map_rows(0, 0)?.is_none() {
+        let edited = self.edits.by_col.get(&col).is_some_and(|m| !m.is_empty());
+        let identity = self.map_rows(0, 0)?.is_none();
+        if identity && !edited {
             return self.aggregate_physical(col, row0, row1);
         }
         let mut acc = Acc::default();
@@ -654,10 +730,18 @@ impl Table {
                 }
             }
         } else {
-            let phys = self.map_rows(row0, n)?.unwrap_or_default();
             let mut bits = vec![0u64; to_usize(self.meta.rows).div_ceil(64)];
-            for p in phys {
-                bits[(p >> 6) as usize] |= 1 << (p & 63);
+            match self.map_rows(row0, n)? {
+                Some(phys) => {
+                    for p in phys {
+                        bits[(p >> 6) as usize] |= 1 << (p & 63);
+                    }
+                }
+                None => {
+                    for p in to_usize(row0)..=to_usize(row1) {
+                        bits[p >> 6] |= 1 << (p & 63);
+                    }
+                }
             }
             for bi in 0..self.meta.blocks.len() {
                 let b0 = to_usize(self.meta.blocks[bi].row0);

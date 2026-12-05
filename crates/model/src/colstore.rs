@@ -531,6 +531,8 @@ pub struct Table {
     dicts: Mutex<(DictCache, usize)>,
     /// Per-column match bitsets of the last search (see `colview`), keyed by the query.
     pub(crate) find_cache: Mutex<Option<(String, FindBits)>>,
+    /// Cell edits over the stored blocks (`edits.jsonl`).
+    pub(crate) edits: crate::coledit::Edits,
 }
 
 /// Per-column bitsets of matching cells over physical rows.
@@ -588,12 +590,14 @@ impl Table {
     /// I/O errors, or a malformed `table.json`.
     pub fn open(dir: &Path) -> io::Result<Self> {
         let meta = TableMeta::load(dir)?;
+        let edits = crate::coledit::Edits::load(dir)?;
         Ok(Self {
             meta,
             dir: dir.to_path_buf(),
             handles: Mutex::new(Vec::new()),
             dicts: Mutex::new((HashMap::new(), 0)),
             find_cache: Mutex::new(None),
+            edits,
         })
     }
 

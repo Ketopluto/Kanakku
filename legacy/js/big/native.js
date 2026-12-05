@@ -4,8 +4,8 @@
  *     reusing the stored table when the same file is imported again unchanged;
  *   - reads, the status bar, column names/formats/widths/styles run natively.
  * Tables imported earlier by the JavaScript engine keep working through it (routed by table id: native ids
- * start with "n-"). Sorting and filtering run natively too. Operations the native engine doesn't have yet
- * (editing) say
+ * start with "n-"). Sort, filter, find, export and cell editing run natively too. Operations the native
+ * engine doesn't have yet (inserting/deleting rows and columns, calculated columns) say
  * so plainly instead of failing or falling back silently.
  * In a browser this file does nothing. */
 (function (OX) {
@@ -26,7 +26,7 @@
   const invoke = function (cmd, args, opts) { return TAURI.invoke(cmd, args || {}, opts); };
   const isNativeId = function (id) { return typeof id === 'string' && id.indexOf('n-') === 0; };
   const ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#GETTING_DATA'];
-  const NOT_YET_TEXT = 'isn\'t in the new fast engine yet — editing is coming next.';
+  const NOT_YET_TEXT = 'isn\'t in the new fast engine yet — inserting and deleting rows and columns are coming next.';
 
   function notYet(what) {
     const e = new Error(what + ' ' + NOT_YET_TEXT);
@@ -154,7 +154,8 @@
         { phase: 'export', onProgress: opts.onProgress, signal: opts.signal });
     }
     exportCSV() { return Promise.reject(notYet('CSV export to a stream')); }
-    setCells() { return Promise.reject(notYet('Editing')); }
+    /** cells: [{row (display), col, value}] with value a number, string, boolean, {e} or null. */
+    setCells(cells) { return invoke('native_set_cells', { id: this.id, cells: cells || [] }).catch(function (e) { throw toError(e); }); }
     setColumnFormula() { return Promise.reject(notYet('Calculated columns')); }
     addColumn() { return Promise.reject(notYet('Adding columns')); }
     deleteColumns() { return Promise.reject(notYet('Deleting columns')); }
@@ -387,9 +388,7 @@
 
   // ----- operations the native engine doesn't have yet: say so, never fail silently -----
   const NOT_YET_CMDS = {
-    insertRows: 'Inserting rows',
-    deleteRows: 'Deleting rows', insertCols: 'Adding columns', deleteCols: 'Deleting columns', clearContents: 'Editing',
-    undo: 'Undo', redo: 'Redo'
+    insertRows: 'Inserting rows', deleteRows: 'Deleting rows', insertCols: 'Adding columns', deleteCols: 'Deleting columns'
   };
   const tell = function (app, what) { app.toast(what + ' ' + NOT_YET_TEXT); };
   const route = BigUI.route;
@@ -397,15 +396,10 @@
     if (isNativeSheet(app.sheet) && NOT_YET_CMDS[id]) { tell(app, NOT_YET_CMDS[id]); return true; }
     return route(app, id, arg);
   };
+  // typed formulas define calculated columns, which need the formula engine (not native yet)
   const commitEdit = BigUI.commitEdit;
   BigUI.commitEdit = function (app, sh, r, c, text) {
-    if (isNativeSheet(sh) && r !== 0) { tell(app, 'Editing'); return Promise.resolve(); }
-    return commitEdit(app, sh, r, c, text);   // header row: renames the column, which works natively
+    if (isNativeSheet(sh) && r !== 0 && String(text)[0] === '=') { tell(app, 'Calculated columns (formulas in data tables)'); return Promise.resolve(); }
+    return commitEdit(app, sh, r, c, text);
   };
-  const wrap = function (name, what) {
-    const orig = BigUI[name];
-    BigUI[name] = function (app) { if (isNativeSheet(app.sheet)) { tell(app, what); return Promise.resolve(); } return orig.apply(this, arguments); };
-  };
-  wrap('paste', 'Pasting');
-  wrap('clear', 'Editing');
 })(globalThis.OX = globalThis.OX || {});

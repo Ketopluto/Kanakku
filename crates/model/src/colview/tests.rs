@@ -363,3 +363,61 @@ fn export_writes_displayed_rows_as_csv() {
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn edits_are_seen_everywhere_and_persist() {
+    use crate::coledit::CellValue as C;
+    let (dir, mut t) = table("edits", &["v", "id"], &mixed_rows(), 5);
+    let (cancel, prog) = ctl_none();
+    let ctl = Control { progress: &prog, cancel: &cancel };
+    // sort by id descending, then edit by display row: row 0 is id 12 (blank v), row 11 is id 1 ("banana")
+    t.sort(&[SortKey { col: 1, asc: false }], &ctl).unwrap();
+    t.set_cells(&[
+        (0, 0, C::Text("zebra".into())),
+        (11, 0, C::Num(99.0)),
+        (1, 0, C::Blank),
+        (2, 1, C::Bool(true)),
+        (3, 0, C::Err(6)),
+    ])
+    .unwrap();
+    assert_eq!(column(&t, 0)[..4], ["zebra", "_", "-0", "#N/A"]); // row 1 (cherry) was cleared
+    assert_eq!(column(&t, 0)[11], "99");
+    assert_eq!(column(&t, 1)[2], "TRUE");
+    // reopen: edits are on disk
+    let mut t = Table::open(&dir).unwrap();
+    assert!(t.has_edits());
+    assert_eq!(column(&t, 0)[0], "zebra");
+    // find, filter, sort, aggregate and export see them
+    assert_eq!(find(&t, "zebra", FindOptions::default()), Some((0, 0)));
+    t.filter(Some(BTreeMap::from([(0, json!({ "values": ["99", "zebra"] }))])), &HashMap::new(), &ctl).unwrap();
+    assert_eq!(column(&t, 0), ["zebra", "99"]);
+    t.sort(&[SortKey { col: 0, asc: true }], &ctl).unwrap();
+    assert_eq!(column(&t, 0), ["99", "zebra"]);
+    let a = t.aggregate(0, 0, 1).unwrap();
+    assert_eq!((a.count, a.num_count, a.sum), (2, 1, 99.0));
+    let mut out = Vec::new();
+    t.export_csv(&mut out, ',', false, &HashMap::new(), &ctl).unwrap();
+    assert_eq!(String::from_utf8(out).unwrap(), "v,id\r\n99,1\r\nzebra,12\r\n");
+    // out-of-range edits are refused before anything is written
+    assert!(t.set_cells(&[(0, 0, C::Num(1.0)), (5, 0, C::Num(2.0))]).is_err());
+    assert_eq!(column(&t, 0), ["99", "zebra"]);
+    // a torn last line (crash while writing) is ignored on reopen
+    fs::OpenOptions::new().append(true).open(dir.join("edits.jsonl")).unwrap().write_all(b"{\"r\":3,\"c\"").unwrap();
+    let t = Table::open(&dir).unwrap();
+    assert_eq!(column(&t, 0), ["99", "zebra"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn aggregate_over_all_rows_sees_edits_without_a_sort() {
+    use crate::coledit::CellValue as C;
+    let rows: Vec<Vec<V>> = (0..300_000).map(|i| vec![V::N(f64::from(i % 10))]).collect();
+    let (dir, mut t) = table("aggedit", &["n"], &rows, 65_536);
+    let before = t.aggregate(0, 0, 299_999).unwrap();
+    t.set_cells(&[(5, 0, C::Num(1000.0)), (250_000, 0, C::Blank)]).unwrap();
+    let after = t.aggregate(0, 0, 299_999).unwrap();
+    assert_eq!(after.sum, before.sum - 5.0 + 1000.0 - 0.0);
+    assert_eq!(after.count, before.count - 1);
+    assert_eq!(after.max, Some(1000.0));
+    fs::remove_dir_all(dir).unwrap();
+}

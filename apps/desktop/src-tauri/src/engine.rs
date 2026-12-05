@@ -119,6 +119,10 @@ fn find_reusable(root: &Path, path: &Path) -> Option<(String, TableMeta)> {
         if !valid_id(&id) {
             continue;
         }
+        // an edited table is the user's working copy, not the file: opening the file again imports it afresh
+        if model::coledit::dir_has_edits(&e.path()) {
+            continue;
+        }
         if let Ok(m) = TableMeta::load(&e.path()) {
             if let Some(s) = &m.source {
                 if s.path == canon && s.size == md.len() && u128::from(s.mtime_ns) == mtime {
@@ -425,6 +429,29 @@ pub fn native_export_start(
             }
         }
     })
+}
+
+/// Sets cells by display row: `cells` is `[{row, col, value}]` with value a number, string, boolean,
+/// `{e: "#N/A"}` or null. All or nothing; on disk when this returns.
+#[tauri::command]
+pub async fn native_set_cells(app: AppHandle, engine: State<'_, Engine>, id: String, cells: Vec<Value>) -> Res<Value> {
+    let t = engine.table(&app, &id)?;
+    let dir = engine.root(&app)?.join(&id);
+    let parsed: Vec<(u64, usize, model::coledit::CellValue)> = cells
+        .iter()
+        .map(|c| -> Res<_> {
+            let row = c.get("row").and_then(Value::as_u64).ok_or("cell without a row")?;
+            let col = c
+                .get("col")
+                .and_then(Value::as_u64)
+                .and_then(|x| usize::try_from(x).ok())
+                .ok_or("cell without a column")?;
+            Ok((row, col, model::coledit::CellValue::from_json(c.get("value").unwrap_or(&Value::Null))?))
+        })
+        .collect::<Res<_>>()?;
+    let mut t = t.write().map_err(err)?;
+    t.set_cells(&parsed).map_err(err)?;
+    Ok(info_json(&id, &t.meta, &dir))
 }
 
 /// Asks a running job (import, sort or filter) to stop.

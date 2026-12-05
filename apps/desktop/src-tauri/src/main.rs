@@ -176,6 +176,7 @@ fn main() {
             engine::native_display_needs,
             engine::native_find_start,
             engine::native_export_start,
+            engine::native_set_cells,
             engine::native_list,
             engine::native_info,
             engine::native_rows,
