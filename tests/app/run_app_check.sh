@@ -16,8 +16,8 @@ try { $(cat "$CHECK")
 } catch (e) { log('FAIL: ' + (e && e.stack || e)); }"
 KANAKKU_TEST_PROFILE="$PROFILE" KANAKKU_BENCH=1 KANAKKU_DIAG=1 KANAKKU_DIAG_JS="$JS" "$APP" "$FILE" > "$LOG" 2>&1 &
 PID=$!
-for ((i = 0; i < TIMEOUT; i++)); do sleep 1; grep -q "DONE\|FAIL\|uncaught\|unhandled" "$LOG" && break; done
+for ((i = 0; i < TIMEOUT; i++)); do sleep 1; grep -qE "\] (DONE|FAIL)|uncaught|unhandled" "$LOG" && break; done
 sleep 1; kill $PID 2>/dev/null || true; wait $PID 2>/dev/null || true
 grep -v '^\s*$' "$LOG"
 rm -rf "$PROFILE"
-grep -q "DONE" "$LOG" 2>/dev/null || true
+
