@@ -9,7 +9,8 @@ pub mod eval;
 pub mod fns;
 pub mod value;
 
-pub use eval::{evaluate, Ctx, Host};
+pub use eval::{evaluate, CellStyle, Ctx, Host};
+pub use fns::cell_format_code;
 pub use value::{ErrCode, Matrix, RefV, Value};
 
 /// The crate's version, as built.

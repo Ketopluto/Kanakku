@@ -758,7 +758,7 @@ fn index(a: &[Value], ctx: &Ctx) -> R {
 }
 
 /// v0 `FH.lookupEq`.
-fn lookup_eq(needle: &Value, v: &Value) -> bool {
+pub(crate) fn lookup_eq(needle: &Value, v: &Value) -> bool {
     if matches!(v, Value::Blank) {
         return false;
     }
@@ -772,7 +772,7 @@ fn lookup_eq(needle: &Value, v: &Value) -> bool {
 }
 
 /// v0 `FH.approxAsc`: largest value <= needle in an ascending vector (binary search with type probing).
-fn approx_asc(vec: &[Value], needle: &Value) -> Option<usize> {
+pub(crate) fn approx_asc(vec: &[Value], needle: &Value) -> Option<usize> {
     let (mut lo, mut hi, mut ans): (i64, i64, i64) = (0, vec.len() as i64 - 1, -1);
     let t = needle.type_rank();
     while lo <= hi {

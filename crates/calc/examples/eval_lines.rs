@@ -4,7 +4,7 @@
 use std::io::{self, BufRead, Write};
 use std::sync::Arc;
 
-use calc::{ErrCode, Host, Value};
+use calc::{CellStyle, ErrCode, Host, Value};
 use formula::Node;
 
 struct Grid {
@@ -16,6 +16,9 @@ struct Grid {
     subtotal: Vec<(u32, u32)>,
     /// Parsed formulas by (sheet, row, column).
     formulas: Vec<((usize, u32, u32), Arc<Node>)>,
+    /// Styles by (sheet, row, column) and column widths by (sheet, column).
+    styles: Vec<((usize, u32, u32), CellStyle)>,
+    widths: Vec<((usize, u32), f64)>,
 }
 
 fn decode(s: &str) -> Value {
@@ -69,6 +72,18 @@ impl Host for Grid {
     fn has_subtotal(&self, sheet: usize, r: u32, c: u32) -> bool {
         sheet == 0 && self.subtotal.contains(&(r, c))
     }
+    fn sheet_name(&self, sheet: usize) -> String {
+        self.names[sheet].clone()
+    }
+    fn sheet_count(&self) -> usize {
+        self.names.len()
+    }
+    fn cell_style(&self, sheet: usize, r: u32, c: u32) -> CellStyle {
+        self.styles.iter().find(|(k, _)| *k == (sheet, r, c)).map(|(_, s)| s.clone()).unwrap_or_default()
+    }
+    fn col_width(&self, sheet: usize, c: u32) -> Option<f64> {
+        self.widths.iter().find(|(k, _)| *k == (sheet, c)).map(|(_, w)| *w)
+    }
     fn cell_formula(&self, sheet: usize, r: u32, c: u32) -> Option<Arc<Node>> {
         self.formulas.iter().find(|(k, _)| *k == (sheet, r, c)).map(|(_, n)| Arc::clone(n))
     }
@@ -120,6 +135,35 @@ fn main() {
         hidden: rows("hidden"),
         filtered: rows("filtered"),
         subtotal,
+        styles: g["styles"].as_array().map_or_else(Vec::new, |sheets| {
+            sheets
+                .iter()
+                .enumerate()
+                .flat_map(|(k, list)| {
+                    list.as_array().cloned().unwrap_or_default().into_iter().map(move |e| {
+                        let st = CellStyle {
+                            nf: e[2].as_str().map(str::to_string),
+                            align: e[3].as_str().map(str::to_string),
+                            locked: e[4].as_bool(),
+                        };
+                        ((k, to_u32(&e[0]), to_u32(&e[1])), st)
+                    })
+                })
+                .collect()
+        }),
+        widths: g["widths"].as_array().map_or_else(Vec::new, |sheets| {
+            sheets
+                .iter()
+                .enumerate()
+                .flat_map(|(k, list)| {
+                    list.as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(move |e| ((k, to_u32(&e[0])), e[1].as_f64().unwrap_or(0.0)))
+                })
+                .collect()
+        }),
         formulas: g["formulas"].as_array().map_or_else(Vec::new, |a| {
             a.iter()
                 .filter_map(|f| {

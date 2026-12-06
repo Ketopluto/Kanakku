@@ -15,8 +15,9 @@
 use std::collections::{HashMap, HashSet};
 
 use numfmt::dates::{days_in_month, is_leap_year};
+use numfmt::format::is_date_code as is_date_format;
 use numfmt::format::serial_to_date;
-use numfmt::input::{is_date_format, js_trim};
+use numfmt::input::js_trim;
 use numfmt::jsnum::js_round;
 use numfmt::{parse_input, Input};
 

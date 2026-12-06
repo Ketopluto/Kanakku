@@ -22,6 +22,8 @@ mod base;
 mod database;
 mod date;
 mod engineering;
+mod lookup;
+pub use lookup::cell_format_code;
 mod math;
 mod stats;
 mod text;
@@ -62,6 +64,7 @@ pub fn registry() -> &'static HashMap<&'static str, FnDef> {
         database::register(&mut m);
         date::register(&mut m);
         engineering::register(&mut m);
+        lookup::register(&mut m);
         math::register(&mut m);
         stats::register(&mut m);
         text::register(&mut m);

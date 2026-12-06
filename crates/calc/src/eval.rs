@@ -44,6 +44,41 @@ pub trait Host: Sync {
     fn cell_formula(&self, _sheet: usize, _r: u32, _c: u32) -> Option<Arc<Node>> {
         None
     }
+    /// The name of a sheet (CELL("address") on another sheet).
+    fn sheet_name(&self, sheet: usize) -> String {
+        format!("Sheet{}", sheet + 1)
+    }
+    /// How many sheets the workbook has (SHEETS, INFO("numfile")).
+    fn sheet_count(&self) -> usize {
+        1
+    }
+    /// Whether the workbook calculates manually (INFO("recalc")).
+    fn manual_calc(&self) -> bool {
+        false
+    }
+    /// The style facts CELL reads: the cell's style, else its row's, else its column's.
+    fn cell_style(&self, _sheet: usize, _r: u32, _c: u32) -> CellStyle {
+        CellStyle::default()
+    }
+    /// A column's width in pixels when set (CELL("width")).
+    fn col_width(&self, _sheet: usize, _c: u32) -> Option<f64> {
+        None
+    }
+    /// The size (rows, columns) of the dynamic array anchored at a cell, calculating it first (`A1#`).
+    fn spill_extent(&self, _sheet: usize, _r: u32, _c: u32) -> Option<(u32, u32)> {
+        None
+    }
+    /// Whether a cell lies in a pivot table (GETPIVOTDATA).
+    fn pivot_at(&self, _sheet: usize, _r: u32, _c: u32) -> bool {
+        false
+    }
+    /// GETPIVOTDATA: the value of `field` in the pivot table at a cell, for the (field, item) pairs.
+    ///
+    /// # Errors
+    /// `#REF!` when the pivot table has no such value.
+    fn pivot_data(&self, _sheet: usize, _r: u32, _c: u32, _field: &str, _pairs: &[(String, Value)]) -> R {
+        Err(ErrCode::Ref)
+    }
     /// Whether a row is hidden, by hand or by a filter (SUBTOTAL 101-111 and AGGREGATE skip these).
     fn row_hidden(&self, _sheet: usize, _r: u32) -> bool {
         false
@@ -56,6 +91,17 @@ pub trait Host: Sync {
     fn has_subtotal(&self, _sheet: usize, _r: u32, _c: u32) -> bool {
         false
     }
+}
+
+/// The parts of a cell's style that formulas can read (CELL).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CellStyle {
+    /// Number format code.
+    pub nf: Option<String>,
+    /// Horizontal alignment (`left`, `center`, `right`, `fill`, ...).
+    pub align: Option<String>,
+    /// Locked for protection (`None`: the default, locked).
+    pub locked: Option<bool>,
 }
 
 /// Variables bound by `LET` / `LAMBDA`.
