@@ -15,6 +15,9 @@ use formula::{Node, RefKind};
 use crate::fns::{registry, FnKind};
 use crate::value::{compare, to_bool, to_number, to_text, ErrCode, Lambda, Matrix, RefV, Value, R};
 
+/// Deepest nesting of `LAMBDA` calls (v0: 1,000). Evaluation threads get a stack large enough for it.
+pub const MAX_LAMBDA_DEPTH: u32 = 1000;
+
 /// Where values come from.
 pub trait Host: Sync {
     /// The (calculated) value of a cell; [`Value::Blank`] when empty.
@@ -105,7 +108,7 @@ pub struct CellStyle {
 }
 
 /// Variables bound by `LET` / `LAMBDA`.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Scope {
     /// Name (upper case) -> value.
     pub map: HashMap<String, Value>,
@@ -128,12 +131,14 @@ pub struct Ctx<'a> {
     pub vars: Option<Arc<Scope>>,
     /// Depth of defined-name evaluation (guards against cycles).
     pub name_depth: u32,
+    /// Depth of nested `LAMBDA` calls (runaway recursion is `#NUM!`).
+    pub lambda_depth: u32,
 }
 
 impl<'a> Ctx<'a> {
     /// A context for a formula at (sheet, row, col).
     pub fn new(host: &'a dyn Host, sheet: usize, row: u32, col: u32) -> Self {
-        Self { host, sheet, row, col, vars: None, name_depth: 0 }
+        Self { host, sheet, row, col, vars: None, name_depth: 0, lambda_depth: 0 }
     }
     /// The local year.
     pub fn year(&self) -> i32 {
@@ -307,17 +312,28 @@ impl<'a> Ctx<'a> {
         self.invoke(def.kind, vals)
     }
 
-    /// Calls a `LAMBDA` with evaluated arguments.
+    /// Calls a `LAMBDA` with evaluated arguments, in the scope and at the position where it was written
+    /// (v0 `callLambda`); omitted trailing arguments are bound to [`Value::Missing`] (ISOMITTED).
     pub fn call_lambda(&self, l: &Lambda, args: &[Value]) -> Value {
         if args.len() > l.params.len() {
             return Value::Err(ErrCode::Value);
+        }
+        if self.lambda_depth >= MAX_LAMBDA_DEPTH {
+            return Value::Err(ErrCode::Num); // runaway recursion
         }
         let mut map = HashMap::new();
         for (k, p) in l.params.iter().enumerate() {
             map.insert(p.clone(), args.get(k).cloned().unwrap_or(Value::Missing));
         }
-        let mut c = self.clone();
-        c.vars = Some(Arc::new(Scope { map, parent: self.vars.clone() }));
+        let c = Ctx {
+            host: self.host,
+            sheet: l.sheet,
+            row: l.row,
+            col: l.col,
+            vars: Some(Arc::new(Scope { map, parent: l.vars.clone() })),
+            name_depth: self.name_depth,
+            lambda_depth: self.lambda_depth + 1,
+        };
         c.eval(&l.body)
     }
 

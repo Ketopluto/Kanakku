@@ -292,6 +292,9 @@
     const vec = FH.flatten(v);
     const n = Math.trunc(num(a[1]));
     if (n < 1) throw Err.NUM;
+    // size checked like SEQUENCE (a huge count would otherwise pad until out of memory)
+    const groupsN = Math.ceil(vec.length / n);
+    if (byRows) checkSize(groupsN, n); else checkSize(n, groupsN);
     const pad = given(a, 2) ? FH.scalarOrValue(a[2]) : Err.NA;
     const groups = [];
     for (let i = 0; i < vec.length; i += n) {

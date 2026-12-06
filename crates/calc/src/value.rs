@@ -161,6 +161,14 @@ pub struct Lambda {
     pub params: Vec<String>,
     /// Body.
     pub body: Arc<formula::Node>,
+    /// The `LET`/`LAMBDA` variables where the lambda was written (its closure).
+    pub vars: Option<Arc<crate::eval::Scope>>,
+    /// Where it was written: sheet, row, column (relative references in the body resolve from there).
+    pub sheet: usize,
+    /// Row.
+    pub row: u32,
+    /// Column.
+    pub col: u32,
 }
 
 /// A value during calculation.
@@ -368,6 +376,45 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         _ => Ordering::Equal,
     }
+}
+
+/// Unicode collation of two texts ignoring case and accents (JavaScript `a.localeCompare(b, undefined,
+/// { sensitivity: "base" })`, ICU root collation at primary strength).
+pub fn collate(a: &str, b: &str) -> Ordering {
+    use icu_collator::options::{CollatorOptions, Strength};
+    use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
+    static C: std::sync::OnceLock<Option<CollatorBorrowed<'static>>> = std::sync::OnceLock::new();
+    let c = C.get_or_init(|| {
+        let mut o = CollatorOptions::default();
+        o.strength = Some(Strength::Primary);
+        Collator::try_new(CollatorPreferences::default(), o).ok()
+    });
+    match c {
+        Some(c) => c.compare(a, b),
+        None => js_str_cmp(&js_lower(a), &js_lower(b)),
+    }
+}
+
+/// v0 `sortCompare`, the order SORT, SORTBY and the sort commands use: numbers < text < logicals < errors <
+/// blanks (blanks and "" always last); text by Unicode collation, ignoring case and accents.
+pub fn sort_compare(a: &Value, b: &Value) -> Ordering {
+    let blank = |x: &Value| matches!(x, Value::Blank | Value::Missing) || matches!(x, Value::Text(t) if t.is_empty());
+    let (ba, bb) = (blank(a), blank(b));
+    if ba || bb {
+        return ba.cmp(&bb);
+    }
+    let (ea, eb) = (matches!(a, Value::Err(_)), matches!(b, Value::Err(_)));
+    if ea || eb {
+        return ea.cmp(&eb);
+    }
+    let (ta, tb) = (a.type_rank(), b.type_rank());
+    if ta != tb {
+        return ta.cmp(&tb);
+    }
+    if let (Value::Text(x), Value::Text(y)) = (a, b) {
+        return collate(x, y);
+    }
+    compare(a, b)
 }
 
 #[cfg(test)]

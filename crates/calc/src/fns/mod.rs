@@ -21,6 +21,7 @@ use crate::value::{compare, js_lower, js_str_cmp, parse_number_like, to_bool, to
 mod base;
 mod database;
 mod date;
+mod dynamic;
 mod engineering;
 mod lookup;
 pub use lookup::cell_format_code;
@@ -63,6 +64,7 @@ pub fn registry() -> &'static HashMap<&'static str, FnDef> {
         base::register(&mut m);
         database::register(&mut m);
         date::register(&mut m);
+        dynamic::register(&mut m);
         engineering::register(&mut m);
         lookup::register(&mut m);
         math::register(&mut m);

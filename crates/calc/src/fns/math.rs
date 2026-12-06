@@ -371,7 +371,7 @@ fn odd(a: &[Value], c: &Ctx) -> R {
 
 // ---------- random ----------
 
-fn random() -> f64 {
+pub(crate) fn random() -> f64 {
     use std::cell::Cell;
     use std::time::{SystemTime, UNIX_EPOCH};
     thread_local! {

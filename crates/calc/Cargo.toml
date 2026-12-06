@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 formula = { path = "../formula" }
+icu_collator = "2.1.2"
 numfmt = { path = "../numfmt" }
 regex = "1"
 
