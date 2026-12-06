@@ -1,0 +1,14 @@
+{
+  "name": "kanakku-ui",
+  "private": true,
+  "description": "Build tooling for the Kanakku UI (TypeScript). The engine is Rust (crates/).",
+  "license": "MIT OR Apache-2.0",
+  "scripts": {
+    "build:ui": "tsc -p legacy/tsconfig.json",
+    "check:ui": "tsc -p legacy/tsconfig.json --noEmit",
+    "shortcuts": "node legacy/tools/gen_shortcuts.js"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

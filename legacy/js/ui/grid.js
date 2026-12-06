@@ -957,7 +957,7 @@
       }
       if (ed.active) { if (!ed.commit()) return; }
       app.focusGrid();
-      const extend = e.shiftKey, add = (e.metaKey || e.ctrlKey) && !e.shiftKey;
+      const extend = e.shiftKey || app.selMode === 'extend', add = ((e.metaKey || e.ctrlKey) && !e.shiftKey) || app.selMode === 'add';
       if (h.area === 'corner') { this.selectRect({ r1: 0, c1: 0, r2: OX.ROWS() - 1, c2: OX.MAX_COLS - 1 }, { r: this.firstVisibleRow(), c: this.firstVisibleCol() }); return; }
       if (h.area === 'colhdr') {
         const startC = extend ? this.sel.anchor.c : h.c;

@@ -75,7 +75,7 @@ with Chrome(os.path.join(ROOT, "index.html"), port=9441 if not WIN else 9442) as
     check("A4 sorted desc by units", [val("A2"), val("A6")], ["Dates", "Figs"])
     check("A4 header stayed on top", val("A1"), "Product")
     # 5. Filter Region = East
-    sel("B2"); c.key("l", "KeyL", MOD | 8, None, 76)
+    sel("B2"); c.key("l", "KeyL", 2 | 8, None, 76)   # Ctrl+Shift+L on both (Excel for Mac also has Cmd+Shift+F)
     check("A5 autofilter on", c.ev("!!OX.app.sheet.autoFilter"), True)
     c.ev("OX.Ops.setColumnFilter(OX.app.wb, OX.app.sheet, 1, ['East']); 1")
     check("A5 non-East rows hidden", c.ev("[1,2,3,4,5].filter(r => OX.app.sheet.isRowHidden(r)).length"), 3)
@@ -101,8 +101,8 @@ with Chrome(os.path.join(ROOT, "index.html"), port=9441 if not WIN else 9442) as
         press_primary()
     check("B1 CSV imported", wait("OX.app.sheet.getValue(1,0) === 'East' && OX.app.sheet.getValue(1,2) === 100"), True)
     check("B1 ISO dates became dates", c.ev("typeof OX.app.sheet.getValue(1,3) === 'number' && OX.NumFmt.isDateFormat((OX.app.sheet.styleAt(1,3)||{}).nf)"), True)
-    # 2. Convert to table (Mod+L)
-    sel("A1"); c.key("l", "KeyL", MOD, None, 76)
+    # 2. Convert to table (Mod+T)
+    sel("A1"); c.key("t", "KeyT", MOD, None, 84)   # Ctrl/Cmd+T (Ctrl+L too on Windows; Cmd+L aligns left on a Mac)
     if wait("!!document.querySelector('.dialog')", 3):
         press_primary()
     check("B2 table created", c.ev("(OX.app.sheet.tables||[]).length"), 1)
@@ -120,8 +120,8 @@ with Chrome(os.path.join(ROOT, "index.html"), port=9441 if not WIN else 9442) as
     check("B5 pivot created", pv, True)
     totals = c.ev("(function(){const s=OX.app.sheet,p=s.pivots[0],o=p.out; const m={}; for(let r=o.r1;r<=o.r2;r++){ m[s.getValue(r,o.c1)] = s.getValue(r,o.c2); } return m;})()")
     check("B5 pivot sums", [totals.get("East"), totals.get("West"), totals.get("Grand Total")], [170, 500, 720])
-    # 6. Chart from the pivot (quick chart Alt+F1)
-    sel("A3"); c.key("F1", "F1", 1, None, 112)
+    # 6. Chart from the pivot (quick chart: Alt+F1 on Windows, F11 in Excel for Mac)
+    sel("A3"); c.key("F1", "F1", 1, None, 112) if WIN else c.key("F11", "F11", 0, None, 122)
     check("B6 chart inserted", wait("(OX.app.sheet.charts||[]).length >= 1", 3), True)
     # 7. Export the workbook (xlsx + ods) and validate by re-reading
     ok = c.ev("(function(){ const w = OX.XLSX.read(OX.app.buildFile('xlsx').data); const d = w.sheets.find(s => (s.tables||[]).length); return !!d && w.sheets.length === OX.app.wb.sheets.length; })()")

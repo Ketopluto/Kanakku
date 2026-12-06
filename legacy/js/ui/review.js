@@ -454,8 +454,8 @@
     // Ctrl/Cmd+Alt+M from the grid
     document.addEventListener('keydown', function (e) {
       if (e.target !== app.keysink || app.editor.active) return;
-      if ((e.ctrlKey || e.metaKey) && e.altKey && e.code === 'KeyM') { e.preventDefault(); e.stopPropagation(); app.cmd('newComment'); }
-      else if (e.key === 'Escape' && card && card.style.display === 'block') hideCard();
+      // Ctrl+Alt+M (new comment): in the keymap (keymap.ts)
+      if (e.key === 'Escape' && card && card.style.display === 'block') hideCard();
     }, true);
 
     OX.Ribbon.registerTab({ id: 'review', label: 'Review', groups: [

@@ -192,14 +192,6 @@
     // clearing filters also clears an in-place advanced filter
     const cf = R.get('clearFilter'), orig = cf && cf.run;
     R.register({ id: 'clearFilter', run: function (a, arg) { if (a.sheet.advFilter) DT.clearAdvanced(a.wb, a.sheet); if (orig) orig(a, arg); } });
-    document.addEventListener('keydown', function (e) {
-      if (e.target !== app.keysink || (app.editor && app.editor.active)) return;
-      const m = e.ctrlKey || e.metaKey;
-      if (m && !e.altKey && !e.shiftKey && (e.code === 'KeyE' || e.key === 'e')) {
-        if (OX.isMac && e.ctrlKey && !e.metaKey) return;
-        e.preventDefault(); e.stopImmediatePropagation();
-        app.cmd('data.flashFill');
-      }
-    }, true);
+    // keyboard shortcut: in the keymap (keymap.ts)
   });
 })(globalThis.OX = globalThis.OX || {});

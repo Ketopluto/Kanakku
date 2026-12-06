@@ -268,10 +268,7 @@
       OX.announce(ks.length + ' link' + (ks.length > 1 ? 's' : '') + ' removed');
     } });
     // Ctrl/Cmd+K: Insert Link (Excel). Captured before the grid's own handler.
-    document.addEventListener('keydown', function (e) {
-      if (e.target !== app.keysink || app.editor.active) return;
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); e.stopPropagation(); app.cmd('insertLink'); }
-    }, true);
+    // keyboard shortcut: in the keymap (keymap.ts)
     OX.contextMenuHooks = OX.contextMenuHooks || [];
     OX.contextMenuHooks.push(function (items, area, a) {
       if (area !== 'cell') return items;

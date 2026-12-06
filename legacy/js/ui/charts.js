@@ -65,7 +65,7 @@
       this.nodes = new Map();
       this.selected = null;
       const self = this;
-      // keyboard: arrows nudge the selected chart, Tab cycles charts, Esc deselects; Alt+F1 inserts a quick chart
+      // keyboard: arrows nudge the selected chart, Tab cycles charts, Esc deselects (Alt+F1, F11: the keymap)
       document.addEventListener('keydown', function (e) { self.onKey(e); }, true);
     }
     get layer() { return this.app.grid.overlay; }
@@ -73,10 +73,6 @@
 
     onKey(e) {
       const app = this.app;
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'F1') {
-        if (e.target && e.target.closest && e.target.closest('.dialog')) return;
-        e.preventDefault(); e.stopPropagation(); app.cmd('chart.quick'); return;
-      }
       if (!this.selected || e.target !== app.keysink || app.editor.active) return;
       const k = e.key;
       const ch = this.sheetCharts.find(function (c) { return c.id === this.selected; }, this);

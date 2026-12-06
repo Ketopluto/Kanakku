@@ -677,12 +677,7 @@
     document.addEventListener('keydown', function (e) {
       if (e.target !== app.keysink || (app.editor && app.editor.active)) return;
       const m = e.ctrlKey || e.metaKey;
-      if (m && !e.altKey && !e.shiftKey && (e.code === 'KeyT' || e.code === 'KeyL' || e.key === 't' || e.key === 'l')) {
-        if (OX.isMac && e.ctrlKey && !e.metaKey) return;
-        e.preventDefault(); e.stopImmediatePropagation();
-        app.cmd('table.create');
-        return;
-      }
+      // Ctrl+T / Ctrl+L (create a table): in the keymap (keymap.ts)
       if (e.altKey && !m && e.key === 'ArrowDown') {
         const a = app.sel.active, sh = app.sheet;
         const t = TB.at(sh, a.r, a.c);

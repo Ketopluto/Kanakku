@@ -1298,12 +1298,7 @@
       if (PS.shownFor !== f.pivot) { PS.shownFor = f.pivot; renderPanel(app); }
     });
     // Excel shortcuts: Alt+F5 refresh, Ctrl+Alt+F5 refresh all
-    document.addEventListener('keydown', function (e) {
-      if (e.key !== 'F5' || !e.altKey || e.metaKey) return;
-      if (e.target && e.target.closest && e.target.closest('.dialog')) return;
-      e.preventDefault(); e.stopPropagation();
-      app.cmd(e.ctrlKey ? 'pivot.refreshAll' : 'pivot.refresh');
-    }, true);
+    // keyboard shortcut: in the keymap (keymap.ts)
   });
 
   OX.PivotUI = {

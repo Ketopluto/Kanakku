@@ -92,6 +92,18 @@ fn app_quit_ready(app: AppHandle) {
     app.exit(0);
 }
 
+/// Window commands from keyboard shortcuts: `fullscreen` (toggle), `minimize`, `maximize` (toggle with restore).
+#[tauri::command]
+fn window_control(win: tauri::WebviewWindow, action: &str) -> Result<(), String> {
+    let r = match action {
+        "fullscreen" => win.is_fullscreen().and_then(|f| win.set_fullscreen(!f)),
+        "minimize" => win.minimize(),
+        "maximize" => win.is_maximized().and_then(|m| if m { win.unmaximize() } else { win.maximize() }),
+        _ => return Err(format!("unknown window action: {action}")),
+    };
+    r.map_err(|e| e.to_string())
+}
+
 /// Opens files in the UI, or queues them until it is ready.
 fn deliver_paths(app: &AppHandle, paths: Vec<String>) {
     if paths.is_empty() {
@@ -206,6 +218,7 @@ fn main() {
             bench_log,
             take_pending_opens,
             app_quit_ready,
+            window_control,
             files::native_pick_file,
             files::native_pick_any,
             files::native_save_dialog,

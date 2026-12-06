@@ -101,8 +101,11 @@ with Chrome(os.path.join(root, 'index.html'), port=9381) as c:
 
     # ---------- charts ----------
     c.ev("OX.app.activateSheet(OX.app.wb.sheets.indexOf(OX.app.wb.getSheet('Sheet1'))); OX.app.grid.selectRect(OX.parseRange('A1:A7')); OX.app.grid.selectRect(OX.parseRange('A1:C7')); OX.app.focusGrid(); 1")
-    c.key("F1", "F1", 1, None, 112); time.sleep(0.3)   # Alt+F1 quick chart
-    check("Alt+F1 inserts a chart", c.ev("OX.app.sheet.charts.length"), 1)
+    if MOD == 4:
+        c.key("F11", "F11", 0, None, 122); time.sleep(0.3)   # Excel for Mac: F11 inserts a chart
+    else:
+        c.key("F1", "F1", 1, None, 112); time.sleep(0.3)   # Alt+F1 quick chart
+    check("Alt+F1 / F11 inserts a chart", c.ev("OX.app.sheet.charts.length"), 1)
     check("chart selected with design tab", c.ev("!!OX.app.charts.selected && !document.querySelector('.rtab[data-tab=chartDesign]').hidden"), True)
     cid = c.ev("OX.app.sheet.charts[0].id")
     x0 = c.ev("OX.app.sheet.charts[0].x")

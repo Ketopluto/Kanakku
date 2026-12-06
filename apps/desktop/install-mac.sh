@@ -5,6 +5,8 @@ set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APP="${1:-/Applications}/Kanakku.app"
 cd "$ROOT"
+# the UI's TypeScript compiles to legacy/js, which the build embeds
+legacy/tools/build_ui.sh
 cargo build --release -p desktop --features tauri/custom-protocol
 VERSION=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')
 STAGE="$(mktemp -d)/Kanakku.app"

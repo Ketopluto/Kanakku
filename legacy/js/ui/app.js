@@ -264,6 +264,7 @@
         } else out.push('Count: ' + count);
       }
       this.statusStats.textContent = out.join('    ');
+      if (this.selModeText && (!this.editor || !this.editor.active)) { this.setStatus(this.selModeText); return; }
       if (!this.editor || !this.editor.active) this.setStatus(this.wb.circular.length ? 'Circular References: ' + this.wb.circular[0] : (wb.calcMode === 'manual' && this._needsCalc ? 'Calculate' : 'Ready'));
       void self;
     }
@@ -567,7 +568,7 @@
         if (e.target === ks || self.editor.active || e.target.closest && e.target.closest('.dialog')) return;
         if (mod && (e.key === 's' || e.key === 'S')) { e.preventDefault(); self.cmd(e.shiftKey ? 'saveAs' : 'save'); }
         if (mod && (e.key === 'o' || e.key === 'O')) { e.preventDefault(); self.cmd('open'); }
-        if ((e.altKey && e.code === 'KeyQ' && !mod) || (mod && e.shiftKey && e.code === 'KeyP')) { e.preventDefault(); OX.Palette.open(self); }
+        if ((e.altKey && e.code === 'KeyQ' && !mod) || (OX.isMac && e.metaKey && e.shiftKey && e.code === 'KeyP')) { e.preventDefault(); OX.Palette.open(self); }
         if (e.key === 'F6') { e.preventDefault(); OX.cycleRegion(self, e.shiftKey); }
         if (mod && (e.key === 'z' || e.key === 'Z') && e.target.tagName !== 'INPUT') { e.preventDefault(); if (e.shiftKey) self.redo(); else self.undo(); }
       });
@@ -580,7 +581,8 @@
       const k = e.key;
       if (this.charts.selected && (k === 'Delete' || k === 'Backspace')) { e.preventDefault(); this.charts.deleteSelected(); return; }
       const handled = function () { e.preventDefault(); e.stopPropagation(); };
-      if ((e.altKey && e.code === 'KeyQ' && !mod) || (mod && e.shiftKey && e.code === 'KeyP')) { handled(); OX.Palette.open(this); return; }
+      if (OX.Keymap && OX.Keymap.handle(this, e, 'grid')) return;
+      if ((e.altKey && e.code === 'KeyQ' && !mod) || (OX.isMac && e.metaKey && e.shiftKey && e.code === 'KeyP')) { handled(); OX.Palette.open(this); return; }
       if (mod && !e.altKey) {
         switch (k.length === 1 ? k.toLowerCase() : k) {
           case 'z': handled(); if (e.shiftKey) this.redo(); else this.undo(); return;

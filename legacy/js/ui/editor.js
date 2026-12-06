@@ -391,6 +391,7 @@
         if (e.key === 'Tab') { e.preventDefault(); this.acceptAC(); return; }
         if (e.key === 'Escape') { e.preventDefault(); this.hideAC(); return; }
       }
+      if (OX.Keymap && OX.Keymap.handle(app, e, 'edit')) return;
       switch (e.key) {
         case 'Enter':
           if (e.altKey || (OX.isMac && e.ctrlKey && e.altKey)) {

@@ -976,9 +976,7 @@
     OX.events.on('panel', function () { OX.Ribbon.refresh && OX.Ribbon.refresh(app); });
     OX.events.on('settings', function (s) { if (s && s.key === 'errorChecking') { app.grid.requestRender(); placeSmartTag(app); } });
     // Alt+Shift+F10 opens the error options (Excel's smart-tag shortcut)
-    window.addEventListener('keydown', function (e) {
-      if (e.key === 'F10' && e.altKey && e.shiftKey && !app.editor.active && !document.querySelector('.dialog-backdrop:not(.modeless)')) { e.preventDefault(); e.stopPropagation(); openErrorMenu(app); }
-    }, true);
+    // keyboard shortcut: in the keymap (keymap.ts)
     setTimeout(function () { bindHover(app); }, 0);
   });
 

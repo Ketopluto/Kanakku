@@ -116,7 +116,7 @@ with Chrome(os.path.join(root, "index.html"), port=9372 if WINDOWS else 9371) as
     for i, n in enumerate(["Mary Jones", "Ada Lovelace", "Alan Turing"]):
         goto(f"H{3 + i}"); c.typ(n); enter()
     goto("I3")
-    c.key("e", "KeyE", MOD, None, 69); time.sleep(0.3)
+    c.key("e", "KeyE", 2, None, 69); time.sleep(0.3)   # Flash Fill is Ctrl+E on both (Cmd+E centers on a Mac)
     check("ctrl/cmd+e shows Flash Fill preview", c.ev("document.querySelector('.dialog-title') && document.querySelector('.dialog-title').textContent"), "Flash Fill")
     if SHOTS:
         open(os.path.join(SHOTS, "flashfill_light.png"), "wb").write(base64.b64decode(c.call("Page.captureScreenshot", {"format": "png"})["result"]["data"]))

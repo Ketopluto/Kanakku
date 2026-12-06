@@ -412,7 +412,8 @@
       const fn = (reg && reg.run) || C[id];
       if (reg && reg.enabled && !reg.enabled(app)) return;
       if (!fn) { console.warn('Unknown command', id); return; }
-      if (app.editor && app.editor.active && ['insertFn', 'bold', 'italic', 'underline'].indexOf(id) < 0) {
+      // other commands finish the entry first; `whileEditing` ones work on the formula being typed (keymap.ts)
+      if (app.editor && app.editor.active && !(reg && reg.whileEditing) && ['insertFn', 'bold', 'italic', 'underline'].indexOf(id) < 0) {
         if (id === 'insertFunction') { /* allowed while editing */ }
         else if (!app.editor.commit()) return;
       }

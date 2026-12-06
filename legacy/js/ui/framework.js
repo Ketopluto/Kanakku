@@ -164,7 +164,7 @@ zoom100|Zoom to 100%|View||actual size reset zoom
 zoomSelection|Zoom to Selection|View||fit
 shortcuts|Keyboard Shortcuts|Help|Mod+/|hotkeys keys help
 about|About Kanakku|Help||version license
-commandSearch|Search Commands…|Help|{"mac":"Mod+Shift+P","win":"Ctrl+Shift+P"}|command palette tell me
+commandSearch|Search Commands…|Help|{"mac":"Mod+Shift+P","win":"Alt+Q"}|command palette tell me
 toggleRibbon|Collapse / Expand Ribbon|View|Mod+F1|hide show ribbon toolbar
 `;
   OX.registerBuiltinCommands = function () {

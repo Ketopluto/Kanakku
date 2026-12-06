@@ -648,13 +648,7 @@
     R({ id: 'exportJson', label: 'Export Sheet as JSON', category: 'File', keywords: 'save json array objects', run: exportJSON });
     R({ id: 'exportOds', label: 'Export as OpenDocument (.ods)', category: 'File', keywords: 'save ods libreoffice openoffice opendocument', run: function (a) { a.saveAs('ods'); } });
     // Paste Special: Ctrl+Alt+V (Windows/Linux), Cmd+Ctrl+V (Mac); capture phase so it wins over plain paste
-    window.addEventListener('keydown', function (e) {
-      if (!(e.code === 'KeyV' || e.key === 'v' || e.key === 'V')) return;
-      const combo = OX.isMac ? (e.metaKey && e.ctrlKey && !e.altKey) : (e.ctrlKey && e.altKey && !e.metaKey);
-      if (!combo || document.activeElement !== app.keysink || app.editor.active) return;
-      e.preventDefault(); e.stopPropagation();
-      app.cmd('pasteSpecial');
-    }, true);
+    // keyboard shortcut: in the keymap (keymap.ts)
     void app;
   });
 })(globalThis.OX = globalThis.OX || {});

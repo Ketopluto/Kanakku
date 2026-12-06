@@ -890,23 +890,7 @@
     } }] });
   };
 
-  D.shortcuts = function () {
-    const m = OX.isMac ? '⌘' : 'Ctrl+';
-    const rows = [
-      ['Navigation', ''], ['Arrow keys', 'Move one cell'], [m + 'Arrow', 'Jump to edge of data'], ['Shift+Arrow', 'Extend selection'], [m + 'Shift+Arrow', 'Extend to edge of data'],
-      ['Home / ' + m + 'Home', 'Start of row / A1'], [m + 'End', 'Last used cell'], ['Page Up / Down', 'Move one screen'], [m + 'G or F5', 'Go To'], [m + 'Page Up / Down', 'Previous / next sheet'],
-      ['Editing', ''], ['F2', 'Edit active cell'], ['Enter / Tab', 'Commit and move down / right'], [m + 'Enter', 'Fill selection with entry'], [(OX.isMac ? '⌥' : 'Alt+') + 'Enter', 'New line in cell'],
-      ['Esc', 'Cancel edit'], ['F4 (while editing)', 'Toggle $ absolute reference'], ['Delete', 'Clear contents'], [m + 'D / ' + m + 'R', 'Fill down / right'], [m + ';', 'Insert today\'s date'], [m + 'Shift+;', 'Insert current time'],
-      [(OX.isMac ? '⌘⇧T' : 'Alt+='), 'AutoSum'], ['Shift+F2', 'Insert / edit note'], [(OX.isMac ? '⌥' : 'Alt+') + '↓', 'Pick from drop-down list'],
-      ['Clipboard & history', ''], [m + 'C / X / V', 'Copy / Cut / Paste'], [m + 'Shift+V', 'Paste values'], [m + 'Z', 'Undo'], [m + 'Y / ' + m + 'Shift+Z', 'Redo'],
-      ['Formatting', ''], [m + 'B / I / U', 'Bold / Italic / Underline'], [m + '5', 'Strikethrough'], [m + '1', 'Format Cells'], [m + 'Shift+$ / % / # / !', 'Currency / Percent / Date / Number'], [m + 'Shift+~', 'General format'],
-      ['Rows & columns', ''], [m + 'Space / Shift+Space', 'Select column / row'], [m + 'A', 'Select region / all'], [m + '+ / ' + m + '-', 'Insert / delete cells'], [m + '9 / ' + m + '0', 'Hide rows / columns'],
-      ['Other', ''], [m + 'F / ' + (OX.isMac ? '⌃H' : 'Ctrl+H'), 'Find / Replace'], [m + 'Shift+L', 'Toggle filter'], [m + '`', 'Show formulas'], ['F9', 'Calculate now'], ['Shift+F11', 'New sheet'], [m + 'S / ' + m + 'O / ' + m + 'P', 'Save / Open / Print'], [m + 'Wheel', 'Zoom']
-    ];
-    const tbl = h('table.shortcuts');
-    rows.forEach(function (r) { tbl.appendChild(r[1] ? h('tr', h('td', h('kbd', r[0])), h('td', r[1])) : h('tr.sec', h('td', { colspan: 2 }, r[0]))); });
-    dialog({ title: 'Keyboard Shortcuts', width: 520, body: h('div.scroll', tbl), buttons: [{ label: 'Close', primary: true }] });
-  };
+  // D.shortcuts (Keyboard Shortcuts): generated from the keymap (keymap.ts)
 
   D.about = function () {
     const n = Object.keys(OX.Functions).length;

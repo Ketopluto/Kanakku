@@ -1,0 +1,22 @@
+{
+  // The UI's TypeScript sources (ts/) compile to the scripts the app loads (js/). The files are classic scripts
+  // sharing the global OX namespace (as the rest of the UI), so there are no imports; ts/types declares the
+  // parts of OX they use. The engine is Rust; js/core stays JavaScript as the test oracle until it is retired.
+  "compilerOptions": {
+    "target": "es2020",
+    "lib": ["es2020", "dom", "dom.iterable"],
+    "strict": true,
+    "noImplicitOverride": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "exactOptionalPropertyTypes": false,
+    "rootDir": "ts",
+    "outDir": "js",
+    "newLine": "lf",
+    "noEmitOnError": true,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": ["ts/**/*.ts"]
+}

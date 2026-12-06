@@ -186,6 +186,7 @@ with Chrome(INDEX, port=9391) as c:
     check("Ctrl/Cmd+P opens print preview", wait(c, "!!document.querySelector('.print-preview')"), True)
     check("preview page count", c.ev("OX.Print.current.count()"), 3)
     check("preview shows page 1", c.ev("document.querySelector('.pp-count').textContent + '|' + document.querySelector('.pp-num').value"), "of 3|1")
+    wait(c, "document.activeElement && document.activeElement.classList.contains('pp-stage')")   # focused 30 ms after opening
     c.key("PageDown", "PageDown", 0, None, 34)
     check("PageDown navigates", c.ev("OX.Print.current.index()"), 1)
     c.ev("var s=document.querySelector('.print-preview select[aria-label=Scaling]'); s.value='sheet'; s.dispatchEvent(new Event('change')); 1")

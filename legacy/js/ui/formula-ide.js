@@ -633,12 +633,7 @@
     OX.events.on('sheet', soon);
     OX.events.on('settings', function (s) { if (!s || s.key === 'formulaHighlight' || s.key === 'theme') soon(); });
     window.addEventListener('resize', soon);
-    // Format Formula shortcut inside the editors: Alt/Option+Shift+F
-    const onKey = function (e) {
-      if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyF') { e.preventDefault(); e.stopPropagation(); formatNow(app); }
-    };
-    ed.fb.addEventListener('keydown', onKey, true);
-    ed.ta.addEventListener('keydown', onKey, true);
+    // Format Formula (Alt/Option+Shift+F): in the keymap (keymap.ts)
     // formula-bar button
     const expand = document.getElementById('formula-expand');
     if (expand && !document.getElementById('formula-format')) {
