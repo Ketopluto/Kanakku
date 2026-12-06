@@ -17,15 +17,13 @@
     clippy::cast_possible_wrap
 )]
 
-use std::collections::HashMap;
-
 use super::base::round_half_away;
-use super::{def, dims, flatten, is_missing, matrix, num, numbers, scalar, text, FnDef, FnKind, NumOpts};
+use super::{def, dims, flatten, is_missing, matrix, num, numbers, scalar, text, FnKind, NumOpts};
 use crate::eval::{js_pow, Ctx};
 use crate::value::{ErrCode, Matrix, Value, R};
 use numfmt::jsnum::js_round;
 
-type Reg = HashMap<&'static str, FnDef>;
+type Reg = super::Registry;
 
 const MAX_SAFE: f64 = 9_007_199_254_740_992.0;
 

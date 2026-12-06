@@ -255,6 +255,11 @@ fn set_formula(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// The general-purpose allocator: much faster than the system one when many threads allocate (formula
+/// evaluation creates and frees small values per row).
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match (args.first().map(String::as_str), args.len()) {

@@ -12,7 +12,7 @@
     clippy::many_single_char_names
 )]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use numfmt::dates::{days_in_month, is_leap_year};
 use numfmt::format::is_date_code as is_date_format;
@@ -21,11 +21,11 @@ use numfmt::input::js_trim;
 use numfmt::jsnum::js_round;
 use numfmt::{parse_input, Input};
 
-use super::{boolean, flatten, is_missing, num, scalar, text as fh_str, FnDef, FnKind};
+use super::{boolean, flatten, is_missing, num, scalar, text as fh_str, FnKind};
 use crate::eval::Ctx;
 use crate::value::{parse_number_like, to_number, ErrCode, Value, R};
 
-type Reg = HashMap<&'static str, FnDef>;
+type Reg = super::Registry;
 
 /// 9999-12-31.
 const MAX_SERIAL: f64 = 2_958_465.0;

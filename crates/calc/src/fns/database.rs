@@ -19,7 +19,6 @@
     clippy::float_cmp
 )]
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use formula::parse::num_to_string;
@@ -28,11 +27,11 @@ use numfmt::input::js_trim;
 use numfmt::jsnum::round15;
 
 use super::stats::{js_max, js_min};
-use super::{criteria, is_missing, matrix, scalar_or_value, wildcard_regex, FnDef, FnKind, Pred};
+use super::{criteria, is_missing, matrix, scalar_or_value, wildcard_regex, FnKind, Pred};
 use crate::eval::Ctx;
 use crate::value::{js_lower, parse_number_like, ErrCode, Value, R};
 
-type Reg = HashMap<&'static str, FnDef>;
+type Reg = super::Registry;
 
 fn label_of(v: &Value) -> String {
     let s = match v {

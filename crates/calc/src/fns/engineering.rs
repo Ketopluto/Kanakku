@@ -20,11 +20,11 @@ use numfmt::jsnum::{js_round, round15};
 use regex::Regex;
 
 use super::stats::{erf, erfc};
-use super::{each_value, is_missing, num, scalar, text as fh_str, FnDef, FnKind};
+use super::{each_value, is_missing, num, scalar, text as fh_str, FnKind};
 use crate::eval::{js_pow, Ctx};
 use crate::value::{ErrCode, Value, R};
 
-type Reg = HashMap<&'static str, FnDef>;
+type Reg = super::Registry;
 
 fn n(v: f64) -> R {
     Ok(Value::Num(v))

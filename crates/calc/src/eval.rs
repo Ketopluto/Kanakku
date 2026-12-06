@@ -13,7 +13,7 @@ use std::sync::Arc;
 use formula::{Node, RefKind};
 
 use crate::fns::{registry, FnKind};
-use crate::value::{compare, to_bool, to_number, to_text, ErrCode, Lambda, Matrix, RefV, Value, R};
+use crate::value::{compare, text_of, to_bool, to_number, ErrCode, Lambda, Matrix, RefV, Value, R};
 
 /// Deepest nesting of `LAMBDA` calls (v0: 1,000). Evaluation threads get a stack large enough for it.
 pub const MAX_LAMBDA_DEPTH: u32 = 1000;
@@ -566,7 +566,13 @@ fn scalar_binary(ctx: &Ctx, op: &str, a: &Value, b: &Value) -> Value {
                 check_num(x / y)
             }
             "^" => power(ctx.num(a)?, ctx.num(b)?),
-            "&" => Value::text(&(to_text(a)? + &to_text(b)?)),
+            "&" => {
+                let (x, y) = (text_of(a)?, text_of(b)?);
+                let mut s = String::with_capacity(x.len() + y.len());
+                s.push_str(&x);
+                s.push_str(&y);
+                Value::text(&s)
+            }
             "=" => Value::Bool(compare(a, b).is_eq()),
             "<>" => Value::Bool(compare(a, b).is_ne()),
             "<" => Value::Bool(compare(a, b).is_lt()),

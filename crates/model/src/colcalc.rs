@@ -34,7 +34,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use calc::{Ctx, ErrCode, Host, Value};
 use formula::refs::{col_to_name, MAX_ROWS};
@@ -46,7 +46,8 @@ use crate::coledit::CellValue;
 use crate::colshape::INSERTED_ROWS_FILE;
 use crate::colstore::TableMeta;
 use crate::colstore::{
-    segment_path, Cell, ColBuilder, SegMeta, SegmentWriter, Table, T_BLANK, T_BOOL, T_ERR, T_NUM, T_TEXT,
+    encode_segment, segment_path, Cell, ColBuilder, SegMeta, SegmentWriter, Table, T_BLANK, T_BOOL, T_ERR, T_NUM,
+    T_TEXT,
 };
 use crate::colview::{BlockCol, Control, ERRORS};
 
@@ -177,7 +178,7 @@ fn stored_value(v: Value) -> CellValue {
         Value::Num(x) if x.is_finite() => CellValue::Num(if x == 0.0 { 0.0 } else { x }),
         Value::Num(_) => CellValue::Err(5),
         Value::Blank | Value::Missing => CellValue::Num(0.0),
-        Value::Text(s) => CellValue::Text(Arc::from(&*s)),
+        Value::Text(s) => CellValue::Text(s),
         Value::Bool(b) => CellValue::Bool(b),
         Value::Err(e) => CellValue::Err(error_index(e)),
         _ => CellValue::Err(2),
@@ -201,11 +202,20 @@ impl Plan {
     /// Results for rows `rows` (indexes in the block) of block `bi`.
     fn eval_block(&self, t: &Table, bi: usize, rows: &mut dyn Iterator<Item = usize>) -> io::Result<Vec<CellValue>> {
         let cols = self.deps.iter().map(|&c| t.decode_block(bi, c)).collect::<io::Result<Vec<_>>>()?;
+        // each distinct text of the block becomes a formula value once, shared by the rows that hold it
+        let mut texts: Vec<Vec<Option<Value>>> =
+            cols.iter().map(|bc| vec![None; bc.dict.as_ref().map_or(0, |d| d.len())]).collect();
         let mut host = RowHost { vals: vec![Value::Blank; cols.len()] };
         let mut out = Vec::new();
         for i in rows {
             for (j, bc) in cols.iter().enumerate() {
-                host.vals[j] = value_of(bc, i);
+                host.vals[j] = match bc.tags[i] {
+                    T_TEXT => match texts[j].get_mut(bc.idx[i] as usize) {
+                        Some(slot) => slot.get_or_insert_with(|| value_of(bc, i)).clone(),
+                        None => value_of(bc, i),
+                    },
+                    _ => value_of(bc, i),
+                };
             }
             out.push(self.eval(&host));
         }
@@ -690,7 +700,7 @@ impl Table {
         ch.created.push(file);
         let nb = self.meta.blocks.len();
         let total = self.meta.rows;
-        let batch = rayon::current_num_threads().max(1) * 2;
+        let batch = in_pool(rayon::current_num_threads).max(1) * 4;
         let mut segs: Vec<SegMeta> = Vec::with_capacity(nb);
         let mut mask = 0u8;
         let mut done = 0u64;
@@ -698,13 +708,16 @@ impl Table {
         for b0 in (0..nb).step_by(batch) {
             ctl.check()?;
             let b1 = (b0 + batch).min(nb);
-            let built: Vec<(ColBuilder, u8)> = in_pool(|| {
+            // evaluate and encode in parallel; only the file writes are in order
+            let built: Vec<(SegMeta, Vec<u8>, u8)> = in_pool(|| {
                 (b0..b1)
                     .into_par_iter()
-                    .map(|bi| -> io::Result<(ColBuilder, u8)> {
+                    .map(|bi| -> io::Result<(SegMeta, Vec<u8>, u8)> {
                         let n = me.meta.blocks[bi].rows as usize;
                         let vals = plan.eval_block(me, bi, &mut (0..n))?;
                         let mut cb = ColBuilder::default();
+                        cb.cells.reserve_exact(n);
+                        cb.dict.reserve(vals.iter().filter(|v| matches!(v, CellValue::Text(_))).count());
                         let mut m = 0u8;
                         for v in vals {
                             if v.tag() != T_BLANK {
@@ -718,14 +731,14 @@ impl Table {
                                 CellValue::Err(e) => Cell::Err(e),
                             });
                         }
-                        Ok((cb, m))
+                        let (seg, bytes) = encode_segment(&cb, n);
+                        Ok((seg, bytes, m))
                     })
                     .collect::<io::Result<_>>()
             })?;
-            for (bi, (mut cb, m)) in (b0..b1).zip(built) {
+            for (bi, (seg, bytes, m)) in (b0..b1).zip(built) {
                 let rows = me.meta.blocks[bi].rows as usize;
-                let bm = w.write_block(std::slice::from_mut(&mut cb), rows)?;
-                let mut seg = bm.cols.into_iter().next().unwrap_or_default();
+                let mut seg = w.write_encoded(seg, &bytes)?;
                 if seg.k != 0 {
                     seg.f = Some(file);
                 }
@@ -1090,7 +1103,7 @@ mod tests {
         assert_eq!((v[0].0, v[0].1.to_bits()), (T_NUM, 0f64.to_bits())); // -0 is stored as 0
         assert_eq!(v[999].1, -999.0);
         // edits recompute their rows through the overlay, and everything survives reopening
-        t.set_cells(&[(5, 0, CellValue::Num(-2.5)), (6, 0, CellValue::Text(Arc::from("x")))]).unwrap();
+        t.set_cells(&[(5, 0, CellValue::Num(-2.5)), (6, 0, CellValue::Text(std::sync::Arc::from("x")))]).unwrap();
         let t = Table::open(&dir).unwrap();
         let v = col(&t, 2);
         assert_eq!(v[5].1, 2.5);

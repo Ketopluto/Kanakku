@@ -21,11 +21,11 @@ use formula::Node;
 use numfmt::jsnum::{js_string, round15};
 
 use super::math::random;
-use super::{boolean, dims, flatten, matrix, num, scalar_or_value, FnDef, FnKind};
+use super::{boolean, dims, flatten, matrix, num, scalar_or_value, FnKind};
 use crate::eval::Ctx;
 use crate::value::{js_lower, sort_compare, ErrCode, Lambda, Matrix, RefV, Value, R};
 
-type Reg = HashMap<&'static str, FnDef>;
+type Reg = super::Registry;
 
 fn given(a: &[Value], i: usize) -> bool {
     i < a.len() && !matches!(a[i], Value::Missing)

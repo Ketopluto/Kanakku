@@ -16,6 +16,7 @@ io-csv = { path = "../../../crates/io-csv" }
 model = { path = "../../../crates/model" }
 serde_json = "1"
 tauri-plugin-dialog = "2"
+mimalloc = { version = "0.1", default-features = false }
 
 [lints]
 workspace = true

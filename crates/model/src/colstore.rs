@@ -279,6 +279,11 @@ impl Dict {
     fn len(&self) -> usize {
         self.offsets.len()
     }
+    /// Makes room for `n` more distinct texts.
+    pub fn reserve(&mut self, n: usize) {
+        self.map.reserve(n);
+        self.offsets.reserve(n);
+    }
     fn clear(&mut self) {
         self.map.clear();
         self.offsets.clear();
@@ -348,6 +353,30 @@ impl SegmentWriter {
         Ok(BlockMeta { row0: 0, rows: u32::try_from(rows).unwrap_or(u32::MAX), file: self.file, cols: metas })
     }
 
+    /// Appends one column segment already encoded by [`encode_segment`] (encoding can then run in parallel);
+    /// returns its metadata with offsets into this file.
+    ///
+    /// # Errors
+    /// I/O errors from writing.
+    pub fn write_encoded(&mut self, mut seg: SegMeta, bytes: &[u8]) -> io::Result<SegMeta> {
+        if bytes.is_empty() {
+            seg.o = self.pos;
+        } else {
+            seg.o += self.pos;
+            if seg.d != 0 {
+                seg.d += self.pos;
+            }
+            self.out.write_all(bytes)?;
+            self.pos += bytes.len() as u64;
+        }
+        Ok(seg)
+    }
+
+    /// The segment file being written.
+    pub fn file(&self) -> u32 {
+        self.file
+    }
+
     /// Flushes and closes the file.
     ///
     /// # Errors
@@ -356,6 +385,14 @@ impl SegmentWriter {
         self.out.flush()?;
         self.out.get_ref().sync_data()
     }
+}
+
+/// Encodes the first `rows` cells of a column builder as one segment, for [`SegmentWriter::write_encoded`]:
+/// the metadata (offsets relative to the bytes) and the bytes.
+pub fn encode_segment(c: &ColBuilder, rows: usize) -> (SegMeta, Vec<u8>) {
+    let mut buf = Vec::new();
+    let seg = encode(&c.cells[..rows.min(c.cells.len())], rows, &c.dict, &mut buf);
+    (seg, buf)
 }
 
 /// True for numbers stored exactly as integers (excludes -0 so its sign survives).

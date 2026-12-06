@@ -19,18 +19,16 @@
     clippy::neg_cmp_op_on_partial_ord
 )]
 
-use std::collections::HashMap;
-
 use numfmt::dates::days_in_month;
 use numfmt::format::serial_to_date;
 use numfmt::jsnum::{js_round, round15};
 
 use super::date::ymd as date_to_serial;
-use super::{boolean, flatten, is_missing, num, numbers, FnDef, FnKind, NumOpts};
+use super::{boolean, flatten, is_missing, num, numbers, FnKind, NumOpts};
 use crate::eval::{js_pow, Ctx};
 use crate::value::{ErrCode, Value, R};
 
-type Reg = HashMap<&'static str, FnDef>;
+type Reg = super::Registry;
 
 /// Period-by-period loops (CUMIPMT, CUMPRINC, DB, VDB) stop at a million periods with `#NUM!` instead of
 /// running for hours (`=VDB(1,0,1E14,0,1E14)`); both engines.

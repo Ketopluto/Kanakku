@@ -66,11 +66,14 @@ pub fn is_volatile(name: &str) -> bool {
     VOLATILE.contains(&name)
 }
 
+/// The function table, by upper-case name (looked up on every call: a fast hash).
+pub type Registry = HashMap<&'static str, FnDef, rustc_hash::FxBuildHasher>;
+
 /// The function table.
-pub fn registry() -> &'static HashMap<&'static str, FnDef> {
-    static REG: OnceLock<HashMap<&'static str, FnDef>> = OnceLock::new();
+pub fn registry() -> &'static Registry {
+    static REG: OnceLock<Registry> = OnceLock::new();
     REG.get_or_init(|| {
-        let mut m = HashMap::new();
+        let mut m = Registry::default();
         base::register(&mut m);
         database::register(&mut m);
         date::register(&mut m);
@@ -85,13 +88,7 @@ pub fn registry() -> &'static HashMap<&'static str, FnDef> {
     })
 }
 
-pub(crate) fn def(
-    m: &mut HashMap<&'static str, FnDef>,
-    name: &'static str,
-    min: usize,
-    max: Option<usize>,
-    kind: FnKind,
-) {
+pub(crate) fn def(m: &mut Registry, name: &'static str, min: usize, max: Option<usize>, kind: FnKind) {
     m.insert(name, FnDef { min, max, kind });
 }
 

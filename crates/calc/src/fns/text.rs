@@ -16,16 +16,15 @@
     clippy::many_single_char_names
 )]
 
-use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use numfmt::format::{fixed_parts, format, group_thousands, round_half_away, FmtValue};
 
-use super::{boolean, flatten, matrix, num, scalar, scalar_or_value, text as fh_str, FnDef, FnKind};
+use super::{boolean, flatten, matrix, num, scalar, scalar_or_value, text as fh_str, FnKind};
 use crate::eval::{js_pow, Ctx};
 use crate::value::{is_numeric_string, js_lower, parse_number_like, to_text, ErrCode, Matrix, Value, R};
 
-type Reg = HashMap<&'static str, FnDef>;
+type Reg = super::Registry;
 
 const MAX_TEXT: usize = 32767;
 

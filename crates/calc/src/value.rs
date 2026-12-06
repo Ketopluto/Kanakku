@@ -296,11 +296,20 @@ pub fn to_number(v: &Value, year: i32) -> R<f64> {
 /// # Errors
 /// The error itself for an error value.
 pub fn to_text(v: &Value) -> R<String> {
+    text_of(v).map(std::borrow::Cow::into_owned)
+}
+
+/// [`to_text`] without copying text values.
+///
+/// # Errors
+/// The error itself for an error value.
+pub fn text_of(v: &Value) -> R<std::borrow::Cow<'_, str>> {
+    use std::borrow::Cow;
     match v {
-        Value::Blank | Value::Missing => Ok(String::new()),
-        Value::Text(s) => Ok(s.to_string()),
-        Value::Num(x) => Ok(formula::parse::num_to_string(*x)),
-        Value::Bool(b) => Ok(if *b { "TRUE" } else { "FALSE" }.into()),
+        Value::Blank | Value::Missing => Ok(Cow::Borrowed("")),
+        Value::Text(s) => Ok(Cow::Borrowed(s)),
+        Value::Num(x) => Ok(Cow::Owned(formula::parse::num_to_string(*x))),
+        Value::Bool(b) => Ok(Cow::Borrowed(if *b { "TRUE" } else { "FALSE" })),
         Value::Err(e) => Err(*e),
         Value::Arr(_) | Value::Ref(_) | Value::Lambda(_) => Err(ErrCode::Value),
     }

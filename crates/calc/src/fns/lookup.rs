@@ -13,7 +13,6 @@
 )]
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use formula::refs::{col_to_name, quote_sheet_name, MAX_COLS, MAX_ROWS};
@@ -25,12 +24,12 @@ use regex::Regex;
 
 use super::base::{approx_asc, lookup_eq};
 use super::{
-    boolean, dims, flatten, has_wildcard, matrix, num, scalar, text as fh_str, value_at, wildcard_regex, FnDef, FnKind,
+    boolean, dims, flatten, has_wildcard, matrix, num, scalar, text as fh_str, value_at, wildcard_regex, FnKind,
 };
 use crate::eval::Ctx;
 use crate::value::{compare, js_lower, ErrCode, Matrix, RefV, Value, R};
 
-type Reg = HashMap<&'static str, FnDef>;
+type Reg = super::Registry;
 
 fn given(a: &[Value], i: usize) -> bool {
     i < a.len() && !matches!(a[i], Value::Missing)

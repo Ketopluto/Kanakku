@@ -154,6 +154,42 @@ fn diag_script() -> Option<String> {
 
 // long mainly because of the list of commands the UI may call
 #[allow(clippy::too_many_lines)]
+/// Opens the main window; a test-profile run gets private, throwaway page storage (no session restore,
+/// nothing saved) and says so in its title.
+fn open_main_window(app: &tauri::App, core: &str) -> tauri::Result<()> {
+    let test = test_profile().is_some();
+    let title =
+        if test { format!("Kanakku — core {core} — TEST PROFILE") } else { format!("Kanakku — core {core}") };
+    tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+        .title(title)
+        .inner_size(1400.0, 900.0)
+        .min_inner_size(720.0, 480.0)
+        .incognito(test)
+        .build()?;
+    Ok(())
+}
+
+/// Closing the window quits (after saving the session); files dropped on it open like files from Finder.
+fn window_event(win: &tauri::Window, ev: &WindowEvent) {
+    match ev {
+        WindowEvent::CloseRequested { api, .. } => {
+            if !QUITTING.load(Ordering::SeqCst) {
+                api.prevent_close();
+                begin_quit(win.app_handle());
+            }
+        }
+        WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+            deliver_paths(win.app_handle(), paths.iter().map(|p| p.display().to_string()).collect());
+        }
+        _ => {}
+    }
+}
+
+/// The general-purpose allocator: much faster than the system one when many threads allocate (formula
+/// evaluation creates and frees small values per row).
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let start = elapsed();
     let core = model::version();
@@ -203,34 +239,10 @@ fn main() {
             engine::native_delete,
         ])
         .setup(move |app| {
-            let test = test_profile().is_some();
-            let title = if test {
-                format!("Kanakku — core {core} — TEST PROFILE")
-            } else {
-                format!("Kanakku — core {core}")
-            };
-            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
-                .title(title)
-                .inner_size(1400.0, 900.0)
-                .min_inner_size(720.0, 480.0)
-                // a test run gets private, throwaway page storage: no session restore, nothing saved
-                .incognito(test)
-                .build()?;
+            open_main_window(app, core)?;
             Ok(())
         })
-        .on_window_event(|win, ev| match ev {
-            WindowEvent::CloseRequested { api, .. } => {
-                if !QUITTING.load(Ordering::SeqCst) {
-                    api.prevent_close();
-                    begin_quit(win.app_handle());
-                }
-            }
-            // files dropped on the window open like files from Finder
-            WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
-                deliver_paths(win.app_handle(), paths.iter().map(|p| p.display().to_string()).collect());
-            }
-            _ => {}
-        });
+        .on_window_event(window_event);
 
     let mut scripts: Vec<String> = Vec::new();
     if let Some(d) = diag_script() {

@@ -20,12 +20,12 @@ use formula::Node;
 
 use super::{
     boolean, criteria, def, dims, each_value, flatten, has_wildcard, int, is_missing, js_truthy, matrix, num, numbers,
-    scalar, scalar_or_value, value_at, wildcard_regex, FnDef, FnKind, NumOpts,
+    scalar, scalar_or_value, value_at, wildcard_regex, FnKind, NumOpts,
 };
 use crate::eval::{js_pow, js_sign, power, Ctx, Scope};
 use crate::value::{compare, js_lower, to_bool, ErrCode, Matrix, RefV, Value, R};
 
-type Reg = HashMap<&'static str, FnDef>;
+type Reg = super::Registry;
 
 pub(crate) use numfmt::format::round_half_away;
 

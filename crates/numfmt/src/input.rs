@@ -309,6 +309,10 @@ pub fn parse_input(s: &str, current_year: i32) -> Input<'_> {
     if let Some(i) = ERRORS.iter().position(|e| *e == u) {
         return Input::Error(u8::try_from(i).unwrap_or(0));
     }
+    // every number form below needs an ASCII digit: plain text skips the date, time and fraction parsers
+    if !t.bytes().any(|b| b.is_ascii_digit()) {
+        return text;
+    }
     if NUMERIC.is_match(t) {
         let v: f64 = t.parse().unwrap_or(0.0);
         if t.contains(['e', 'E']) {

@@ -25,11 +25,11 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::{PI, SQRT_2};
 
-use super::{boolean, dims, each_value_at, flatten, is_missing, matrix, num, numbers, CellAt, FnDef, FnKind, NumOpts};
+use super::{boolean, dims, each_value_at, flatten, is_missing, matrix, num, numbers, CellAt, FnKind, NumOpts};
 use crate::eval::{js_pow, Ctx};
 use crate::value::{ErrCode, Matrix, Value, R};
 
-type Reg = HashMap<&'static str, FnDef>;
+type Reg = super::Registry;
 
 fn r15(x: f64) -> f64 {
     numfmt::jsnum::round15(x)
