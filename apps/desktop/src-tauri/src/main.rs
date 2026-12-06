@@ -170,6 +170,7 @@ fn main() {
             engine::native_import_poll,
             engine::native_import_cancel,
             engine::native_sort_start,
+            engine::native_formula_start,
             engine::native_filter_needs,
             engine::native_filter_start,
             engine::native_distinct,

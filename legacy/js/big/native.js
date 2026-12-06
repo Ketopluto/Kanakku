@@ -4,9 +4,9 @@
  *     reusing the stored table when the same file is imported again unchanged;
  *   - reads, the status bar, column names/formats/widths/styles run natively.
  * Tables imported earlier by the JavaScript engine keep working through it (routed by table id: native ids
- * start with "n-"). Sort, filter, find, export, cell editing and inserting/deleting rows and columns run
- * natively too. What the native engine doesn't have yet (calculated columns, replace-all) says
- * so plainly instead of failing or falling back silently.
+ * start with "n-"). Sort, filter, find, export, cell editing, inserting/deleting rows and columns and calculated
+ * columns run natively too. What the native engine doesn't have yet (replace-all) says so plainly instead of
+ * failing or falling back silently.
  * In a browser this file does nothing. */
 (function (OX) {
   'use strict';
@@ -156,7 +156,10 @@
     exportCSV() { return Promise.reject(notYet('CSV export to a stream')); }
     /** cells: [{row (display), col, value}] with value a number, string, boolean, {e} or null. */
     setCells(cells) { return invoke('native_set_cells', { id: this.id, cells: cells || [] }).catch(function (e) { throw toError(e); }); }
-    setColumnFormula() { return Promise.reject(notYet('Calculated columns')); }
+    /** Makes `col` a calculated column (formula in row-2 form, '=C2*D2'), or a plain column again (null/''). */
+    setColumnFormula(col, formula, opts) {
+      return this._job('native_formula_start', { id: this.id, col: col, formula: formula || null }, Object.assign({ phase: 'formula' }, opts));
+    }
     addColumn(name, at) { return invoke('native_add_column', { id: this.id, name: String(name || ''), at: at === undefined || at === null ? null : at }).catch(function (e) { throw toError(e); }); }
     deleteColumns(c0, c1) { return invoke('native_delete_columns', { id: this.id, c0: c0, c1: c1 === undefined ? c0 : c1 }).catch(function (e) { throw toError(e); }); }
     insertRows(row, n) { return invoke('native_insert_rows', { id: this.id, row: row, n: n === undefined ? 1 : n }).catch(function (e) { throw toError(e); }); }
@@ -393,11 +396,5 @@
   BigUI.route = function (app, id, arg) {
     if (isNativeSheet(app.sheet) && NOT_YET_CMDS[id]) { tell(app, NOT_YET_CMDS[id]); return true; }
     return route(app, id, arg);
-  };
-  // typed formulas define calculated columns, which need the formula engine (not native yet)
-  const commitEdit = BigUI.commitEdit;
-  BigUI.commitEdit = function (app, sh, r, c, text) {
-    if (isNativeSheet(sh) && r !== 0 && String(text)[0] === '=') { tell(app, 'Calculated columns (formulas in data tables)'); return Promise.resolve(); }
-    return commitEdit(app, sh, r, c, text);
   };
 })(globalThis.OX = globalThis.OX || {});

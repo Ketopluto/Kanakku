@@ -98,7 +98,10 @@ impl Table {
         });
         self.meta.rows = end;
         self.write_order(&order)?;
-        self.after_shape_change()
+        self.after_shape_change()?;
+        // calculated columns: evaluate the new rows
+        let rows: Vec<u64> = (first..end).collect();
+        self.recalc_after_insert(&rows)
     }
 
     /// Deletes `n` display rows from `row` (clamped to the table).
@@ -132,11 +135,13 @@ impl Table {
             self.meta.view_rows = Some(view.len() as u64);
         }
         self.write_order(&order)?;
-        self.after_shape_change()
+        self.after_shape_change()?;
+        // whole-column aggregates change when rows disappear
+        self.recalc_after_delete_rows()
     }
 
     /// Gives every column an explicit storage index (identity), before columns move.
-    fn pin_storage(&mut self) {
+    pub(crate) fn pin_storage(&mut self) {
         for (i, c) in self.meta.cols.iter_mut().enumerate() {
             if c.store.is_none() {
                 c.store = Some(i);
@@ -191,6 +196,15 @@ impl Table {
         }
         self.pin_storage();
         let removed: Vec<usize> = (c0..=c1).map(|c| self.sc(c)).collect();
+        let gone_ids: std::collections::HashSet<u64> = self.meta.cols[c0..=c1].iter().filter_map(|c| c.id).collect();
+        // results of deleted calculated columns are deleted with them
+        let gone_results: Vec<(usize, Vec<u32>)> = (c0..=c1)
+            .filter(|&c| self.meta.cols[c].formula.is_some())
+            .map(|c| {
+                let s = self.sc(c);
+                (s, self.meta.blocks.iter().filter_map(|b| b.cols.get(s).and_then(|x| x.f)).collect())
+            })
+            .collect();
         self.meta.cols.drain(c0..=c1);
         let remap = |c: usize| -> Option<usize> {
             if c < c0 {
@@ -232,6 +246,8 @@ impl Table {
             let order = self.read_order()?.unwrap_or_default();
             self.rebuild_view(&order)?;
         }
-        self.after_shape_change()
+        self.after_shape_change()?;
+        // calculated columns that referred to them now show #REF!
+        self.recalc_after_delete_columns(&gone_ids, gone_results)
     }
 }

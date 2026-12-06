@@ -10,7 +10,10 @@
 //!   wholeCell, backwards}`), as JSON `[row, col]` or `null`;
 //! - `cli export <table-dir> <out.csv> [delimiter]`: write the displayed rows as CSV;
 //! - `cli shape <table-dir> <json>`: `{"insertRows":[row,n]}`, `{"deleteRows":[row,n]}`,
-//!   `{"addColumn":[name,at]}`, `{"deleteColumns":[c0,c1]}` or `{"setCells":[[row,col,value],...]}`.
+//!   `{"addColumn":[name,at]}`, `{"deleteColumns":[c0,c1]}` or `{"setCells":[[row,col,value],...]}`;
+//! - `cli info <table-dir>`: rows and columns (name, kind, number format, formula) as JSON;
+//! - `cli formula <table-dir> <col> <formula|null>`: make a column a calculated column (`=C2*D2`), or a plain
+//!   column again with `null`.
 //!
 //! Recalc, convert, diff and check arrive from M2.
 
@@ -21,7 +24,7 @@ use std::time::Instant;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  cli import <file.csv> <table-dir> [--year Y] [--piece-mb N]\n  cli rows <table-dir> <row0> <count>\n  cli sort <table-dir> <col>:<asc|desc>[,...]\n  cli filter <table-dir> <json|null>\n  cli distinct <table-dir> <col> [limit]\n  cli find <table-dir> <text> [json-options]\n  cli export <table-dir> <out.csv> [delimiter]\n  cli shape <table-dir> <json>"
+        "usage:\n  cli import <file.csv> <table-dir> [--year Y] [--piece-mb N]\n  cli rows <table-dir> <row0> <count>\n  cli sort <table-dir> <col>:<asc|desc>[,...]\n  cli filter <table-dir> <json|null>\n  cli distinct <table-dir> <col> [limit]\n  cli find <table-dir> <text> [json-options]\n  cli export <table-dir> <out.csv> [delimiter]\n  cli shape <table-dir> <json>\n  cli formula <table-dir> <col> <formula|null>\n  cli info <table-dir>"
     );
     ExitCode::from(2)
 }
@@ -89,6 +92,19 @@ fn rows(args: &[String]) -> Result<(), String> {
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     println!("{}", serde_json::to_string(&p).map_err(|e| e.to_string())?);
     eprintln!("read {} rows in {ms:.2} ms", p.count);
+    Ok(())
+}
+
+fn info(args: &[String]) -> Result<(), String> {
+    let t = open_mut(&args[0])?;
+    let cols: Vec<serde_json::Value> = t
+        .meta
+        .cols
+        .iter()
+        .enumerate()
+        .map(|(i, c)| serde_json::json!({ "name": c.name, "kind": c.kind(), "nf": c.nf, "formula": t.formula_text(i) }))
+        .collect();
+    println!("{}", serde_json::json!({ "rows": t.display_rows(), "cols": cols }));
     Ok(())
 }
 
@@ -227,6 +243,18 @@ fn shape(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn set_formula(args: &[String]) -> Result<(), String> {
+    let mut t = open_mut(&args[0])?;
+    let col: usize = args[1].parse().map_err(|_| "bad column")?;
+    let text = (args[2] != "null").then_some(args[2].as_str());
+    let cancel = AtomicBool::new(false);
+    let t0 = Instant::now();
+    t.set_column_formula(col, text, &model::colview::Control { progress: &|_, _| {}, cancel: &cancel })
+        .map_err(|e| e.to_string())?;
+    eprintln!("computed in {:.2} s", t0.elapsed().as_secs_f64());
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match (args.first().map(String::as_str), args.len()) {
@@ -238,6 +266,8 @@ fn main() -> ExitCode {
         (Some("find"), 3 | 4) => find(&args[1..]),
         (Some("export"), 3 | 4) => export(&args[1..]),
         (Some("shape"), 3) => shape(&args[1..]),
+        (Some("formula"), 4) => set_formula(&args[1..]),
+        (Some("info"), 2) => info(&args[1..]),
         (Some("--version"), _) => {
             println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             Ok(())

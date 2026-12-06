@@ -89,7 +89,10 @@ fn info_json(id: &str, m: &TableMeta, dir: &Path) -> Value {
     let cols: Vec<Value> = m
         .cols
         .iter()
-        .map(|c| json!({ "name": c.name, "kind": c.kind(), "nf": c.nf, "width": c.width, "formula": null, "style": c.style }))
+        .enumerate()
+        .map(|(i, c)| {
+            json!({ "name": c.name, "kind": c.kind(), "nf": c.nf, "width": c.width, "formula": m.formula_text(i), "style": c.style })
+        })
         .collect();
     // filters are keyed by column index, as the UI's info.filters is
     let filters = m
@@ -263,6 +266,32 @@ pub fn native_sort_start(app: AppHandle, engine: State<'_, Engine>, id: String, 
         };
         t.sort(&keys, &Control { progress: &progress, cancel: &job.cancel }).map_err(err)?;
         println!("[engine] sorted {} rows by {keys:?} in {:.2} s", t.meta.rows, t0.elapsed().as_secs_f64());
+        Ok(info_json(&id, &t.meta, &dir))
+    })
+}
+
+/// Starts making column `col` a calculated column with `formula` (row-2 form, `=C2*D2`; `None` makes it a
+/// plain column again). Poll with `native_import_poll`; progress counts the rows computed.
+#[tauri::command]
+pub fn native_formula_start(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    id: String,
+    col: usize,
+    formula: Option<String>,
+) -> Res<u64> {
+    let t = engine.table(&app, &id)?;
+    let dir = engine.root(&app)?.join(&id);
+    spawn_job(&engine, move |job| {
+        let t0 = Instant::now();
+        let mut t = t.write().map_err(err)?;
+        let progress = |d: u64, n: u64| {
+            job.bytes.store(d, Ordering::Relaxed);
+            job.total.store(n, Ordering::Relaxed);
+        };
+        t.set_column_formula(col, formula.as_deref(), &Control { progress: &progress, cancel: &job.cancel })
+            .map_err(err)?;
+        println!("[engine] calculated column {col} of {} rows in {:.2} s", t.meta.rows, t0.elapsed().as_secs_f64());
         Ok(info_json(&id, &t.meta, &dir))
     })
 }

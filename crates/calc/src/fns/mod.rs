@@ -57,6 +57,15 @@ pub struct FnDef {
     pub kind: FnKind,
 }
 
+/// Functions whose result can change without any input changing (v0 `volatile: true`): a formula using one
+/// is recalculated on every recalculation.
+pub const VOLATILE: [&str; 8] = ["CELL", "INDIRECT", "NOW", "OFFSET", "RAND", "RANDARRAY", "RANDBETWEEN", "TODAY"];
+
+/// Whether `name` (upper case) is a volatile function.
+pub fn is_volatile(name: &str) -> bool {
+    VOLATILE.contains(&name)
+}
+
 /// The function table.
 pub fn registry() -> &'static HashMap<&'static str, FnDef> {
     static REG: OnceLock<HashMap<&'static str, FnDef>> = OnceLock::new();
@@ -325,9 +334,11 @@ fn cmp_op(op: &str, c: std::cmp::Ordering) -> bool {
 }
 
 /// A predicate for an Excel criteria value (v0 `FH.criteria`).
-pub(crate) type Pred = Box<dyn Fn(&Value) -> bool + Send + Sync>;
+/// A test of one value against criteria.
+pub type Pred = Box<dyn Fn(&Value) -> bool + Send + Sync>;
 
-pub(crate) fn criteria(ctx: &Ctx, crit: &Value) -> Pred {
+/// The predicate of an Excel criteria value (`">5"`, `"a*"`, `3`...), as COUNTIF applies it (v0 `FH.criteria`).
+pub fn criteria(ctx: &Ctx, crit: &Value) -> Pred {
     let year = ctx.year();
     let crit = scalar_or_value(ctx, crit);
     match crit {

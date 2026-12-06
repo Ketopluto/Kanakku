@@ -61,7 +61,7 @@ pub struct Control<'a> {
 }
 
 impl Control<'_> {
-    fn check(&self) -> io::Result<()> {
+    pub(crate) fn check(&self) -> io::Result<()> {
         if self.cancel.load(Ordering::Relaxed) {
             Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"))
         } else {
@@ -425,7 +425,7 @@ impl Table {
         if seg.k == 0 {
             return Ok(out);
         }
-        let f = self.file(b.file)?;
+        let f = self.file(seg.file_of(b))?;
         match seg.k {
             1 => {
                 let mut buf = vec![0u8; n * 8];
@@ -583,11 +583,14 @@ impl Table {
                 let first = to_usize(u64::from(group[0].0) - b.row0);
                 let last = to_usize(u64::from(group[group.len() - 1].0) - b.row0);
                 let span = last - first + 1;
-                let f = self.file(b.file)?;
                 let mut out: Cells = Vec::with_capacity(group.len() * (col1 - col0 + 1));
                 for (j, c) in (col0..=col1).enumerate() {
                     let c = self.sc(c);
                     let Some(seg) = b.cols.get(c) else { continue };
+                    if seg.k == 0 {
+                        continue;
+                    }
+                    let f = self.file(seg.file_of(b))?;
                     if span <= 16 * group.len() {
                         let mut tmp = ColPayload { t: vec![T_BLANK; span], v: vec![0.0; span], s: None };
                         self.read_segment(bi, c, &f, seg, b.rows as usize, first, span, &mut tmp, 0)?;

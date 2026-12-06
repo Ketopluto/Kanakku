@@ -144,19 +144,27 @@ impl Edits {
 
 impl Table {
     /// Sets cells: `(display row, column, value)`. All are checked before any is written; the edits are on
-    /// disk when this returns. The sort order and filters are not re-applied (as in a spreadsheet: use Reapply).
+    /// disk when this returns, and the calculated columns depending on them are recomputed for those rows.
+    /// The sort order and filters are not re-applied (as in a spreadsheet: use Reapply).
     ///
     /// # Errors
-    /// A row or column outside the table, or an I/O error writing the log.
+    /// A row or column outside the table, a cell of a calculated column, or an I/O error writing the log.
     pub fn set_cells(&mut self, cells: &[(u64, usize, CellValue)]) -> io::Result<()> {
         let total = self.display_rows();
         let ncols = self.meta.cols.len();
+        let bad = |m: String| io::Error::new(io::ErrorKind::InvalidInput, m);
         for (r, c, _) in cells {
-            if *r >= total {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("row {r} is outside the table")));
-            }
             if *c >= ncols {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("column {c} is outside the table")));
+                return Err(bad(format!("column {c} is outside the table")));
+            }
+            if self.meta.cols[*c].formula.is_some() {
+                let name = &self.meta.cols[*c].name;
+                return Err(bad(format!(
+                    "\"{name}\" is a calculated column; change its formula instead of editing cells."
+                )));
+            }
+            if *r >= total {
+                return Err(bad(format!("row {r} is outside the table")));
             }
         }
         // display rows -> physical rows
@@ -169,9 +177,38 @@ impl Table {
             phys.push(p);
         }
         // edits are kept by storage column (stable when columns are inserted or deleted)
-        let store: Vec<usize> = cells.iter().map(|(_, c, _)| self.sc(*c)).collect();
+        let items: Vec<(u64, usize, CellValue)> =
+            cells.iter().zip(&phys).map(|((_, c, v), p)| (*p, self.sc(*c), v.clone())).collect();
+        self.write_edits(&items)?;
+        for (_, c, v) in cells {
+            if v.tag() != T_BLANK {
+                self.meta.cols[*c].mask |= 1 << v.tag();
+            }
+        }
+        self.meta.save(&self.dir)?;
+        let mut cols: Vec<usize> = cells.iter().map(|(_, c, _)| *c).collect();
+        cols.sort_unstable();
+        cols.dedup();
+        self.recalc_after_edit(&cols, &phys)
+    }
+
+    /// Writes edits `(physical row, storage column, value)` to the log (on disk when this returns) and to the
+    /// overlay. The caller updates column masks and saves `table.json`.
+    /// Negative zero is stored as 0 (as v0 stores edits).
+    pub(crate) fn write_edits(&mut self, items: &[(u64, usize, CellValue)]) -> io::Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let items: Vec<(u64, usize, CellValue)> = items
+            .iter()
+            .map(|(p, c, v)| match v {
+                CellValue::Num(x) if *x == 0.0 => (*p, *c, CellValue::Num(0.0)),
+                other => (*p, *c, other.clone()),
+            })
+            .collect();
+        let items = &items[..];
         let mut out = String::new();
-        for (((_, _, v), p), c) in cells.iter().zip(&phys).zip(&store) {
+        for (p, c, v) in items {
             let (t, num, s) = match v {
                 CellValue::Blank => (T_BLANK, 0.0, None),
                 CellValue::Num(x) => (T_NUM, *x, None),
@@ -185,17 +222,14 @@ impl Table {
         let mut f = OpenOptions::new().create(true).append(true).open(self.dir.join("edits.jsonl"))?;
         f.write_all(out.as_bytes())?;
         f.sync_data()?;
-        for (((_, c, v), p), sc) in cells.iter().zip(phys).zip(store) {
-            if v.tag() != T_BLANK {
-                self.meta.cols[*c].mask |= 1 << v.tag();
-            }
-            self.edits.by_col.entry(sc).or_default().insert(p, v.clone());
+        for (p, c, v) in items {
+            self.edits.by_col.entry(*c).or_default().insert(*p, v.clone());
             self.edits.logged += 1;
         }
         if let Ok(mut fc) = self.find_cache.lock() {
             *fc = None;
         }
-        self.meta.save(&self.dir)
+        Ok(())
     }
 
     /// Whether the table has cell edits.

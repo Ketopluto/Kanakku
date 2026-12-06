@@ -1958,11 +1958,16 @@
     return '=' + OX.Formula.toString(ast);
   }
 
-  // Numeric fast path helpers (mirror OX.binaryOp; NaN means "fall back to the general evaluator")
+  // Numeric fast path helpers (mirror OX.binaryOp; NaN means "fall back to the general evaluator"). Every
+  // operation gives NaN for a non-finite result, so an intermediate infinity or NaN never reaches a later
+  // operation (=1/(A2/0) used to give 0 here where the general evaluator gives #DIV/0!).
+  const fin = function (r) { return r - r === 0 ? r : NaN; };
   const FH = {
-    add: function (x, y) { const r = x + y; if (r !== 0 && Math.abs(r) < Math.max(Math.abs(x), Math.abs(y)) * 1e-15) return 0; return r; },
-    sub: function (x, y) { const r = x - y; if (r !== 0 && Math.abs(r) < Math.max(Math.abs(x), Math.abs(y)) * 1e-15) return 0; return r; },
-    pow: function (x, y) { if (x === 0 && y <= 0) return NaN; if (x < 0 && Math.floor(y) !== y) return NaN; return Math.pow(x, y); },
+    add: function (x, y) { const r = x + y; if (r !== 0 && Math.abs(r) < Math.max(Math.abs(x), Math.abs(y)) * 1e-15) return 0; return fin(r); },
+    sub: function (x, y) { const r = x - y; if (r !== 0 && Math.abs(r) < Math.max(Math.abs(x), Math.abs(y)) * 1e-15) return 0; return fin(r); },
+    mul: function (x, y) { return fin(x * y); },
+    div: function (x, y) { return fin(x / y); },
+    pow: function (x, y) { if (x !== x || y !== y) return NaN; if (x === 0 && y <= 0) return NaN; if (x < 0 && Math.floor(y) !== y) return NaN; return fin(Math.pow(x, y)); },
     eq: function (a, b) { return a === b || OX.round15(a) === OX.round15(b); },
     fin: function (a, b) { return a - a === 0 && b - b === 0; },
     cmp: function (op, a, b) {
@@ -1989,8 +1994,8 @@
           switch (n.op) {
             case '+': return 'H.add(' + a + ',' + b + ')';
             case '-': return 'H.sub(' + a + ',' + b + ')';
-            case '*': return '(' + a + '*' + b + ')';
-            case '/': return '(' + a + '/' + b + ')';
+            case '*': return 'H.mul(' + a + ',' + b + ')';
+            case '/': return 'H.div(' + a + ',' + b + ')';
             case '^': return 'H.pow(' + a + ',' + b + ')';
           }
           return null;
@@ -2023,6 +2028,9 @@
       const v = evalWB.eval(ast, { wb: evalWB, sheet: evalSheet, row: 1, col: 0 });
       return OX.finalizeValue(evalWB, v, false);
     };
+    // a wrong argument count is #VALUE!, as everywhere else (COUNTIF(C:C) used to fail the whole operation)
+    const def = OX.Functions[name];
+    if (n.args.length < def.min || (def.max !== undefined && n.args.length > def.max)) return { t: 'err', v: '#VALUE!' };
     const bits = await bitsP();
     const P = m.physRows;
     const scanVals = async function (c, fn) {
@@ -2191,7 +2199,8 @@
           }
           for (let j = 0; j < nd; j++) rowVals[j] = jsValue(plan.deps[j].cf, dt[j][i], dv[j][i]);
           const v = evalGeneral(plan);
-          if (typeof v === 'number') { if (isFinite(v)) { ot[i] = T_NUM; ov[i] = v; mask |= 2; } else { ot[i] = T_ERR; ov[i] = 5; mask |= 16; } }
+          // negative zero is stored as 0, as encodeValue (row-by-row recomputes) and the fast path store it
+          if (typeof v === 'number') { if (isFinite(v)) { ot[i] = T_NUM; ov[i] = v === 0 ? 0 : v; mask |= 2; } else { ot[i] = T_ERR; ov[i] = 5; mask |= 16; } }
           else if (typeof v === 'string') { ot[i] = T_TEXT; ov[i] = putText(v); mask |= 4; }
           else if (typeof v === 'boolean') { ot[i] = T_BOOL; ov[i] = v ? 1 : 0; mask |= 8; }
           else if (v instanceof OX.FormulaError) { const k = ERRS.indexOf(v.code); ot[i] = T_ERR; ov[i] = k < 0 ? 2 : k; mask |= 16; }

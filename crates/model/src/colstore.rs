@@ -73,6 +73,13 @@ pub struct ColumnMeta {
     /// the same as its display position (no column was ever inserted or deleted).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<usize>,
+    /// Stable identity, given when a formula of the table first refers to columns (formulas name the columns
+    /// they use by id, which survives columns being inserted, deleted or recomputed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+    /// The formula of a calculated column (see [`crate::colcalc`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula: Option<crate::colcalc::StoredFormula>,
 }
 
 impl ColumnMeta {
@@ -113,6 +120,16 @@ pub struct SegMeta {
     /// Byte offset of the block dictionary (encodings 3 and 4; 0 = none).
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub d: u64,
+    /// Segment file of this segment when it isn't the block's (the results of a calculated column).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub f: Option<u32>,
+}
+
+impl SegMeta {
+    /// The segment file holding this segment of block `b`.
+    pub fn file_of(&self, b: &BlockMeta) -> u32 {
+        self.f.unwrap_or(b.file)
+    }
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -184,6 +201,9 @@ pub struct TableMeta {
     /// Rows in the display order (`order.u32`) when rows were deleted; `rows` counts stored rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<u64>,
+    /// The next column id to give ([`ColumnMeta::id`]); ids are never reused.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub next_id: u64,
 }
 
 impl TableMeta {
@@ -408,7 +428,7 @@ fn encode(cells: &[Cell], rows: usize, dict: &Dict, out: &mut Vec<u8>) -> SegMet
             for _ in 0..pad {
                 put_uint(out, w, blank);
             }
-            return SegMeta { k: 2, o: 0, w, base: lo, d: 0 };
+            return SegMeta { k: 2, o: 0, w, base: lo, d: 0, f: None };
         }
         for c in cells {
             let bits = if let Cell::Num(v) = *c { v.to_bits() } else { BLANK_F64 };
@@ -429,7 +449,7 @@ fn encode(cells: &[Cell], rows: usize, dict: &Dict, out: &mut Vec<u8>) -> SegMet
         }
         let d = out.len() as u64;
         dict.write(out);
-        return SegMeta { k: 3, o: 0, w, base: 0, d };
+        return SegMeta { k: 3, o: 0, w, base: 0, d, f: None };
     }
     for c in cells {
         out.push(match c {
@@ -459,7 +479,7 @@ fn encode(cells: &[Cell], rows: usize, dict: &Dict, out: &mut Vec<u8>) -> SegMet
     } else {
         0
     };
-    SegMeta { k: 4, o: 0, w: 0, base: 0, d }
+    SegMeta { k: 4, o: 0, w: 0, base: 0, d, f: None }
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -635,6 +655,21 @@ impl Table {
         Ok(f)
     }
 
+    /// Empties the block dictionary cache.
+    pub(crate) fn clear_dicts(&self) {
+        if let Ok(mut d) = self.dicts.lock() {
+            d.0.clear();
+            d.1 = 0;
+        }
+    }
+
+    /// Closes segment file `n` if it is open (before it is deleted, as its number may be reused).
+    pub(crate) fn forget_file(&self, n: u32) {
+        if let Ok(mut hs) = self.handles.lock() {
+            hs.retain(|(k, _)| *k != n);
+        }
+    }
+
     /// The dictionary of (block, column) if it is cached.
     pub(crate) fn cached_dict(&self, bi: usize, ci: usize) -> Option<Arc<DictData>> {
         self.dicts.lock().ok()?.0.get(&(bi, ci)).cloned()
@@ -688,9 +723,12 @@ impl Table {
             let z = end.min(b.row0 + u64::from(b.rows));
             let (r0, n) = (usize::try_from(a - b.row0).unwrap_or(0), usize::try_from(z - a).unwrap_or(0));
             let out0 = usize::try_from(a - row0).unwrap_or(0);
-            let f = self.file(b.file)?;
             for (j, c) in (col0..=col1).enumerate() {
                 if let Some(seg) = b.cols.get(self.sc(c)) {
+                    if seg.k == 0 {
+                        continue;
+                    }
+                    let f = self.file(seg.file_of(b))?;
                     self.read_segment(bi, self.sc(c), &f, seg, b.rows as usize, r0, n, &mut cols[j], out0)?;
                 }
             }
@@ -730,7 +768,10 @@ impl Table {
             let a = row0.max(b.row0);
             let z = end.min(b.row0 + u64::from(b.rows));
             let (r0, n) = (usize::try_from(a - b.row0).unwrap_or(0), usize::try_from(z - a).unwrap_or(0));
-            let f = self.file(b.file)?;
+            if seg.k == 0 {
+                continue;
+            }
+            let f = self.file(seg.file_of(b))?;
             match seg.k {
                 1 => {
                     let mut buf = vec![0u8; n * 8];

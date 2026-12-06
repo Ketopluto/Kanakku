@@ -5,7 +5,8 @@ Usage: python3 -I ops_diff.py <legacy-dir> <cli> <csv> <steps.json>
 A step is {"sort": [{"col":c,"asc":b},...]} | {"filter": {col: filter} | null} | {"distinct": col}
 | {"find": {"text": t, "opts": {...}}} | {"export": delimiter}
 | {"insertRows": [row, n]} | {"deleteRows": [row, n]} | {"addColumn": [name, at]} | {"deleteColumns": [c0, c1]}
-| {"setCells": [[row, col, value], ...]}.
+| {"setCells": [[row, col, value], ...]} | {"setColumnFormula": [col, formula | null]}
+| {"expectError": <step>} (the step must fail in both engines with the same message).
 In a filter, "values": {"pick": col, "n": k} picks the first k displays of distinct(col) from the JS engine.
 Find and export are compared with references built from the v0 engine's rows (REF_FIND, REF_EXPORT) that apply
 the native engine's documented rule for numbers: General numbers also match / are written at their full value."""
@@ -55,6 +56,15 @@ JS_HASH = r"""
   }
   return { rows: info.rows, hashes: hashes };
 })""" % (CH, CH)
+
+JS_ROWS = r"""
+(async function (id, r0, n) {
+  const store = await OX.BigStore.open(), t = store.table(id), info = await t.info(), nc = info.cols.length;
+  const f64 = new Float64Array(1), u8 = new Uint8Array(f64.buffer);
+  const hex = v => { f64[0] = v; let s = ''; for (let i = 7; i >= 0; i--) s += (u8[i] < 16 ? '0' : '') + u8[i].toString(16); return s; };
+  const g = await t.getRows(r0, n, 0, nc - 1);
+  return g.values.map(row => row.map(x => x === null ? '' : typeof x === 'number' ? 'n' + hex(x) : typeof x === 'string' ? 's' + x : typeof x === 'boolean' ? 'b' + (x ? 1 : 0) : 'e' + OX.ERRORS.indexOf(x.e)));
+})"""
 
 REF_COMMON = r"""
   const valueText = v => (Number.isInteger(v) && Math.abs(v) < 9007199254740992) ? String(v) : String(parseFloat(v.toPrecision(15)));
@@ -137,6 +147,33 @@ try:
                     if x != y: print("   first difference at %d: js %r rust %r" % (i, x, y)); break
                 print("   lengths", len(ja), len(jb))
             continue
+        if "expectError" in st:
+            # both engines must refuse the step with the same message and leave the table unchanged
+            inner = st["expectError"]
+            if "setColumnFormula" in inner:
+                col, f = inner["setColumnFormula"]
+                js_call = "setColumnFormula(%d, %s)" % (col, json.dumps(f))
+                rs_args = ("formula", d, str(col), "null" if f is None else f)
+            else:
+                cells = inner["setCells"]
+                js_call = "setCells(%s)" % json.dumps([{"row": r, "col": col, "value": v} for r, col, v in cells])
+                rs_args = ("shape", d, json.dumps(inner))
+            a = c.ev("OX.BigStore.open().then(s => s.table(%s).%s).then(() => 'no error', e => e.message)" % (json.dumps(tid), js_call))
+            r = subprocess.run([CLI, *rs_args], capture_output=True, text=True)
+            b = r.stderr.strip().split("error: ", 1)[-1] if r.returncode else "no error"
+            same = a == b
+            ok_all &= same
+            print("step %d %s: js %r rust %r, %s" % (k, label, a, b, "SAME" if same else "DIFFERENT"))
+            continue
+        if "setColumnFormula" in st:
+            col, f = st["setColumnFormula"]
+            c.ev("OX.BigStore.open().then(s => s.table(%s).setColumnFormula(%d, %s)).then(() => 1)" % (json.dumps(tid), col, json.dumps(f)))
+            rust("formula", d, str(col), "null" if f is None else f)
+            info_js = c.ev("OX.BigStore.open().then(s => s.table(%s).info()).then(i => i.cols.map(c => c.formula))" % json.dumps(tid))
+            info_rs = [x.get("formula") for x in json.loads(rust("info", d))["cols"]]
+            if info_js != info_rs:
+                ok_all = False
+                print("   formulas differ: js %s rust %s" % (info_js, info_rs))
         shape = next((k for k in ("insertRows", "deleteRows", "addColumn", "deleteColumns", "setCells") if k in st), None)
         if shape:
             a = st[shape]
@@ -171,6 +208,21 @@ try:
         same = ja["rows"] == rows_r and not bad and len(ja["hashes"]) == len(hb)
         ok_all &= same
         print("step %d %s: rows js %d rust %d, %s%s" % (k, label, ja["rows"], rows_r, "IDENTICAL" if same else "DIFFERENT", (" (first differing chunk at row %d)" % (bad[0] * CH)) if bad else ""))
+        if bad:
+            # the first differing row, cell by cell (numbers as hex bits)
+            r0 = bad[0] * CH
+            js_rows = c.ev(JS_ROWS + "(%s, %d, %d)" % (json.dumps(tid), r0, CH))
+            p = json.loads(rust("rows", d, str(r0), str(CH)))
+            for i in range(p["count"]):
+                rr = []
+                for j in range(ncols):
+                    col = p["cols"][j] if j < len(p["cols"]) else None
+                    t = col["t"][i] if col else 0
+                    rr.append("" if t == 0 else "n" + struct.pack(">d", col["v"][i]).hex() if t == 1 else "s" + col["s"][i] if t == 2 else "b%d" % int(col["v"][i]) if t == 3 else "e%d" % int(col["v"][i]))
+                if rr != js_rows[i]:
+                    print("   row %d js   %s" % (r0 + i, js_rows[i]))
+                    print("   row %d rust %s" % (r0 + i, rr))
+                    break
     print("RESULT:", "ALL IDENTICAL" if ok_all else "DIFFERENCES FOUND")
 finally:
     c.__exit__(); srv.close(); shutil.rmtree(tmp, ignore_errors=True)
