@@ -51,7 +51,10 @@ impl Engine {
     fn root(&self, app: &AppHandle) -> Res<PathBuf> {
         let mut r = self.root.lock().map_err(err)?;
         if r.is_none() {
-            let dir = app.path().app_data_dir().map_err(err)?.join("tables");
+            let dir = match crate::test_profile() {
+                Some(p) => p.join("tables"),
+                None => app.path().app_data_dir().map_err(err)?.join("tables"),
+            };
             fs::create_dir_all(&dir).map_err(err)?;
             *r = Some(dir);
         }

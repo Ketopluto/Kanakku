@@ -7,16 +7,7 @@
     "frontendDist": "../../../legacy"
   },
   "app": {
-    "windows": [
-      {
-        "label": "main",
-        "title": "Kanakku",
-        "width": 1400,
-        "height": 900,
-        "minWidth": 720,
-        "minHeight": 480
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": null
     }

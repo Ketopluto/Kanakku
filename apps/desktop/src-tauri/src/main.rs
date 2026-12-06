@@ -8,6 +8,11 @@
 //!
 //! `KANAKKU_BENCH=1 Kanakku <file.csv>` also prints import and read timings to stdout; `KANAKKU_DIAG=1`
 //! forwards page errors to stdout. Both are for measuring/diagnosing the installed app from a terminal.
+//!
+//! `KANAKKU_TEST_PROFILE=<dir>` runs the app on a separate profile for automated checks: data tables live in
+//! `<dir>/tables`, and the page's storage (session, journal, settings) is private to the run and discarded
+//! at exit, so the user's session and tables are never seen or changed. Test scripts (`KANAKKU_DIAG_JS`)
+//! only run on a test profile.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 // Tauri command signatures take State/AppHandle by value.
 #![allow(clippy::needless_pass_by_value)]
@@ -58,6 +63,12 @@ fn open_script(path: &str) -> String {
   }} catch (e) {{ log('ERROR: ' + (e && e.stack || e)); }}
 }})();"
     )
+}
+
+/// The test profile folder (`KANAKKU_TEST_PROFILE`), created if needed.
+pub(crate) fn test_profile() -> Option<PathBuf> {
+    let p = PathBuf::from(std::env::var_os("KANAKKU_TEST_PROFILE")?);
+    (!p.as_os_str().is_empty() && std::fs::create_dir_all(&p).is_ok()).then_some(p)
 }
 
 /// Files to open once the UI is ready.
@@ -126,7 +137,9 @@ fn begin_quit(app: &AppHandle) {
 /// (if set) once the UI is ready. For diagnosing the installed app from a terminal; off by default.
 fn diag_script() -> Option<String> {
     std::env::var_os("KANAKKU_DIAG")?;
-    let extra = std::env::var("KANAKKU_DIAG_JS").unwrap_or_default();
+    // scripts drive the UI: never on the user's own profile
+    let extra =
+        if test_profile().is_some() { std::env::var("KANAKKU_DIAG_JS").unwrap_or_default() } else { String::new() };
     let diag = format!(
         r"(() => {{
   const log = m => window.__TAURI_INTERNALS__.invoke('bench_log', {{ msg: String(m) }});
@@ -190,9 +203,19 @@ fn main() {
             engine::native_delete,
         ])
         .setup(move |app| {
-            if let Some(win) = app.get_webview_window("main") {
-                win.set_title(&format!("Kanakku — core {core}"))?;
-            }
+            let test = test_profile().is_some();
+            let title = if test {
+                format!("Kanakku — core {core} — TEST PROFILE")
+            } else {
+                format!("Kanakku — core {core}")
+            };
+            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+                .title(title)
+                .inner_size(1400.0, 900.0)
+                .min_inner_size(720.0, 480.0)
+                // a test run gets private, throwaway page storage: no session restore, nothing saved
+                .incognito(test)
+                .build()?;
             Ok(())
         })
         .on_window_event(|win, ev| match ev {

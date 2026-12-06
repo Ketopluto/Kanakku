@@ -1,0 +1,23 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Runs a check script inside the installed desktop app on a throwaway test profile (KANAKKU_TEST_PROFILE):
+# private page storage and its own tables folder, so the user's session and data tables are never touched.
+# Usage: tests/app/run_app_check.sh <file-to-open> <check.js> [timeout-seconds]
+# The script runs once the UI is ready, with `log(msg)` and `sleep(ms)`, and `table()` resolving to the data
+# table opened from <file-to-open> (it refuses any other table). It must log DONE (or FAIL: ...) at the end.
+set -e
+FILE="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; CHECK="$2"; TIMEOUT="${3:-300}"
+APP=/Applications/Kanakku.app/Contents/MacOS/Kanakku
+PROFILE=$(mktemp -d -t kanakku-test); LOG="$PROFILE/app.log"
+PRELUDE="const EXPECTED = $(python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$FILE");
+$(cat "$(dirname "$0")/prelude.js")"
+JS="$PRELUDE
+try { $(cat "$CHECK")
+} catch (e) { log('FAIL: ' + (e && e.stack || e)); }"
+KANAKKU_TEST_PROFILE="$PROFILE" KANAKKU_BENCH=1 KANAKKU_DIAG=1 KANAKKU_DIAG_JS="$JS" "$APP" "$FILE" > "$LOG" 2>&1 &
+PID=$!
+for ((i = 0; i < TIMEOUT; i++)); do sleep 1; grep -q "DONE\|FAIL\|uncaught\|unhandled" "$LOG" && break; done
+sleep 1; kill $PID 2>/dev/null || true; wait $PID 2>/dev/null || true
+grep -v '^\s*$' "$LOG"
+rm -rf "$PROFILE"
+grep -q "DONE" "$LOG" 2>/dev/null || true
