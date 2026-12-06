@@ -9,6 +9,10 @@ const errors = [];
 const err0 = console.error;
 console.error = function () { errors.push(Array.from(arguments).map(String).join(' ')); return err0.apply(console, arguments); };
 window.addEventListener('error', e => errors.push('uncaught: ' + e.message));
+const toasts = [];
+const toast0 = app.toast.bind(app);
+app.toast = m => { toasts.push(String(m)); };
+const refused = [];
 const alerts = [];
 const alert0 = app.alert.bind(app);
 app.alert = m => { alerts.push(String(m)); };
@@ -50,15 +54,35 @@ for (const b of OX.Keymap.table) {
     press(spec);
     await sleep(30);
     pressed++;
+    if (toasts.some(t => /isn't available in data tables/.test(t))) refused.push(spec + ' ' + b.id);
+    toasts.length = 0;
     if (OX.Keymap.last.id !== b.id) wrong.push(spec + ' ran ' + (OX.Keymap.last.id || 'nothing') + ', not ' + b.id);
   }
 }
 await sleep(300);
 closeAll();
+log('refused on a data table (a notice says so): ' + refused.join(', '));
 log('data table: pressed ' + pressed + ' shortcuts; ' + alerts.length + ' notices (e.g. ' + JSON.stringify(alerts.slice(0, 3)) + ')');
 if (wrong.length) throw new Error('wrong bindings: ' + wrong.join('; '));
 if (errors.length) throw new Error('errors: ' + errors.slice(0, 5).join(' | '));
 if (app.sheet !== sh || !(OX.BigUI.isNativeSheet && OX.BigUI.isNativeSheet(app.sheet))) throw new Error('the data table is no longer the active sheet');
+
+// Ctrl+- on whole rows of a data table deletes rows (after a confirmation, cancelled here)
+app.grid.selectRect({ r1: 5, c1: 0, r2: 6, c2: OX.MAX_COLS - 1 }, { r: 5, c: 0 });
+press(OX.isMac ? 'Cmd+-' : 'Ctrl+-');
+await sleep(100);
+const conf = Array.from(document.querySelectorAll('.dialog')).pop();
+if (!conf || !/Delete 2 row/.test(conf.textContent)) throw new Error('Ctrl+- on two whole rows: ' + (conf ? conf.textContent.slice(0, 120) : 'no dialog'));
+closeAll();
+const rowsBefore = sh.info.rows;
+await sleep(200);
+if (sh.info.rows !== rowsBefore) throw new Error('rows changed without confirmation');
+// Ctrl+' copies the cell above into the editor
+app.grid.select(3, 0);
+press("Ctrl+'");
+await sleep(50);
+if (!app.editor.active || app.editor.text !== sh.getInput(2, 0)) throw new Error("Ctrl+' on a data table gave " + app.editor.text);
+closeAll();
 
 // Find and Replace on a data table is its own dialog
 press(OX.isMac ? 'Ctrl+H' : 'Ctrl+H');
@@ -89,6 +113,6 @@ press('F1');
 await sleep(100);
 if (document.querySelectorAll('.dialog table.shortcuts tr').length < 100) throw new Error('F1 did not list the shortcuts');
 closeAll();
-app.alert = alert0;
+app.alert = alert0; app.toast = toast0;
 log('normal sheet: precedents, repeat, copy from above, shortcut list ok');
 log('DONE');

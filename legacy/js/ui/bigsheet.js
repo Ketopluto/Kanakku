@@ -530,6 +530,13 @@
     replace: function (app) { BigUI.find(app, true); },
     undo: function (app) { BigUI.undo(app, app.sheet, false); },
     redo: function (app) { BigUI.undo(app, app.sheet, true); },
+    // Ctrl+Shift+= / Ctrl+- (Insert / Delete): whole rows or columns; a data table has no cells to shift
+    insertDialog: function (app) { insertDelete(app, true); },
+    deleteDialog: function (app) { insertDelete(app, false); },
+    // Ctrl/Cmd+Y: redo (repeating the last action isn't tracked for data tables)
+    'edit.redoOrRepeat': function (app) { BigUI.undo(app, app.sheet, true); },
+    // Ctrl+Shift+8 / Ctrl+A in a data table: the current region is the whole table
+    'sel.currentRegion': function (app) { const sh = app.sheet; app.grid.selectRect({ r1: 0, c1: 0, r2: sh.info.rows, c2: Math.max(0, sh.ncols - 1) }, app.sel.active); app.onSelectionChange(); },
     exportCsv: function (app) { BigUI.exportCSV(app); },
     insertRows: function (app) { const sh = app.sheet, r = app.range; if (r.r1 < 1) return; sh.t.insertRows(r.r1 - 1, r.r2 - r.r1 + 1).then(function () { return sh.refreshInfo(); }); },
     deleteRows: function (app) {
@@ -558,7 +565,10 @@
     autofitCols: function (app) { const r = app.range; for (let c = r.c1; c <= Math.min(r.c2, app.sheet.ncols - 1); c++) app.sheet.t.setColumnProps(c, { width: Math.min(600, app.grid.measureColumn(c)) }); setTimeout(function () { app.sheet.refreshInfo(); }, 50); }
   };
   // commands that are fine as-is (navigation, view, file, help...)
-  const PASSTHROUGH = ['new', 'open', 'save', 'saveAs', 'exportXlsx', 'exportOsheet', 'goto', 'selectAll', 'insertSheet', 'deleteSheet', 'renameSheet', 'gridlines', 'headings', 'formulaBar', 'zoomIn', 'zoomOut', 'zoom100', 'zoomSelection', 'theme', 'accent', 'shortcuts', 'about', 'commandSearch', 'toggleRibbon', 'colWidth', 'freezePanes', 'freezeTopRow', 'freezeFirstCol', 'unfreeze', 'insertFunction', 'insertFn', 'calcNow', 'calcAuto', 'calcManual', 'bigImport', 'bigManage'];
+  const PASSTHROUGH = ['new', 'open', 'save', 'saveAs', 'exportXlsx', 'exportOsheet', 'goto', 'selectAll', 'insertSheet', 'deleteSheet', 'renameSheet', 'gridlines', 'headings', 'formulaBar', 'zoomIn', 'zoomOut', 'zoom100', 'zoomSelection', 'theme', 'accent', 'shortcuts', 'about', 'commandSearch', 'toggleRibbon', 'colWidth', 'freezePanes', 'freezeTopRow', 'freezeFirstCol', 'unfreeze', 'insertFunction', 'insertFn', 'calcNow', 'calcAuto', 'calcManual', 'bigImport', 'bigManage',
+    // keyboard-shortcut commands (actions.ts) that only move, view or edit the active cell
+    'edit.repeat', 'edit.cell', 'formulaBar.focus', 'formulaBar.expand', 'sel.nextCorner', 'sel.collapse', 'view.scrollToActive',
+    'view.toggleObjects', 'view.fullScreen', 'window.minimize', 'window.maximize', 'edit.copyFormulaAbove', 'edit.copyValueAbove'];
   BigUI.setColumnProps = function (app, props) {
     const sh = app.sheet, r = app.range;
     const ps = []; for (let c = r.c1; c <= Math.min(r.c2, sh.ncols - 1); c++) ps.push(sh.t.setColumnProps(c, props));
@@ -575,6 +585,13 @@
     Promise.all(ps).then(function () { return sh.refreshInfo(); });
   };
   BigUI.toggleColStyle = function (app, k) { const col = app.sheet.info.cols[app.sel.active.c] || {}; const p = {}; p[k] = (col.style && col.style[k]) ? null : true; BigUI.setColStyle(app, p); };
+
+  function insertDelete(app, insert) {
+    const r = app.range;
+    if (OX.Ops.isFullRows(r)) OVERRIDES[insert ? 'insertRows' : 'deleteRows'](app);
+    else if (r.r1 === 0 && r.r2 >= app.sheet.maxRows - 1) OVERRIDES[insert ? 'insertCols' : 'deleteCols'](app);
+    else app.toast('In a data table, select whole rows (Shift+Space) or columns (Ctrl+Space) to ' + (insert ? 'insert' : 'delete') + ' them.');
+  }
 
   /** Hook used by OX.Commands.run: returns true if the command was handled for a data table. */
   BigUI.route = function (app, id, arg) {

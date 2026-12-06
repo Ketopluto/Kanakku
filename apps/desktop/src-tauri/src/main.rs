@@ -104,6 +104,72 @@ fn window_control(win: tauri::WebviewWindow, action: &str) -> Result<(), String>
     r.map_err(|e| e.to_string())
 }
 
+/// The macOS menu bar: Tauri's default one, except that ⌘W closes the workbook (as in Excel) rather than the
+/// window, which would quit the app. The page handles ⌘W itself when the grid has focus (keymap.ts); the menu
+/// item runs the same command when it doesn't. ⇧⌘W closes the window.
+#[cfg(target_os = "macos")]
+fn app_menu(h: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem as P, Submenu};
+    let sep = || P::separator(h);
+    let app = Submenu::with_items(
+        h,
+        "Kanakku",
+        true,
+        &[
+            &P::about(h, None, Some(AboutMetadata::default()))?,
+            &sep()?,
+            &P::services(h, None)?,
+            &sep()?,
+            &P::hide(h, None)?,
+            &P::hide_others(h, None)?,
+            &P::show_all(h, None)?,
+            &sep()?,
+            &P::quit(h, None)?,
+        ],
+    )?;
+    let file = Submenu::with_items(
+        h,
+        "File",
+        true,
+        &[
+            &MenuItem::with_id(h, "close_workbook", "Close Workbook", true, Some("CmdOrCtrl+W"))?,
+            &MenuItem::with_id(h, "close_window", "Close Window", true, Some("CmdOrCtrl+Shift+W"))?,
+        ],
+    )?;
+    let edit = Submenu::with_items(
+        h,
+        "Edit",
+        true,
+        &[
+            &P::undo(h, None)?,
+            &P::redo(h, None)?,
+            &sep()?,
+            &P::cut(h, None)?,
+            &P::copy(h, None)?,
+            &P::paste(h, None)?,
+            &P::select_all(h, None)?,
+        ],
+    )?;
+    let view = Submenu::with_items(h, "View", true, &[&P::fullscreen(h, None)?])?;
+    let window = Submenu::with_items(h, "Window", true, &[&P::minimize(h, None)?, &P::maximize(h, None)?])?;
+    Menu::with_items(h, &[&app, &file, &edit, &view, &window])
+}
+
+/// Menu commands that act on the page or the window.
+#[allow(clippy::needless_pass_by_value)] // the signature Tauri expects
+fn menu_event(app: &AppHandle, ev: tauri::menu::MenuEvent) {
+    let Some(win) = app.get_webview_window("main") else { return };
+    match ev.id().as_ref() {
+        "close_workbook" => {
+            let _ = win.eval("window.OX && OX.app && OX.app.cmd('new')");
+        }
+        "close_window" => {
+            let _ = win.close();
+        }
+        _ => {}
+    }
+}
+
 /// Opens files in the UI, or queues them until it is ready.
 fn deliver_paths(app: &AppHandle, paths: Vec<String>) {
     if paths.is_empty() {
@@ -256,7 +322,12 @@ fn main() {
             open_main_window(app, core)?;
             Ok(())
         })
-        .on_window_event(window_event);
+        .on_window_event(window_event)
+        .on_menu_event(menu_event);
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.menu(app_menu);
+    }
 
     let mut scripts: Vec<String> = Vec::new();
     if let Some(d) = diag_script() {
