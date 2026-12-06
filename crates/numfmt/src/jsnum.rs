@@ -414,6 +414,49 @@ pub fn num_eq(a: f64, b: f64) -> bool {
     round15(a) == round15(b)
 }
 
+/// JavaScript's `Math.pow` as JavaScriptCore computes it: whole exponents from 0 to 1000 by repeated
+/// squaring (so the last digit matches the v0 engine), others by the C library.
+pub fn js_pow(x: f64, y: f64) -> f64 {
+    if y.is_nan() || (y.is_infinite() && x.abs() == 1.0) {
+        return f64::NAN;
+    }
+    if y.fract() == 0.0 && (0.0..=1000.0).contains(&y) {
+        // y is a whole number in 0..=1000
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let mut n = y as u32;
+        let (mut result, mut base) = (1.0f64, x);
+        while n != 0 {
+            if n & 1 == 1 {
+                result *= base;
+            }
+            base *= base;
+            n >>= 1;
+        }
+        return result;
+    }
+    // JavaScriptCore computes these through sqrt
+    if x.is_finite() && x != 0.0 {
+        if y == 0.5 {
+            return x.sqrt();
+        }
+        if y == -0.5 {
+            return 1.0 / x.sqrt();
+        }
+    }
+    x.powf(y)
+}
+
+/// JavaScript's `Math.round`: halves round up (toward +infinity); -0 for small negatives.
+pub fn js_round(x: f64) -> f64 {
+    let f = x.floor();
+    let r = if x - f >= 0.5 { f + 1.0 } else { f };
+    if r == 0.0 && x.is_sign_negative() {
+        -0.0
+    } else {
+        r
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

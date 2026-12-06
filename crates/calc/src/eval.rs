@@ -31,6 +31,18 @@ pub trait Host: Sync {
     fn current_year(&self) -> i32 {
         2026
     }
+    /// Whether a row is hidden, by hand or by a filter (SUBTOTAL 101-111 and AGGREGATE skip these).
+    fn row_hidden(&self, _sheet: usize, _r: u32) -> bool {
+        false
+    }
+    /// Whether a row is hidden by a filter (SUBTOTAL always skips these).
+    fn row_filtered(&self, _sheet: usize, _r: u32) -> bool {
+        false
+    }
+    /// Whether a cell's formula contains SUBTOTAL or AGGREGATE (they skip such cells, to avoid double counting).
+    fn has_subtotal(&self, _sheet: usize, _r: u32, _c: u32) -> bool {
+        false
+    }
 }
 
 /// Variables bound by `LET` / `LAMBDA`.
@@ -408,37 +420,7 @@ fn check_num(x: f64) -> Value {
     }
 }
 
-/// JavaScript's `Math.pow` as JavaScriptCore computes it: whole exponents from 0 to 1000 by repeated
-/// squaring (so the last digit matches the v0 engine), others by the C library.
-pub fn js_pow(x: f64, y: f64) -> f64 {
-    if y.is_nan() || (y.is_infinite() && x.abs() == 1.0) {
-        return f64::NAN;
-    }
-    if y.fract() == 0.0 && (0.0..=1000.0).contains(&y) {
-        // y is a whole number in 0..=1000
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let mut n = y as u32;
-        let (mut result, mut base) = (1.0f64, x);
-        while n != 0 {
-            if n & 1 == 1 {
-                result *= base;
-            }
-            base *= base;
-            n >>= 1;
-        }
-        return result;
-    }
-    // JavaScriptCore computes these through sqrt
-    if x.is_finite() && x != 0.0 {
-        if y == 0.5 {
-            return x.sqrt();
-        }
-        if y == -0.5 {
-            return 1.0 / x.sqrt();
-        }
-    }
-    x.powf(y)
-}
+pub use numfmt::jsnum::js_pow;
 
 /// JavaScript's `Math.sign` (keeps -0 and NaN).
 pub fn js_sign(x: f64) -> f64 {

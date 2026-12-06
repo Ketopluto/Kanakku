@@ -19,6 +19,9 @@ use crate::eval::Ctx;
 use crate::value::{compare, js_lower, js_str_cmp, parse_number_like, to_bool, to_text, ErrCode, Matrix, Value, R};
 
 mod base;
+mod math;
+mod stats;
+mod text;
 
 /// A function taking evaluated arguments.
 pub type PlainFn = fn(&[Value], &Ctx) -> R;
@@ -53,6 +56,9 @@ pub fn registry() -> &'static HashMap<&'static str, FnDef> {
     REG.get_or_init(|| {
         let mut m = HashMap::new();
         base::register(&mut m);
+        math::register(&mut m);
+        stats::register(&mut m);
+        text::register(&mut m);
         m
     })
 }
@@ -114,8 +120,7 @@ pub(crate) fn int(ctx: &Ctx, v: Option<&Value>, dflt: Option<f64>) -> R<f64> {
     Ok(num(ctx, v, dflt)?.trunc())
 }
 
-/// v0 `FH.str` (used by the text functions).
-#[allow(dead_code)]
+/// v0 `FH.str`.
 pub(crate) fn text(ctx: &Ctx, v: Option<&Value>, dflt: Option<&str>) -> R<String> {
     match v {
         None | Some(Value::Missing) => Ok(dflt.unwrap_or("").to_string()),
@@ -170,25 +175,40 @@ pub(crate) fn each_value(
     include_blanks: bool,
     f: &mut dyn FnMut(&Value, bool) -> R<()>,
 ) -> R<()> {
+    each_value_at(ctx, args, include_blanks, &mut |v, direct, _| f(v, direct))
+}
+
+/// Where a value came from: its cell (sheet, row, column) when it was read through a reference.
+pub(crate) type CellAt = Option<(usize, u32, u32)>;
+
+/// [`each_value`] that also gives each referenced value's cell.
+pub(crate) fn each_value_at(
+    ctx: &Ctx,
+    args: &[Value],
+    include_blanks: bool,
+    f: &mut dyn FnMut(&Value, bool, CellAt) -> R<()>,
+) -> R<()> {
     for a in args {
         match a {
-            Value::Missing => f(&Value::Blank, true)?,
+            Value::Missing => f(&Value::Blank, true, None)?,
             Value::Ref(r) => {
                 let m = ctx.matrix(r);
-                for v in &m.cells {
+                for (k, v) in m.cells.iter().enumerate() {
                     if include_blanks || !matches!(v, Value::Blank) {
-                        f(v, false)?;
+                        let (i, j) = (k / m.cols, k % m.cols);
+                        #[allow(clippy::cast_possible_truncation)]
+                        f(v, false, Some((r.sheet, r.r1 + i as u32, r.c1 + j as u32)))?;
                     }
                 }
             }
             Value::Arr(m) => {
                 for v in &m.cells {
                     if include_blanks || !matches!(v, Value::Blank) {
-                        f(v, false)?;
+                        f(v, false, None)?;
                     }
                 }
             }
-            other => f(other, true)?,
+            other => f(other, true, None)?,
         }
     }
     Ok(())

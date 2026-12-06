@@ -15,7 +15,12 @@ cd "$ROOT"; cargo build -q --release -p calc --example eval_lines
 FNS=$(cat "$1"); N=$2; shift 2
 for seed in "$@"; do
   python3 "$T/gen_eval.py" "$N" "$seed" "$FNS" > "$D/e.hex"
-  (cd legacy && $JSC $CORE "$T/js_eval.js" -- "$D/grid_inputs.json" "$D/e.hex") > "$D/e_js.out"
-  target/release/examples/eval_lines "$D/grid_values.json" < "$D/e.hex" > "$D/e_rs.out"
+  # each engine gets 600 s per seed; on a stall the last progress line names the formula
+  if ! (cd legacy && perl -e 'alarm shift; exec @ARGV' 600 $JSC $CORE "$T/js_eval.js" -- "$D/grid_inputs.json" "$D/e.hex" \
+      > "$D/e_js.out" 2> "$D/e_js.progress"); then
+    echo "seed $seed: v0 engine stopped at: $(tail -1 "$D/e_js.progress")"; exit 1
+  fi
+  perl -e 'alarm shift; exec @ARGV' 600 target/release/examples/eval_lines "$D/grid_values.json" < "$D/e.hex" > "$D/e_rs.out" \
+    || { echo "seed $seed: Rust engine failed or stalled after $(wc -l < "$D/e_rs.out") formulas"; exit 1; }
   python3 "$T/cmp_eval.py" "$D" 6
 done

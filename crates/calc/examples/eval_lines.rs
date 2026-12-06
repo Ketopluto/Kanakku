@@ -8,6 +8,10 @@ use calc::{ErrCode, Host, Value};
 struct Grid {
     sheets: Vec<Vec<Vec<Value>>>,
     names: Vec<String>,
+    /// Sheet1 rows hidden by hand or by a filter, rows hidden by a filter, cells holding SUBTOTAL/AGGREGATE.
+    hidden: Vec<u32>,
+    filtered: Vec<u32>,
+    subtotal: Vec<(u32, u32)>,
 }
 
 fn decode(s: &str) -> Value {
@@ -52,6 +56,15 @@ impl Host for Grid {
         }
         (r2, c2)
     }
+    fn row_hidden(&self, sheet: usize, r: u32) -> bool {
+        sheet == 0 && (self.hidden.contains(&r) || self.filtered.contains(&r))
+    }
+    fn row_filtered(&self, sheet: usize, r: u32) -> bool {
+        sheet == 0 && self.filtered.contains(&r)
+    }
+    fn has_subtotal(&self, sheet: usize, r: u32, c: u32) -> bool {
+        sheet == 0 && self.subtotal.contains(&(r, c))
+    }
 }
 
 fn hex(b: &[u8]) -> String {
@@ -90,7 +103,17 @@ fn main() {
             .collect()
     };
     let names = g["names"].as_array().expect("names").iter().map(|n| n.as_str().expect("name").to_string()).collect();
-    let grid = Grid { sheets: vec![sheet("sheet1"), sheet("sheet2")], names };
+    let to_u32 = |v: &serde_json::Value| u32::try_from(v.as_u64().unwrap_or(0)).unwrap_or(0);
+    let rows = |k: &str| -> Vec<u32> { g[k].as_array().map_or_else(Vec::new, |a| a.iter().map(to_u32).collect()) };
+    let subtotal =
+        g["subtotal"].as_array().map_or_else(Vec::new, |a| a.iter().map(|p| (to_u32(&p[0]), to_u32(&p[1]))).collect());
+    let grid = Grid {
+        sheets: vec![sheet("sheet1"), sheet("sheet2")],
+        names,
+        hidden: rows("hidden"),
+        filtered: rows("filtered"),
+        subtotal,
+    };
     let stdout = io::stdout();
     let mut out = stdout.lock();
     for line in io::stdin().lock().lines() {

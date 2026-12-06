@@ -67,7 +67,7 @@
   function combin(n, k) {
     k = Math.min(k, n - k);
     let c = 1;
-    for (let i = 1; i <= k; i++) c = c * (n - k + i) / i;
+    for (let i = 1; i <= k && c !== Infinity; i++) c = c * (n - k + i) / i; // non-decreasing: stop once infinite
     return c < 9007199254740992 ? Math.round(c) : c;
   }
   def('COMBIN', function (a) {
@@ -85,7 +85,7 @@
     const n = Math.trunc(num(a[0])), k = Math.trunc(num(a[1]));
     if (n <= 0 || k < 0 || n < k) throw Err.NUM;
     let p = 1;
-    for (let i = 0; i < k; i++) p *= n - i;
+    for (let i = 0; i < k && p !== Infinity; i++) p *= n - i; // non-decreasing: stop once infinite
     return FH.checkNum(p);
   }, opts(2, 2));
   def('PERMUTATIONA', function (a) {
@@ -95,9 +95,14 @@
   }, opts(2, 2));
   def('MULTINOMIAL', function (a) {
     const xs = FH.numbers(a).map(function (x) { if (x < 0) throw Err.NUM; return Math.trunc(x); });
-    let total = 0, r = 1;
-    for (let i = 0; i < xs.length; i++) {
-      for (let j = 1; j <= xs[i]; j++) { total++; r = r * total / j; }
+    // While nothing has been counted, a run of steps leaves r exactly 1 (r * j / j), so it is skipped. Other
+    // runs are stepped through, up to 10 million steps (a bigger count is #NUM!, not a frozen sheet).
+    let total = 0, r = 1, steps = 0;
+    for (let i = 0; i < xs.length && r !== Infinity; i++) {
+      if (total === 0) { total = xs[i]; continue; }
+      steps += xs[i];
+      if (steps > 1e7) throw Err.NUM;
+      for (let j = 1; j <= xs[i] && r !== Infinity; j++) { total++; r = r * total / j; }
     }
     return FH.checkNum(r < 9007199254740992 ? Math.round(r) : r);
   }, { min: 1 });
@@ -377,6 +382,7 @@
   def('MUNIT', function (a) {
     const n = Math.trunc(num(a[0]));
     if (n < 1) throw Err.VALUE;
+    if (n * n > 1e7) throw Err.NUM; // over 10 million cells: v0 ran out of memory
     const out = [];
     for (let i = 0; i < n; i++) { const row = new Array(n).fill(0); row[i] = 1; out.push(row); }
     return out;

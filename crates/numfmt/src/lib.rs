@@ -9,6 +9,7 @@
 //! The format-code parser and renderer arrive in M5.
 
 pub mod dates;
+pub mod format;
 pub mod input;
 pub mod jsnum;
 

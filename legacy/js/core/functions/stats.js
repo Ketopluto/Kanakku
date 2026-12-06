@@ -704,6 +704,7 @@
     const n = Math.trunc(num(a[0])), p = num(a[1]), s = Math.trunc(num(a[2]));
     const s2 = FH.isMissing(a[3]) ? s : Math.trunc(num(a[3]));
     if (n < 0 || p < 0 || p > 1 || s < 0 || s > n || s2 < s || s2 > n) throw Err.NUM;
+    if (s2 - s >= 1e7) throw Err.NUM; // more than 10 million terms: #NUM!, not a frozen sheet
     let t = 0;
     for (let k = s; k <= s2; k++) t += binomPmf(k, n, p);
     return t;
@@ -713,6 +714,7 @@
     if (n < 0 || p < 0 || p > 1 || alpha < 0 || alpha > 1) throw Err.NUM;
     let c = 0;
     for (let k = 0; k <= n; k++) {
+      if (k >= 1e7) throw Err.NUM; // more than 10 million steps: #NUM!, not a frozen sheet
       c += binomPmf(k, n, p);
       if (c >= alpha * (1 - 1e-15)) return k;
     }
@@ -736,7 +738,9 @@
     const pmf = function (x) { return Math.exp(lnComb(M, x) + lnComb(N - M, n - x) - lnComb(N, n)); };
     if (!cumulative) return pmf(k);
     let s = 0;
-    for (let x = Math.max(0, n - N + M); x <= k; x++) s += pmf(x);
+    const start = Math.max(0, n - N + M);
+    if (k - start >= 1e7) throw Err.NUM; // more than 10 million terms: #NUM!, not a frozen sheet
+    for (let x = start; x <= k; x++) s += pmf(x);
     return Math.min(1, s);
   }
   def('HYPGEOM.DIST', function (a) { return hypgeom(a, cum(a[4])); }, opts(5, 5));
