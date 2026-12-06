@@ -40,6 +40,10 @@ pub trait Host: Sync {
         // 1970-01-01 is serial 25569
         25569.0 + ms / 86_400_000.0
     }
+    /// The parsed formula of a cell, if it holds one (computed database criteria, FORMULATEXT, ISFORMULA).
+    fn cell_formula(&self, _sheet: usize, _r: u32, _c: u32) -> Option<Arc<Node>> {
+        None
+    }
     /// Whether a row is hidden, by hand or by a filter (SUBTOTAL 101-111 and AGGREGATE skip these).
     fn row_hidden(&self, _sheet: usize, _r: u32) -> bool {
         false

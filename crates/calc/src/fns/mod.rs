@@ -19,7 +19,9 @@ use crate::eval::Ctx;
 use crate::value::{compare, js_lower, js_str_cmp, parse_number_like, to_bool, to_text, ErrCode, Matrix, Value, R};
 
 mod base;
+mod database;
 mod date;
+mod engineering;
 mod math;
 mod stats;
 mod text;
@@ -57,7 +59,9 @@ pub fn registry() -> &'static HashMap<&'static str, FnDef> {
     REG.get_or_init(|| {
         let mut m = HashMap::new();
         base::register(&mut m);
+        database::register(&mut m);
         date::register(&mut m);
+        engineering::register(&mut m);
         math::register(&mut m);
         stats::register(&mut m);
         text::register(&mut m);

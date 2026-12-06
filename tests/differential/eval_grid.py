@@ -16,6 +16,19 @@ grid = [
  ["123456789012345", "1E-10", "-0", "1 1/2", "Feb 20, 2024", "(12)"],
  ["2", "4", "6", "8", "10", "12"],
 ]
-sheet2 = [["5", "five"], ["6", "six"], ["7", "seven"]]
+# Sheet2: A1:B3 small lookups; C1:E7 a database; C9:F11 its criteria (F10 is a computed criterion)
+sheet2 = [
+ ["5", "five", "Name", "Age", "Score", ""],
+ ["6", "six", "Dave", "30", "88", ""],
+ ["7", "seven", "David", "45", "92", ""],
+ ["", "", "anna", "28", "#N/A", ""],
+ ["", "", "Bob", "30", "75", ""],
+ ["", "", "dave", "", "60", ""],
+ ["", "", "Eve", "52", "x", ""],
+ ["", "", "", "", "", ""],
+ ["", "", "Name", "Age", "Score", ""],
+ ["", "", "Dav", ">29", "", "=E2>80"],
+ ["", "", "", "<30", ">=60", ""],
+]
 # row 7 (index 6) hidden by hand, row 10 (index 9) hidden by a filter (SUBTOTAL 1xx and AGGREGATE skip them)
 print(json.dumps({"sheet1": grid, "sheet2": sheet2, "hidden": [6], "filtered": [9]}))

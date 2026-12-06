@@ -24,10 +24,11 @@ function canon(v) {
 // the typed grid values, for the Rust host
 if (arguments[2] === 'dump') {
   const dump = sh => { const out = []; for (let r = 0; r < 12; r++) { const row = []; for (let c = 0; c < 6; c++) row.push(canon(sh.getValue(r, c))); out.push(row); } return out; };
-  const subtotal = [];
+  const subtotal = [], formulas = [];
+  [G.sheet1, G.sheet2].forEach((g, k) => g.forEach((row, r) => row.forEach((t, c) => { if (/^=./.test(t)) formulas.push([k, r, c, t]); })));
   G.sheet1.forEach((row, r) => row.forEach((t, c) => { if (/^=.*\b(SUBTOTAL|AGGREGATE)\(/i.test(t)) subtotal.push([r, c]); }));
   print(JSON.stringify({ sheet1: dump(s1), sheet2: dump(s2), names: wb.sheets.map(s => s.name),
-    hidden: G.hidden || [], filtered: G.filtered || [], subtotal: subtotal }));
+    hidden: G.hidden || [], filtered: G.filtered || [], subtotal: subtotal, formulas: formulas }));
 } else {
   const out = [];
   for (const h of lines) {

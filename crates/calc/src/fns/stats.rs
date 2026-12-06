@@ -47,7 +47,7 @@ fn cum(c: &Ctx, a: &[Value], i: usize) -> R<bool> {
     boolean(c, a.get(i), None)
 }
 /// JavaScript `Math.max` of two numbers (NaN wins; +0 beats -0).
-fn js_max(a: f64, b: f64) -> f64 {
+pub(crate) fn js_max(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
     } else if a > b || (a == b && b.is_sign_negative()) {
@@ -57,7 +57,7 @@ fn js_max(a: f64, b: f64) -> f64 {
     }
 }
 /// JavaScript `Math.min` of two numbers (NaN wins; -0 beats +0).
-fn js_min(a: f64, b: f64) -> f64 {
+pub(crate) fn js_min(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
     } else if a < b || (a == b && a.is_sign_negative()) {
@@ -272,7 +272,6 @@ fn ibetac(x: f64, a: f64, b: f64, y: f64) -> f64 {
 }
 
 /// erf through the incomplete gamma function.
-#[allow(dead_code)] // for ERF, with the engineering functions
 pub(crate) fn erf(x: f64) -> f64 {
     if x == 0.0 {
         return 0.0;

@@ -2,8 +2,10 @@
 //! Differential-testing helper: evaluates hex-encoded formulas against a fixed grid (the v0 engine's typed
 //! values, as JSON from tests/differential/js_eval.js) and prints each result in the same canonical form.
 use std::io::{self, BufRead, Write};
+use std::sync::Arc;
 
 use calc::{ErrCode, Host, Value};
+use formula::Node;
 
 struct Grid {
     sheets: Vec<Vec<Vec<Value>>>,
@@ -12,6 +14,8 @@ struct Grid {
     hidden: Vec<u32>,
     filtered: Vec<u32>,
     subtotal: Vec<(u32, u32)>,
+    /// Parsed formulas by (sheet, row, column).
+    formulas: Vec<((usize, u32, u32), Arc<Node>)>,
 }
 
 fn decode(s: &str) -> Value {
@@ -65,6 +69,9 @@ impl Host for Grid {
     fn has_subtotal(&self, sheet: usize, r: u32, c: u32) -> bool {
         sheet == 0 && self.subtotal.contains(&(r, c))
     }
+    fn cell_formula(&self, sheet: usize, r: u32, c: u32) -> Option<Arc<Node>> {
+        self.formulas.iter().find(|(k, _)| *k == (sheet, r, c)).map(|(_, n)| Arc::clone(n))
+    }
 }
 
 fn hex(b: &[u8]) -> String {
@@ -113,6 +120,14 @@ fn main() {
         hidden: rows("hidden"),
         filtered: rows("filtered"),
         subtotal,
+        formulas: g["formulas"].as_array().map_or_else(Vec::new, |a| {
+            a.iter()
+                .filter_map(|f| {
+                    let k = (usize::try_from(f[0].as_u64()?).ok()?, to_u32(&f[1]), to_u32(&f[2]));
+                    Some((k, Arc::new(formula::parse(f[3].as_str()?).ok()?)))
+                })
+                .collect()
+        }),
     };
     let stdout = io::stdout();
     let mut out = stdout.lock();
