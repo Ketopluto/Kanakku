@@ -839,6 +839,21 @@ pub fn parse(src: &str) -> Result<Node, ParseError> {
 /// A number as a formula writes it (v0 `numToString`: 15 significant digits, `E` notation outside
 /// 1e-9..1e15).
 pub fn num_to_string(n: f64) -> String {
+    // Fast path: inside 1e-9..1e15, a number whose shortest round-trip form has at most 15 significant digits
+    // is unchanged by rounding to 15 digits, and v0 writes exactly those digits in plain notation (which is
+    // what `Display` prints).
+    if (1e-9..1e15).contains(&n.abs()) {
+        let s = n.to_string();
+        let sig = s.bytes().filter(u8::is_ascii_digit).skip_while(|&b| b == b'0').count();
+        if sig <= 15 {
+            return s;
+        }
+    }
+    num_to_string_full(n)
+}
+
+/// [`num_to_string`] without the fast path.
+fn num_to_string_full(n: f64) -> String {
     use numfmt::jsnum::{round15, to_exponential};
     if !n.is_finite() {
         return "#NUM!".into();
@@ -1107,6 +1122,33 @@ impl Node {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn number_text_fast_path_matches_the_full_rule() {
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for k in 0..400_000u32 {
+            let r = next();
+            #[allow(clippy::cast_precision_loss, clippy::cast_possible_wrap)]
+            let v = match k % 4 {
+                0 => f64::from_bits(r),
+                1 => (r % 10_000_000_000) as f64 / 100.0,
+                2 => (r >> 11) as f64 * 1e-6 * if r & 1 == 0 { 1.0 } else { -1.0 },
+                _ => (r % 2_000_000) as f64 / 1000.0 - 1000.0,
+            };
+            if v.is_finite() {
+                assert_eq!(num_to_string(v), num_to_string_full(v), "{v:e}");
+            }
+        }
+        for v in [0.1 + 0.2, 1e15 - 1.0, 999_999_999_999_999.9, 1e-9, 1.234_567_890_123_45e-9, -7585.12, 100.0, 0.5] {
+            assert_eq!(num_to_string(v), num_to_string_full(v), "{v:e}");
+        }
+    }
+
     use super::*;
 
     fn rt(s: &str) -> String {

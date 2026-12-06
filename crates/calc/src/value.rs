@@ -266,11 +266,12 @@ pub fn parse_number_like(s: &str, year: i32) -> Option<f64> {
     if t.is_empty() {
         return None;
     }
+    // text too large for a number (1e400, a thousand digits) is not a number (Excel: #VALUE!)
     if is_numeric_string(t) {
-        return Some(parse_float(t));
+        return Some(parse_float(t)).filter(|v| v.is_finite());
     }
     match numfmt::parse_input(t, year) {
-        numfmt::Input::Number(v, _) => Some(v),
+        numfmt::Input::Number(v, _) if v.is_finite() => Some(v),
         _ => None,
     }
 }

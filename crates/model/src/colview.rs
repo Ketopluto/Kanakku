@@ -101,7 +101,7 @@ pub struct Distinct {
 }
 
 /// The text of an error cell (its stored index), `#VALUE!` if unknown.
-fn error_name(v: f64) -> &'static str {
+pub(crate) fn error_name(v: f64) -> &'static str {
     // error indexes are small non-negative integers
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let i = v as usize;
@@ -231,7 +231,7 @@ fn wildcard_regex(pat: &str) -> Option<Regex> {
 
 /// The pattern of v0 `FH.wildcardToRegex` without anchors or flags: `*` any text, `?` one character, `~`
 /// escapes them.
-fn wildcard_body(pat: &str) -> String {
+pub(crate) fn wildcard_body(pat: &str) -> String {
     let cs: Vec<char> = pat.chars().collect();
     let mut re = String::new();
     let mut i = 0;
@@ -253,7 +253,7 @@ fn wildcard_body(pat: &str) -> String {
 }
 
 /// v0 `FH.hasWildcard`: a `*` or `?` not escaped with `~`.
-fn has_wildcard(s: &str) -> bool {
+pub(crate) fn has_wildcard(s: &str) -> bool {
     let cs: Vec<char> = s.chars().collect();
     cs.iter().enumerate().any(|(i, &c)| (c == '*' || c == '?') && (i == 0 || cs[i - 1] != '~'))
 }
@@ -1302,7 +1302,7 @@ pub struct FindOptions {
 }
 
 /// v0 `makeMatcher`: plain text (contains, or whole cell) or `*`/`?` wildcards; case-insensitive unless asked.
-enum Matcher {
+pub(crate) enum Matcher {
     Re(Regex),
     Plain { needle: String, match_case: bool, whole: bool },
 }
@@ -1310,7 +1310,7 @@ enum Matcher {
 impl Matcher {
     /// Whether any text made only of `alphabet` characters could match (a quick test to skip whole columns,
     /// such as number columns when searching for words). Conservative: true when unsure.
-    fn could_match_only(text: &str, alphabet: &dyn Fn(char) -> bool) -> bool {
+    pub(crate) fn could_match_only(text: &str, alphabet: &dyn Fn(char) -> bool) -> bool {
         // the literal characters of the query (wildcards and their escapes aside) must all be possible
         let cs: Vec<char> = text.chars().collect();
         let mut i = 0;
@@ -1331,7 +1331,7 @@ impl Matcher {
         true
     }
 
-    fn new(text: &str, match_case: bool, whole: bool) -> Self {
+    pub(crate) fn new(text: &str, match_case: bool, whole: bool) -> Self {
         let needle = if match_case { text.to_string() } else { text.to_lowercase() };
         if has_wildcard(&needle) {
             let body = wildcard_body(&needle);
@@ -1347,7 +1347,7 @@ impl Matcher {
         }
         Self::Plain { needle, match_case, whole }
     }
-    fn matches(&self, s: &str) -> bool {
+    pub(crate) fn matches(&self, s: &str) -> bool {
         match self {
             Self::Re(re) => re.is_match(s),
             Self::Plain { needle, match_case, whole } => {

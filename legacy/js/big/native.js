@@ -4,9 +4,9 @@
  *     reusing the stored table when the same file is imported again unchanged;
  *   - reads, the status bar, column names/formats/widths/styles run natively.
  * Tables imported earlier by the JavaScript engine keep working through it (routed by table id: native ids
- * start with "n-"). Sort, filter, find, export, cell editing, inserting/deleting rows and columns and calculated
- * columns run natively too. What the native engine doesn't have yet (replace-all) says so plainly instead of
- * failing or falling back silently.
+ * start with "n-"). Sort, filter, find, replace, export, cell editing, inserting/deleting rows and columns and
+ * calculated columns run natively too. What the native engine doesn't have (CSV export to a browser stream: the
+ * desktop app writes files directly) says so plainly instead of failing or falling back silently.
  * In a browser this file does nothing. */
 (function (OX) {
   'use strict';
@@ -146,7 +146,14 @@
       const r = await this._job('native_find_start', { id: this.id, text: String(text), opts: o, displays: await this.displays() }, { phase: 'find', onProgress: opts.onProgress, signal: opts.signal });
       return r && r.hit ? { row: r.hit[0], col: r.hit[1] } : null;
     }
-    replaceAll() { return Promise.reject(notYet('Replace')); }
+    /** Replaces text in the data cells of the shown rows; resolves to the number of cells changed (v0 replaceAll). */
+    async replaceAll(text, repl, opts) {
+      opts = opts || {};
+      const o = { matchCase: !!opts.matchCase, wholeCell: !!opts.wholeCell };
+      const r = await this._job('native_replace_start', { id: this.id, text: String(text), repl: String(repl == null ? '' : repl), opts: o, year: new Date().getFullYear() },
+        { phase: 'replace', onProgress: opts.onProgress, signal: opts.signal });
+      return r.count;
+    }
     /** Writes the displayed rows to a chosen file as CSV (natively, straight to disk). */
     async exportTo(path, delimiter, opts) {
       opts = opts || {};

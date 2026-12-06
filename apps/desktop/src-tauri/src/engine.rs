@@ -299,6 +299,36 @@ pub fn native_formula_start(
     })
 }
 
+/// Starts Replace All in the data cells of the shown rows (`year`: the local year, for dates typed without
+/// one). Poll with `native_import_poll`; the result is `{count}`. Cancelling works while matches are being
+/// found (nothing is changed then).
+#[tauri::command]
+pub fn native_replace_start(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    id: String,
+    text: String,
+    repl: String,
+    opts: model::colreplace::ReplaceOptions,
+    year: Option<i32>,
+) -> Res<u64> {
+    let t = engine.table(&app, &id)?;
+    let year = year.unwrap_or_else(current_year);
+    spawn_job(&engine, move |job| {
+        let t0 = Instant::now();
+        let mut t = t.write().map_err(err)?;
+        let progress = |d: u64, n: u64| {
+            job.bytes.store(d, Ordering::Relaxed);
+            job.total.store(n, Ordering::Relaxed);
+        };
+        let count = t
+            .replace_all(&text, &repl, &opts, year, &Control { progress: &progress, cancel: &job.cancel })
+            .map_err(err)?;
+        println!("[engine] replaced {count} cells in {:.2} s", t0.elapsed().as_secs_f64());
+        Ok(json!({ "count": count }))
+    })
+}
+
 /// What a filter needs from the UI: for columns with a non-General number format, the distinct numbers whose
 /// displayed text the filter compares (`{col: [numbers]}`; empty when nothing is needed).
 #[tauri::command]

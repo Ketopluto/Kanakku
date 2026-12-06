@@ -169,10 +169,11 @@
   OX.parseNumberLike = function (s) {
     s = String(s).trim();
     if (s === '') return null;
-    if (OX.isNumericString(s)) return parseFloat(s);
+    // text too large for a number (1e400, a thousand digits) is not a number (Excel: #VALUE!)
+    if (OX.isNumericString(s)) { const v = parseFloat(s); return isFinite(v) ? v : null; }
     if (OX.NumFmt && OX.NumFmt.parseInput) {
       const p = OX.NumFmt.parseInput(s);
-      if (p && typeof p.value === 'number') return p.value;
+      if (p && typeof p.value === 'number' && isFinite(p.value)) return p.value;
     }
     return null;
   };

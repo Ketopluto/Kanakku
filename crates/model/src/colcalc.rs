@@ -223,6 +223,9 @@ impl Plan {
     }
 }
 
+/// Gives the values of a block for [`Table::rewrite_column`]: `(table, block, rows)`.
+pub(crate) type BlockValues<'a> = dyn Fn(&Table, usize, usize) -> io::Result<Vec<CellValue>> + Sync + 'a;
+
 /// Threads with a large stack for evaluating formulas.
 fn pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
@@ -250,7 +253,7 @@ impl Live {
 
 /// What a recalculation changed, to commit or undo.
 #[derive(Default)]
-struct Changes {
+pub(crate) struct Changes {
     /// Segment files written (deleted if the operation fails).
     created: Vec<u32>,
     /// Storage indexes no column uses any more, with their result files (cleared once committed).
@@ -258,17 +261,17 @@ struct Changes {
 }
 
 /// Which columns a recalculation starts from.
-struct Recalc<'a> {
+pub(crate) struct Recalc<'a> {
     /// Ids of the columns whose cells changed.
-    changed: &'a HashSet<u64>,
+    pub(crate) changed: &'a HashSet<u64>,
     /// The physical rows that changed (`None`: all rows).
-    rows: Option<&'a [u64]>,
+    pub(crate) rows: Option<&'a [u64]>,
     /// Only the whole-column aggregates over `changed` are affected (rows were deleted).
-    agg_only: bool,
+    pub(crate) agg_only: bool,
     /// Recompute every calculated column for `rows` (they are new rows).
-    every_row: bool,
+    pub(crate) every_row: bool,
     /// A column already recomputed (its formula was just set).
-    skip: Option<u64>,
+    pub(crate) skip: Option<u64>,
 }
 
 impl TableMeta {
@@ -695,6 +698,22 @@ impl Table {
             let me = &*self;
             in_pool(|| me.plan(col))?
         };
+        let mask = self.rewrite_column(col, ch, ctl, &|me, bi, n| plan.eval_block(me, bi, &mut (0..n)))?;
+        self.meta.cols[col].mask = mask;
+        Ok(())
+    }
+
+    /// Writes new values for every stored row of display column `col` into a new segment file and switches
+    /// the column to them, under a fresh storage index (in memory; the caller saves `table.json`, and
+    /// [`Self::with_recalc`] commits or undoes the files). `values(table, block, rows)` gives a block's values;
+    /// blocks are done in parallel on the evaluation threads. Returns the type mask of the new values.
+    pub(crate) fn rewrite_column(
+        &mut self,
+        col: usize,
+        ch: &mut Changes,
+        ctl: &Control,
+        values: &BlockValues<'_>,
+    ) -> io::Result<u8> {
         let file = self.fresh_file();
         let mut w = SegmentWriter::create(&self.dir, file)?;
         ch.created.push(file);
@@ -708,13 +727,13 @@ impl Table {
         for b0 in (0..nb).step_by(batch) {
             ctl.check()?;
             let b1 = (b0 + batch).min(nb);
-            // evaluate and encode in parallel; only the file writes are in order
+            // compute and encode in parallel; only the file writes are in order
             let built: Vec<(SegMeta, Vec<u8>, u8)> = in_pool(|| {
                 (b0..b1)
                     .into_par_iter()
                     .map(|bi| -> io::Result<(SegMeta, Vec<u8>, u8)> {
                         let n = me.meta.blocks[bi].rows as usize;
-                        let vals = plan.eval_block(me, bi, &mut (0..n))?;
+                        let vals = values(me, bi, n)?;
                         let mut cb = ColBuilder::default();
                         cb.cells.reserve_exact(n);
                         cb.dict.reserve(vals.iter().filter(|v| matches!(v, CellValue::Text(_))).count());
@@ -749,7 +768,7 @@ impl Table {
             (ctl.progress)(done, total);
         }
         w.finish()?;
-        // switch the column to the new results
+        // switch the column to the new values
         let store = self.fresh_store();
         let old = self.sc(col);
         let old_files: Vec<u32> = self.meta.blocks.iter().filter_map(|b| b.cols.get(old).and_then(|s| s.f)).collect();
@@ -761,12 +780,10 @@ impl Table {
         }
         // a filter on the column keeps the rows it showed
         let _ = fs::rename(self.dir.join(format!("fbits-{old}.bits")), self.dir.join(format!("fbits-{store}.bits")));
-        let c = &mut self.meta.cols[col];
-        c.store = Some(store);
-        c.mask = mask;
+        self.meta.cols[col].store = Some(store);
         ch.abandoned.push((old, old_files));
         self.forget_caches();
-        Ok(())
+        Ok(mask)
     }
 
     /// Recomputes calculated column `col` for physical rows `rows`, through the edit overlay.
@@ -816,7 +833,7 @@ impl Table {
     }
 
     /// Recomputes the calculated columns affected by a change (v0 `recalcDependents`).
-    fn recalc(&mut self, r: &Recalc, ch: &mut Changes, ctl: &Control) -> io::Result<()> {
+    pub(crate) fn recalc(&mut self, r: &Recalc, ch: &mut Changes, ctl: &Control) -> io::Result<()> {
         let order = self.formula_order();
         let (mut partial, mut full, mut agg_only) = (HashSet::new(), HashSet::new(), HashSet::new());
         for &id in r.changed {
@@ -864,7 +881,7 @@ impl Table {
 
     /// Runs `f` (which recomputes calculated columns), then saves `table.json` and deletes the replaced
     /// results; if anything fails, the metadata is restored and the new files are deleted.
-    fn with_recalc(&mut self, f: impl FnOnce(&mut Self, &mut Changes) -> io::Result<()>) -> io::Result<()> {
+    pub(crate) fn with_recalc(&mut self, f: impl FnOnce(&mut Self, &mut Changes) -> io::Result<()>) -> io::Result<()> {
         let saved = self.meta.clone();
         let mut ch = Changes::default();
         let r = f(self, &mut ch).and_then(|()| {

@@ -24,7 +24,7 @@ use std::time::Instant;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  cli import <file.csv> <table-dir> [--year Y] [--piece-mb N]\n  cli rows <table-dir> <row0> <count>\n  cli sort <table-dir> <col>:<asc|desc>[,...]\n  cli filter <table-dir> <json|null>\n  cli distinct <table-dir> <col> [limit]\n  cli find <table-dir> <text> [json-options]\n  cli export <table-dir> <out.csv> [delimiter]\n  cli shape <table-dir> <json>\n  cli formula <table-dir> <col> <formula|null>\n  cli info <table-dir>"
+        "usage:\n  cli import <file.csv> <table-dir> [--year Y] [--piece-mb N]\n  cli rows <table-dir> <row0> <count>\n  cli sort <table-dir> <col>:<asc|desc>[,...]\n  cli filter <table-dir> <json|null>\n  cli distinct <table-dir> <col> [limit]\n  cli find <table-dir> <text> [json-options]\n  cli export <table-dir> <out.csv> [delimiter]\n  cli shape <table-dir> <json>\n  cli formula <table-dir> <col> <formula|null>\n  cli replace <table-dir> <text> <replacement> [json-options] (year 2026, as import)\n  cli info <table-dir>"
     );
     ExitCode::from(2)
 }
@@ -255,6 +255,29 @@ fn set_formula(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Replace All; prints the number of cells changed.
+fn replace(args: &[String]) -> Result<(), String> {
+    let mut t = open_mut(&args[0])?;
+    let opts: model::colreplace::ReplaceOptions = match args.get(3) {
+        Some(j) => serde_json::from_str(j).map_err(|e| e.to_string())?,
+        None => model::colreplace::ReplaceOptions::default(),
+    };
+    let cancel = AtomicBool::new(false);
+    let t0 = Instant::now();
+    let n = t
+        .replace_all(
+            &args[1],
+            &args[2],
+            &opts,
+            2026,
+            &model::colview::Control { progress: &|_, _| {}, cancel: &cancel },
+        )
+        .map_err(|e| e.to_string())?;
+    eprintln!("replaced in {:.2} s", t0.elapsed().as_secs_f64());
+    println!("{n}");
+    Ok(())
+}
+
 /// The general-purpose allocator: much faster than the system one when many threads allocate (formula
 /// evaluation creates and frees small values per row).
 #[global_allocator]
@@ -272,6 +295,7 @@ fn main() -> ExitCode {
         (Some("export"), 3 | 4) => export(&args[1..]),
         (Some("shape"), 3) => shape(&args[1..]),
         (Some("formula"), 4) => set_formula(&args[1..]),
+        (Some("replace"), 4 | 5) => replace(&args[1..]),
         (Some("info"), 2) => info(&args[1..]),
         (Some("--version"), _) => {
             println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));

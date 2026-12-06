@@ -454,23 +454,49 @@
     app.toast('Exported ' + name);
   };
 
-  BigUI.find = function (app) {
+  /** Find (and, in replace mode, Replace All) in a data table. Replacing changes the data cells of the shown
+   * rows; like sorting, it is applied directly (no undo). */
+  BigUI.find = function (app, replaceMode) {
     const sh = app.sheet, h = OX.h;
     const what = h('input', { type: 'text', value: app._findText || '' });
+    const repl = h('input', { type: 'text', value: app._replText || '' });
     const mc = h('input', { type: 'checkbox' }), whole = h('input', { type: 'checkbox' });
     const status = h('div.status-line');
-    OX.Dialogs.dialog({ title: 'Find in ' + sh.name, width: 420, modeless: true, body: [h('label.field', h('span.field-label', 'Find what'), what), h('label.check', mc, ' Match case'), h('label.check', whole, ' Match entire cell contents'), status],
-      buttons: [{ label: 'Find Next', primary: true, action: function () {
-        app._findText = what.value;
-        status.textContent = 'Searching…';
-        const a = app.sel.active;
-        sh.t.find(what.value, { fromRow: Math.max(0, a.r - 1), fromCol: a.c, matchCase: mc.checked, wholeCell: whole.checked }).then(function (hit) {
-          if (!hit) { status.textContent = 'We couldn\'t find what you were looking for.'; return; }
-          status.textContent = 'Found at ' + OX.addr(hit.row + 1, hit.col);
-          app.grid.select(hit.row + 1, hit.col); app.grid.scrollTo(hit.row + 1, hit.col);
-        }).catch(function (e) { status.textContent = e.message; });
-        return false;
-      } }, { label: 'Close' }] });
+    const replRow = h('label.field', h('span.field-label', 'Replace with'), repl);
+    const note = h('div.hint', 'Replace All changes the shown rows of the data table directly; it can\'t be undone.');
+    const findNext = function () {
+      app._findText = what.value;
+      status.textContent = 'Searching…';
+      const a = app.sel.active;
+      sh.t.find(what.value, { fromRow: Math.max(0, a.r - 1), fromCol: a.c, matchCase: mc.checked, wholeCell: whole.checked }).then(function (hit) {
+        if (!hit) { status.textContent = 'We couldn\'t find what you were looking for.'; return; }
+        status.textContent = 'Found at ' + OX.addr(hit.row + 1, hit.col);
+        app.grid.select(hit.row + 1, hit.col); app.grid.scrollTo(hit.row + 1, hit.col);
+      }).catch(function (e) { status.textContent = e.message; });
+    };
+    const replaceAll = async function () {
+      app._findText = what.value; app._replText = repl.value;
+      if (!what.value) { status.textContent = 'Type what to find.'; return; }
+      let n = 0;
+      status.textContent = 'Replacing…';
+      const ok = await runLong(app, 'Replacing in ' + sh.info.rows.toLocaleString() + ' rows', async function (pr) {
+        n = await sh.t.replaceAll(what.value, repl.value, { matchCase: mc.checked, wholeCell: whole.checked, onProgress: pr.update, signal: pr.signal });
+      });
+      if (!ok) { status.textContent = 'Replace was cancelled; nothing was changed.'; return; }
+      if (n) await sh.refreshInfo();
+      status.textContent = 'All done. We made ' + n.toLocaleString() + ' replacement(s).';
+    };
+    const toggle = h('button.btn.link', { type: 'button' }, replaceMode ? 'Find only' : 'Replace…');
+    const d = OX.Dialogs.dialog({ title: (replaceMode ? 'Find and Replace in ' : 'Find in ') + sh.name, width: 440, modeless: true,
+      body: [h('label.field', h('span.field-label', 'Find what'), what), replRow, h('label.check', mc, ' Match case'), h('label.check', whole, ' Match entire cell contents'), note, toggle, status],
+      buttons: [
+        { label: 'Replace All', action: function () { replaceAll(); return false; } },
+        { label: 'Find Next', primary: true, action: function () { findNext(); return false; } },
+        { label: 'Close' }] });
+    const rBtn = Array.from(d.box.querySelectorAll('.dialog-foot .btn'))[0];
+    const show = function () { replRow.style.display = note.style.display = rBtn.style.display = replaceMode ? '' : 'none'; toggle.textContent = replaceMode ? 'Find only' : 'Replace…'; };
+    toggle.addEventListener('click', function () { replaceMode = !replaceMode; show(); });
+    show();
   };
 
   // Commands that work on data tables (others show a friendly message).
@@ -501,7 +527,7 @@
     copy: function (app) { BigUI.copy(app); },
     clearContents: function (app) { BigUI.clear(app); },
     find: function (app) { BigUI.find(app); },
-    replace: function (app) { BigUI.find(app); },
+    replace: function (app) { BigUI.find(app, true); },
     undo: function (app) { BigUI.undo(app, app.sheet, false); },
     redo: function (app) { BigUI.undo(app, app.sheet, true); },
     exportCsv: function (app) { BigUI.exportCSV(app); },

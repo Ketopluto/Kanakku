@@ -225,6 +225,7 @@ fn main() {
             engine::native_distinct,
             engine::native_display_needs,
             engine::native_find_start,
+            engine::native_replace_start,
             engine::native_export_start,
             engine::native_set_cells,
             engine::native_insert_rows,

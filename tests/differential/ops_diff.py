@@ -6,6 +6,7 @@ A step is {"sort": [{"col":c,"asc":b},...]} | {"filter": {col: filter} | null} |
 | {"find": {"text": t, "opts": {...}}} | {"export": delimiter}
 | {"insertRows": [row, n]} | {"deleteRows": [row, n]} | {"addColumn": [name, at]} | {"deleteColumns": [c0, c1]}
 | {"setCells": [[row, col, value], ...]} | {"setColumnFormula": [col, formula | null]}
+| {"replaceAll": [text, replacement, {matchCase, wholeCell}]} (the counts are compared, then the cells)
 | {"expectError": <step>} (the step must fail in both engines with the same message).
 In a filter, "values": {"pick": col, "n": k} picks the first k displays of distinct(col) from the JS engine.
 Find and export are compared with references built from the v0 engine's rows (REF_FIND, REF_EXPORT) that apply
@@ -165,6 +166,13 @@ try:
             ok_all &= same
             print("step %d %s: js %r rust %r, %s" % (k, label, a, b, "SAME" if same else "DIFFERENT"))
             continue
+        if "replaceAll" in st:
+            text, repl, opts = (st["replaceAll"] + [{}])[:3]
+            a = c.ev("OX.BigStore.open().then(s => s.table(%s).replaceAll(%s, %s, %s))" % (json.dumps(tid), json.dumps(text), json.dumps(repl), json.dumps(opts)))
+            b = int(rust("replace", d, text, repl, json.dumps(opts)).strip())
+            if a != b:
+                ok_all = False
+            print("   replaced: js %s rust %s, %s" % (a, b, "SAME" if a == b else "DIFFERENT"))
         if "setColumnFormula" in st:
             col, f = st["setColumnFormula"]
             c.ev("OX.BigStore.open().then(s => s.table(%s).setColumnFormula(%d, %s)).then(() => 1)" % (json.dumps(tid), col, json.dumps(f)))

@@ -6,6 +6,7 @@
 
 pub mod colcalc;
 pub mod coledit;
+pub mod colreplace;
 pub mod colshape;
 pub mod colstore;
 pub mod colview;
