@@ -31,6 +31,15 @@ pub trait Host: Sync {
     fn current_year(&self) -> i32 {
         2026
     }
+    /// The current local date and time as a serial number (NOW; TODAY is its whole part). The default is UTC;
+    /// the app supplies local time.
+    fn now_serial(&self) -> f64 {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+        // 1970-01-01 is serial 25569
+        25569.0 + ms / 86_400_000.0
+    }
     /// Whether a row is hidden, by hand or by a filter (SUBTOTAL 101-111 and AGGREGATE skip these).
     fn row_hidden(&self, _sheet: usize, _r: u32) -> bool {
         false
