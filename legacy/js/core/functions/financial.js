@@ -7,6 +7,9 @@
   function opts(min, max) { return { scalar: true, min: min, max: max }; }
   function typeArg(v) { return FH.isMissing(v) ? 0 : (num(v) !== 0 ? 1 : 0); }
   const chk = FH.checkNum;
+  // period-by-period loops (CUMIPMT, CUMPRINC, DB, VDB) stop at a million periods with #NUM! instead of
+  // running for hours (=VDB(1,0,1E14,0,1E14) used to hang)
+  const MAX_PERIODS = 1000000;
 
   // ---------- time value of money kernels ----------
   function pmt(r, n, pv, fv, t) {
@@ -74,6 +77,7 @@
     const r = num(a[0]), n = num(a[1]), pv0 = num(a[2]);
     const s = Math.trunc(num(a[3])), e = Math.trunc(num(a[4])), t = num(a[5]);
     if (r <= 0 || n <= 0 || pv0 <= 0 || s < 1 || e < 1 || s > e || e > n || (t !== 0 && t !== 1)) throw Err.NUM;
+    if (e - s >= MAX_PERIODS) throw Err.NUM;
     return { r: r, n: n, pv: pv0, s: s, e: e, t: t };
   }
   def('CUMIPMT', function (a) {
@@ -264,6 +268,7 @@
     const rate = Math.round((1 - Math.pow(s / c, 1 / l)) * 1000) / 1000;
     let total = c * rate * m / 12;
     if (p === 1) return total;
+    if (Math.min(p, l) > MAX_PERIODS) throw Err.NUM;
     let dep = 0;
     for (let i = 2; i <= Math.min(p, l); i++) { dep = (c - total) * rate; total += dep; }
     if (p > l) dep = (c - total) * rate * (12 - m) / 12;
@@ -305,6 +310,7 @@
     const f = FH.isMissing(a[5]) ? 2 : num(a[5]);
     const noSwitch = FH.isMissing(a[6]) ? false : FH.bool(a[6]);
     if (st < 0 || en < st || en > l || c < 0 || s < 0 || f <= 0 || l <= 0) throw Err.NUM;
+    if (Math.ceil(en) > MAX_PERIODS) throw Err.NUM;
     const iS = Math.floor(st), iE = Math.ceil(en);
     let vdb = 0;
     if (noSwitch) {
@@ -365,7 +371,8 @@
     if (f !== 1 && f !== 2 && f !== 4) throw Err.NUM;
     return f;
   }
-  function ymd(s) { return OX.serialToDate(s); }
+  // a coupon date shifted outside the calendar is #NUM! (v0 used to fail with a TypeError)
+  function ymd(s) { const d = OX.serialToDate(s); if (!d) throw Err.NUM; return d; }
   function d360(s1, s2, european) {
     const a = ymd(s1), b = ymd(s2);
     let d1 = a.d, d2 = b.d;

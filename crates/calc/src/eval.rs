@@ -18,6 +18,10 @@ use crate::value::{compare, to_bool, to_number, to_text, ErrCode, Lambda, Matrix
 /// Deepest nesting of `LAMBDA` calls (v0: 1,000). Evaluation threads get a stack large enough for it.
 pub const MAX_LAMBDA_DEPTH: u32 = 1000;
 
+/// Largest array an operator or a lifted function builds by broadcasting (as SEQUENCE's limit); past it the
+/// result is `#NUM!` instead of exhausting memory (`=1:1*A:A` would be 17 billion cells).
+pub const MAX_ARRAY_CELLS: usize = 5_000_000;
+
 /// Where values come from.
 pub trait Host: Sync {
     /// The (calculated) value of a cell; [`Value::Blank`] when empty.
@@ -367,6 +371,9 @@ impl<'a> Ctx<'a> {
                 if !lift {
                     return f(&args, self).unwrap_or_else(Value::Err);
                 }
+                if rows * cols > MAX_ARRAY_CELLS {
+                    return Value::Err(ErrCode::Num);
+                }
                 let mut cells = Vec::with_capacity(rows * cols);
                 for i in 0..rows {
                     for j in 0..cols {
@@ -468,6 +475,9 @@ pub fn binary(ctx: &Ctx, op: &str, a: &Value, b: &Value) -> Value {
         let mb = if let Value::Arr(m) = b { m.clone() } else { one(b) };
         let rows = ma.rows.max(mb.rows);
         let cols = ma.cols.max(mb.cols);
+        if rows * cols > MAX_ARRAY_CELLS {
+            return Value::Err(ErrCode::Num);
+        }
         let pick = |m: &Matrix, i: usize, j: usize| -> Option<Value> {
             let ri = if m.rows == 1 { 0 } else { i };
             let ci = if m.cols == 1 { 0 } else { j };

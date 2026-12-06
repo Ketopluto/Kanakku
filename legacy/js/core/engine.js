@@ -564,6 +564,7 @@
             }
           }
           if (!lift) return def.fn(args, ctx);
+          if (R * C > MAX_ARRAY_CELLS) throw OX.Err.NUM;
           const out = [];
           for (let i = 0; i < R; i++) {
             const row = [];
@@ -1149,10 +1150,14 @@
     try { return fn(x); } catch (e) { if (e instanceof OX.FormulaError) return e; throw e; }
   }
 
+  // largest array an operator or a lifted function builds by broadcasting (as SEQUENCE's limit); past it the
+  // result is #NUM! instead of running out of memory (=1:1*A:A would be 17 billion cells)
+  const MAX_ARRAY_CELLS = 5000000;
   function binary(op, a, b) {
     if (Array.isArray(a) || Array.isArray(b)) {
       const A = Array.isArray(a) ? a : [[a]], B = Array.isArray(b) ? b : [[b]];
       const R = Math.max(A.length, B.length), C = Math.max(A[0].length, B[0].length);
+      if (R * C > MAX_ARRAY_CELLS) return OX.Err.NUM;
       const out = [];
       for (let i = 0; i < R; i++) {
         const row = [];
