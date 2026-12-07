@@ -20,6 +20,6 @@ KANAKKU_TEST_PROFILE="$PROFILE" KANAKKU_BENCH=1 KANAKKU_DIAG=1 KANAKKU_DIAG_JS="
 PID=$!
 for ((i = 0; i < TIMEOUT; i++)); do sleep 1; grep -qE "\] (DONE|FAIL)|uncaught|unhandled" "$LOG" && break; done
 sleep 1; kill $PID 2>/dev/null || true; wait $PID 2>/dev/null || true
-grep -v '^\s*$' "$LOG"
+grep -av '^\s*$' "$LOG"
 rm -rf "$PROFILE"
 

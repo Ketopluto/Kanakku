@@ -1033,12 +1033,17 @@
       throw new Error('Unknown format ' + fmt);
     }
 
-    saveAs(fmt, name, reuseHandle) {
+    /** Saves as `fmt`. quiet (AutoSave): no toast and no dialogs; resolves true once written, false when the
+     *  file needs a decision (data tables, a check that failed) or the write failed. */
+    saveAs(fmt, name, reuseHandle, quiet) {
       const self = this;
       // workbooks containing data tables need a decision first (they don't fit inside the file formats)
-      if (OX.BigUI && OX.BigUI.interceptSave(this, fmt, name, reuseHandle)) return;
+      if (quiet && OX.BigUI && this.wb.sheets.some(function (s) { return OX.BigUI.isBig(s); })) return Promise.resolve(false);
+      if (!quiet && OX.BigUI && OX.BigUI.interceptSave(this, fmt, name, reuseHandle)) return;
+      // edits made while the file is being written stay unsaved
+      const version = this.wb.version;
       let out;
-      try { out = this.buildFile(fmt); } catch (e) { console.error(e); this.alert('Could not save: ' + e.message); return; }
+      try { out = this.buildFile(fmt); } catch (e) { console.error(e); if (quiet) return Promise.resolve(false); this.alert('Could not save: ' + e.message); return; }
       // read the produced file back and compare before writing it (never silently write a corrupt file)
       if (OX.Persistence && (fmt === 'xlsx' || fmt === 'ods') && !this._exportChecked) {
         // validate against exactly the sheets that went into the file (data tables may be materialized or left out)
@@ -1046,21 +1051,29 @@
         const swap = this._bigSwap, origSheets = this.wb.sheets;
         if (swap) this.wb.sheets = swap(origSheets);
         try { check = OX.Persistence.validateExport(this.wb, fmt, out.data); } finally { this.wb.sheets = origSheets; }
+        if (!check.ok && quiet) return Promise.resolve(false);
         if (!check.ok) { OX.Persistence.confirmExport(this, fmt, check, function () { self._exportChecked = true; try { self.saveAs(fmt, name, reuseHandle); } finally { self._exportChecked = false; } }); return; }
       }
       if (OX.Persistence) OX.Persistence.setStatus('saving');
       const filename = (name || this.fileName) + '.' + out.ext;
       const blob = new Blob([out.data], { type: out.mime });
       const finish = function () {
-        if (fmt === 'xlsx' || fmt === 'osheet' || fmt === 'ods') { self.fileFormat = fmt; self.fileName = (name || self.fileName); self.dirty = false; self.updateTitle(); }
+        if (fmt === 'xlsx' || fmt === 'osheet' || fmt === 'ods') { self.fileFormat = fmt; self.fileName = (name || self.fileName); self.dirty = self.wb.version !== version; self.updateTitle(); }
         if (OX.Persistence) { if (self.dirty) OX.Persistence.setStatus('unsaved'); else OX.Persistence.onSaved(self); }
-        self.toast('Saved ' + filename + (fmt === 'csv' || fmt === 'tsv' ? ' (active sheet only)' : ''));
+        if (!quiet) self.toast('Saved ' + filename + (fmt === 'csv' || fmt === 'tsv' ? ' (active sheet only)' : ''));
+        OX.events.emit('saved', { app: self, fmt: fmt, handle: self.fileHandle });
+        return true;
       };
       if (reuseHandle && this.fileHandle && this.fileHandle.createWritable) {
-        this.fileHandle.createWritable().then(function (w) { return w.write(blob).then(function () { return w.close(); }); })
-          .then(finish).catch(function (e) { if (OX.Persistence) OX.Persistence.setStatus('unsaved'); self.alert('Could not save: ' + e.message); });
-        return;
+        return this.fileHandle.createWritable().then(function (w) { return w.write(blob).then(function () { return w.close(); }); })
+          .then(finish).catch(function (e) {
+            if (OX.Persistence) OX.Persistence.setStatus('unsaved');
+            if (quiet) { console.warn('AutoSave failed', e); return false; }
+            self.alert('Could not save: ' + e.message);
+            return false;
+          });
       }
+      if (quiet) return Promise.resolve(false);
       if (window.showSaveFilePicker) {
         const accept = {}; accept[out.mime] = ['.' + out.ext];
         window.showSaveFilePicker({ suggestedName: filename, types: [{ description: out.ext.toUpperCase() + ' file', accept: accept }] })

@@ -233,6 +233,11 @@
           { big: true, icon: 'save', label: 'Save', cmd: 'save', title: 'Save (' + mod + 'S)' },
           { big: true, icon: 'save', label: 'Save As', cmd: 'saveAs' }
         ] },
+        // desktop app: recently opened and saved files (js/ui/recent.js), AutoSave (js/ui/autosave.js)
+        ...(OX.recentMenu ? [{ label: 'Recent', items: [
+          { big: true, icon: 'open', label: 'Recent', title: 'Open a recently used file', menu: function () { return OX.recentMenu(app); } },
+          { stack: [{ label: 'Open Recent…', cmd: 'openRecent' }, { label: 'AutoSave', cmd: 'toggleAutosave', active: function () { return OX.Settings.get('autosave', true) === true; } }] }
+        ] }] : []),
         { label: 'Export', items: [
           { icon: 'save', label: 'Workbook (.xlsx)', cmd: 'exportXlsx' },
           { icon: 'save', label: 'CSV (active sheet)', cmd: 'exportCsv' },

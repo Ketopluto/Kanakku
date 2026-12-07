@@ -146,7 +146,7 @@
   };
   function head(extra) {
     const app = J.app;
-    return Object.assign({ sid: J.sid, seq: J.seq, baseSeq: J.baseSeq, fileName: app.fileName, fileFormat: app.fileFormat, dirty: !!app.dirty, alive: Date.now(), t: Date.now(), cells: J.wb ? contentCount(J.wb) : 0 }, extra || {});
+    return Object.assign({ sid: J.sid, seq: J.seq, baseSeq: J.baseSeq, fileName: app.fileName, fileFormat: app.fileFormat, filePath: app.fileHandle && app.fileHandle.path || null, dirty: !!app.dirty, alive: Date.now(), t: Date.now(), cells: J.wb ? contentCount(J.wb) : 0 }, extra || {});
   }
   function write(list, withHead) {
     if (!J.ok) return Promise.resolve();
@@ -282,7 +282,7 @@
     saved: ['Saved', 'All changes are saved to the file.'],
     saving: ['Saving…', 'Saving to the file.'],
     unsaved: ['Unsaved changes', 'You have changes that are not saved to a file yet.'],
-    autosaved: ['Autosaved', 'A recovery copy of your changes is kept in this browser. Save to keep them in a file.'],
+    autosaved: ['Backed up', 'Your changes are backed up on this computer in case the app closes unexpectedly. Save to keep them in a file.'],
     recovered: ['Recovered', 'Unsaved changes from a previous session were recovered. Save them to a file to keep them.'],
     restored: ['Restored', 'Your previous session was restored.'],
     error: ['Autosave off', 'Autosave is unavailable in this browser. Save your file regularly.']
@@ -416,6 +416,8 @@
     app.dirty = !!c.head.dirty;
     app.updateTitle();
     setStatus(state);
+    // the file it came from (desktop: through the recent files list, the only way to reach it again)
+    if (c.head.filePath && OX.Recent) OX.Recent.reattach(app, c.head.filePath);
     if (c.legacy) { OX.Store.del(LEGACY_KEY).catch(function () { /* ignore */ }); J.needBase = true; flush(); }
   }
   function discard(c) {

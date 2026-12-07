@@ -775,3 +775,23 @@ hr.sep { border: 0; border-top: var(--border-w) solid var(--border); margin: var
 .rpanel[data-tab="tableDesign"] .rstack .rcheck { padding: 2px 4px; }
 .rcheck input[type=checkbox], .tbl-chip input, .filter-pop input[type=checkbox] { accent-color: var(--accent); }
 :root[data-theme="light"] .rcheck input[type=checkbox], :root[data-theme="light"] .filter-pop input[type=checkbox] { color-scheme: light; }
+
+/* AutoSave switch in the title bar (js/ui/autosave.js) */
+.autosave-toggle { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; color: #fff; font: inherit; font-size: var(--fs-sm); padding: 2px 6px; border-radius: 4px; cursor: pointer; opacity: .9; flex: none; }
+.autosave-toggle:hover { background: rgba(255,255,255,.14); opacity: 1; }
+.autosave-toggle:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.autosave-knob { position: relative; width: 26px; height: 14px; border-radius: 7px; border: 1.5px solid rgba(255,255,255,.85); box-sizing: border-box; transition: background .15s; }
+.autosave-knob::after { content: ""; position: absolute; top: 1.5px; left: 2px; width: 8px; height: 8px; border-radius: 50%; background: #fff; transition: left .15s; }
+.autosave-toggle.on .autosave-knob { background: rgba(255,255,255,.35); }
+.autosave-toggle.on .autosave-knob::after { left: 13px; }
+.autosave-toggle.on.idle .autosave-knob { opacity: .55; }
+.autosave-toggle .autosave-label::after { content: " Off"; }
+.autosave-toggle.on .autosave-label::after { content: " On"; }
+
+/* Open Recent dialog (js/ui/recent.js) */
+.recent-list { display: flex; flex-direction: column; gap: 2px; max-height: 360px; overflow: auto; }
+.recent-item { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; background: none; border: 1px solid transparent; border-radius: 4px; padding: 6px 8px; font: inherit; color: inherit; cursor: pointer; }
+.recent-item:hover, .recent-item:focus-visible { background: var(--hover, rgba(0,0,0,.05)); border-color: rgba(0,0,0,.08); outline: none; }
+.recent-item[disabled] { opacity: .5; cursor: default; }
+.recent-name { font-weight: 600; }
+.recent-folder { font-size: var(--fs-sm); opacity: .7; }

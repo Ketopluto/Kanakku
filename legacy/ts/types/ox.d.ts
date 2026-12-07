@@ -78,7 +78,14 @@ declare namespace OX {
 
   /** What a 'change' event carries. */
   interface ChangeEvent { label?: string; tx?: Tx }
-  const events: { on(name: 'init', fn: (app: App) => void): void; on(name: string, fn: (evt: ChangeEvent) => void): void };
+  /** What a 'saved' event carries. */
+  interface SavedEvent { app: App; fmt: string; handle: FileHandle | null }
+  const events: {
+    on(name: 'init', fn: (app: App) => void): void;
+    on(name: 'saved', fn: (evt: SavedEvent) => void): void;
+    on(name: string, fn: (evt: ChangeEvent) => void): void;
+    emit(name: string, data?: unknown): void;
+  };
   function fontCss(st: Style | null, zoom: number): string;
 
   interface Grid {
@@ -133,9 +140,24 @@ declare namespace OX {
     undo(): void;
     redo(): void;
     openContextMenu(kind: string, x: number, y: number): void;
+    /** The file the workbook was opened from or saved to: a name without extension, its format, and (desktop) a
+     *  handle that writes back to it. */
+    fileName: string;
+    fileFormat: string | null;
+    fileHandle: FileHandle | null;
+    /** Changes not saved to the file. */
+    dirty: boolean;
+    hasContent(): boolean;
+    updateTitle(): void;
+    open(): void;
+    /** quiet (AutoSave): resolves true once written, false when it couldn't be saved without asking. */
+    saveAs(fmt: string, name?: string, reuseHandle?: boolean, quiet?: boolean): Promise<boolean> | undefined;
     /** Selection mode set by F8 / Shift+F8 (keymap.ts); null when off. */
     selMode?: 'extend' | 'add' | null;
   }
+
+  /** A file the desktop app may write (js/big/native.js). */
+  interface FileHandle { path?: string; name: string; createWritable?: unknown }
 
   interface CommandDef {
     id: string;
@@ -175,8 +197,18 @@ declare namespace OX {
   const Dialogs: {
     dialog(opts: { title: string; width?: number; body: unknown; buttons: DialogButton[]; modeless?: boolean }): DialogHandle;
     alert(msg: string): void;
+    confirm(msg: string, onYes: () => void, title?: string): void;
     shortcuts(app: App): void;
   };
-  const BigUI: { isBig(sheet: Sheet): boolean } | undefined;
+  const BigUI: {
+    isBig(sheet: Sheet): boolean;
+    /** Desktop: opens a granted path (a workbook, or a large text file as a data table). */
+    openPath?(app: App, path: string): Promise<unknown>;
+    importPath?(app: App, path: string): Promise<unknown>;
+    NativeFileHandle?: { new (path: string): FileHandle };
+  } | undefined;
+  const Settings: { get<T>(key: string, dflt: T): T; set(key: string, value: unknown): void };
+  /** Desktop: recent files (recent.ts). */
+  let Recent: { reattach(app: App, path: string): void; refresh(): Promise<void> } | undefined;
   let Keymap: unknown;
 }

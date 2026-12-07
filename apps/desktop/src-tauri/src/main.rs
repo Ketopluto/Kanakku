@@ -19,6 +19,7 @@
 
 mod engine;
 mod files;
+mod recent;
 mod shadow;
 
 use std::path::PathBuf;
@@ -282,11 +283,17 @@ fn main() {
         .manage(PendingOpens::default())
         .manage(files::FileAccess::default())
         .manage(shadow::Shadow::default())
+        .manage(recent::Recent::default())
         .invoke_handler(tauri::generate_handler![
             bench_log,
             shadow::shadow_enabled,
             shadow::shadow_load,
             shadow::shadow_apply,
+            recent::recent_list,
+            recent::recent_note,
+            recent::recent_open,
+            recent::recent_remove,
+            recent::recent_clear,
             take_pending_opens,
             app_quit_ready,
             window_control,
