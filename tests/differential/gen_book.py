@@ -3,7 +3,8 @@
 """Random edit sequences for the workbook differential test (run_book.sh): typed constants, formulas over
 cells, ranges, other sheets, spills (A1#), names, volatile INDIRECT/OFFSET, SUBTOTAL over hidden and filtered
 rows; number formats set before typing ('@' keeps text, an implied format applies only without one), merges
-(they block spills), row and column styles, rows and columns inserted and deleted, and several edits in one
+(they block spills), row and column styles, style patches, clearing, Ctrl+Enter fills, rows, columns and cells inserted
+and deleted, and several edits in one
 transaction.
 
 Even seeds build no circular references: a formula refers only to rows above it on its sheet (Sheet1 may
@@ -174,6 +175,27 @@ for _ in range(N):
         axis = rnd.choice(["row", "col"])
         steps.append({"op": "bandstyle", "s": s, "axis": axis, "i": rnd.randrange(ROWS if axis == "row" else COLS),
                       "nf": rnd.choice(["@", "0.00", "0%", None])})
+    elif k < .968:
+        # a style patch on a rectangle, whole columns or whole rows
+        rect = small_rect()
+        kind = rnd.random()
+        if kind < .25: rect = [0, rect[1], 1048575, rect[3]]
+        elif kind < .5: rect = [rect[0], 0, rect[2], 16383]
+        patch = rnd.choice([{"nf": "@"}, {"nf": "0.00"}, {"nf": None}, {"b": True}, {"nf": "0%", "b": True}, {"b": None}])
+        steps.append({"op": "applystyle", "s": s, "rect": rect, "patch": patch})
+    elif k < .972:
+        rect = small_rect()
+        if rnd.random() < .2: rect = [0, rect[1], 1048575, rect[3]]
+        steps.append({"op": "clear", "s": s, "rect": rect, "what": rnd.choice(["contents", "formats", "notes", "all"])})
+    elif k < .976:
+        # the same input in every cell of a rectangle (Ctrl+Enter), formulas moved from the top-left cell
+        rect = small_rect()
+        e = None
+        if rnd.random() < .6 and rect[0] > 0:
+            if ACYCLIC: LIM.update(rows=rect[0], sheet2=(s == 0), names=(s == 0))
+            e = "=" + expr()
+            LIM.update(rows=ROWS, sheet2=True, names=True)
+        steps.append({"op": "fillinput", "s": s, "rect": rect, "t": e or rnd.choice(CONSTS), "r0": rect[0], "c0": rect[1]})
     elif k < .98:
         # cells inserted or deleted, the rest shifting; up and down could put a formula inside a range above
         # it that didn't move, so acyclic seeds shift sideways only

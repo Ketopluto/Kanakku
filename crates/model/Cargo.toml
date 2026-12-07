@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 calc = { path = "../calc" }
 formula = { path = "../formula" }
+indexmap = "2"
 numfmt = { path = "../numfmt" }
 rayon = "1"
 regex = "1"

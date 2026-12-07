@@ -2031,6 +2031,7 @@ version = "0.1.0"
 dependencies = [
  "calc",
  "formula",
+ "indexmap 2.14.2",
  "numfmt",
  "rayon",
  "regex",

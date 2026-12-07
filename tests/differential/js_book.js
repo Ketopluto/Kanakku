@@ -26,6 +26,9 @@ steps.forEach((st, i) => {
     else if (st.op === 'bandstyle') wb.tx('b', () => wb.setMapValue(wb.sheets[st.s][st.axis === 'row' ? 'rowStyles' : 'colStyles'], st.i, st.nf === null ? null : { nf: st.nf }));
     else if (st.op === 'shift') OX.Ops.shift(wb, wb.sheets[st.s], st.axis, st.at, st.count);
     else if (st.op === 'shiftcells') OX.Ops.shiftCells(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.dir);
+    else if (st.op === 'applystyle') OX.Ops.applyStyle(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.patch);
+    else if (st.op === 'clear') OX.Ops.clear(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.what);
+    else if (st.op === 'fillinput') OX.Ops.fillInput(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.t, st.r0, st.c0);
     else if (st.op === 'unmerge') OX.Ops.unmerge(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] });
     else if (st.op === 'name') wb.tx('n', () => wb.defineName(st.n, st.f, st.scope));
     else if (st.op === 'delname') wb.tx('d', () => wb.deleteName(st.n, st.scope));

@@ -15,12 +15,14 @@ use std::cell::{Cell as Flag, RefCell};
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
+pub use crate::style::Style;
 use calc::{CellStyle, Ctx, ErrCode, Host, Matrix, Value};
 use formula::adjust;
 pub use formula::adjust::Axis;
 use formula::Node;
 use numfmt::input::Input;
 use rustc_hash::{FxHashMap, FxHashSet};
+use serde_json::Value as Json;
 
 /// Rows in a sheet.
 pub const MAX_ROWS: u32 = 1_048_576;
@@ -64,7 +66,7 @@ pub struct Cell {
     /// Its value or formula.
     pub content: Content,
     /// The style facts the engine needs (number format, alignment, lock).
-    pub style: Option<Arc<CellStyle>>,
+    pub style: Option<Arc<Style>>,
     /// Text typed with a leading apostrophe.
     pub quoted: bool,
     /// Typed while no style was in effect: it keeps having none rather than taking a style its row or
@@ -131,9 +133,9 @@ pub struct Sheet {
     /// Columns hidden by hand.
     pub hidden_cols: FxHashSet<u32>,
     /// Styles of whole rows (a cell without its own style takes its row's, then its column's).
-    pub row_styles: FxHashMap<u32, Arc<CellStyle>>,
+    pub row_styles: BandStyles,
     /// Styles of whole columns.
-    pub col_styles: FxHashMap<u32, Arc<CellStyle>>,
+    pub col_styles: BandStyles,
     /// Calculated formula state by key.
     computed: RefCell<FxHashMap<u64, Computed>>,
     /// Spilled cells: key -> (anchor key, sequence of the write).
@@ -155,7 +157,7 @@ impl Sheet {
 
     /// The style in effect at (r, c) (v0 `styleAt`): the cell's own, else its row's, else its column's.
     #[must_use]
-    pub fn style_at(&self, r: u32, c: u32) -> Option<Arc<CellStyle>> {
+    pub fn style_at(&self, r: u32, c: u32) -> Option<Arc<Style>> {
         if let Some(cell) = self.cell(r, c) {
             if cell.style.is_some() || cell.unstyled {
                 return cell.style.clone();
@@ -174,11 +176,11 @@ impl Sheet {
             self.hidden_rows = shift_set(&self.hidden_rows);
             self.filtered_rows = shift_set(&self.filtered_rows);
             self.row_heights = shift_map(&self.row_heights, &moved);
-            self.row_styles = shift_map(&self.row_styles, &moved);
+            self.row_styles = shift_bands_map(&self.row_styles, &moved);
         } else {
             self.hidden_cols = shift_set(&self.hidden_cols);
             self.col_widths = shift_map(&self.col_widths, &moved);
-            self.col_styles = shift_map(&self.col_styles, &moved);
+            self.col_styles = shift_bands_map(&self.col_styles, &moved);
         }
         self.merges = self
             .merges
@@ -328,17 +330,16 @@ impl Book {
                 let ast = formula::parse(src).map_err(|e| InputError(e.0))?;
                 cell.content = Content::Formula(Arc::new(ast));
             }
-            _ if style.as_ref().and_then(|s| s.nf.as_deref()) == Some("@") && !text.is_empty() => {
+            _ if style.as_ref().and_then(|s| s.nf()) == Some("@") && !text.is_empty() => {
                 cell.content = Content::Value(Value::text(text));
             }
             Input::Empty => {}
             Input::Number(v, fmt) => {
                 cell.content = Content::Value(Value::Num(v));
                 if let Some(f) = fmt {
-                    if style.as_ref().and_then(|s| s.nf.as_ref()).is_none() {
-                        let mut st = style.as_deref().cloned().unwrap_or_default();
-                        st.nf = Some(f.into_owned());
-                        cell.style = Some(Arc::new(st));
+                    if style.as_ref().and_then(|s| s.nf()).is_none() {
+                        let patch = [("nf".to_string(), Json::String(f.into_owned()))].into();
+                        cell.style = Style::merge(style.as_deref(), &patch);
                     }
                 }
             }
@@ -453,7 +454,7 @@ impl Book {
     /// Inserted rows or columns take the styles of the cells before them (Excel's default).
     fn inherit_styles(&mut self, sheet: usize, sh: &Shift) {
         let src = sh.at - 1;
-        let mut add: Vec<(u64, u64, Arc<CellStyle>)> = self.sheets[sheet]
+        let mut add: Vec<(u64, u64, Arc<Style>)> = self.sheets[sheet]
             .cells
             .iter()
             .filter(|(k, _)| sh.index(**k) == src)
@@ -604,22 +605,176 @@ impl Book {
         }
     }
 
-    /// Sets the style of whole rows (`Axis::Rows`) or columns; `None` removes it.
-    pub fn set_band_style(&mut self, sheet: usize, axis: Axis, i: u32, style: Option<CellStyle>) {
-        let sh = &mut self.sheets[sheet];
-        let map = if axis == Axis::Rows { &mut sh.row_styles } else { &mut sh.col_styles };
-        match style.filter(|s| *s != CellStyle::default()) {
-            Some(st) => {
-                map.insert(i, Arc::new(st));
+    /// The keys of stored cells inside a rectangle, in v0's order (`existingKeys`: row by row for a small
+    /// area, else the cells' order).
+    fn existing_keys(&self, sheet: usize, rect: Rect) -> Vec<u64> {
+        let sh = &self.sheets[sheet];
+        let (r1, c1, r2, c2) = rect;
+        let area = (u64::from(r2 - r1) + 1) * (u64::from(c2 - c1) + 1);
+        if area <= sh.cells.len() as u64 * 2 && area < 200_000 {
+            let mut out = Vec::new();
+            for r in r1..=r2 {
+                for c in c1..=c2 {
+                    if sh.cells.contains_key(&key(r, c)) {
+                        out.push(key(r, c));
+                    }
+                }
             }
-            None => {
-                map.remove(&i);
+            return out;
+        }
+        let mut v: Vec<(u64, u64)> = sh
+            .cells
+            .iter()
+            .filter(|(k, _)| {
+                let (r, c) = rc(**k);
+                (r1..=r2).contains(&r) && (c1..=c2).contains(&c)
+            })
+            .map(|(k, (seq, _))| (*seq, *k))
+            .collect();
+        v.sort_unstable();
+        v.into_iter().map(|x| x.1).collect()
+    }
+
+    /// Merges a style patch into every cell of a rectangle (v0 `Ops.applyStyle`; a null value removes the
+    /// attribute). Whole columns or rows set the column or row style and patch the stored cells in them.
+    pub fn apply_style(&mut self, sheet: usize, rect: Rect, patch: &std::collections::BTreeMap<String, Json>) {
+        let (r1, c1, r2, c2) = rect;
+        let full_cols = r1 == 0 && r2 == MAX_ROWS - 1;
+        let full_rows = c1 == 0 && c2 == MAX_COLS - 1;
+        if full_cols {
+            for c in c1..=c2 {
+                let st = Style::merge(self.sheets[sheet].col_styles.get(&c).map(|x| &**x), patch);
+                self.set_band_style(sheet, Axis::Cols, c, st);
+            }
+        }
+        if full_rows && !full_cols {
+            for r in r1..=r2 {
+                let st = Style::merge(self.sheets[sheet].row_styles.get(&r).map(|x| &**x), patch);
+                self.set_band_style(sheet, Axis::Rows, r, st);
+            }
+        }
+        if full_cols || full_rows {
+            for k in self.existing_keys(sheet, rect) {
+                let (r, c) = rc(k);
+                let own = self.sheets[sheet].cells.get(&k).and_then(|x| x.1.style.clone());
+                self.set_style(sheet, r, c, Style::merge(own.as_deref(), patch));
+            }
+            // cells where a row style crosses the formatted columns get their own style
+            if full_cols {
+                let rows: Vec<(u32, Arc<Style>)> =
+                    self.sheets[sheet].row_styles.iter().map(|(r, s)| (*r, Arc::clone(s))).collect();
+                for (r, rs) in rows {
+                    for c in c1..=c2 {
+                        if !self.sheets[sheet].cells.contains_key(&key(r, c)) {
+                            self.set_style(sheet, r, c, Style::merge(Some(&rs), patch));
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        for r in r1..=r2 {
+            for c in c1..=c2 {
+                let at = self.sheets[sheet].style_at(r, c);
+                self.set_style(sheet, r, c, Style::merge(at.as_deref(), patch));
             }
         }
     }
 
-    /// Sets the style facts of a cell, keeping its content.
-    pub fn set_style(&mut self, sheet: usize, r: u32, c: u32, style: Option<CellStyle>) {
+    /// Clears a rectangle (v0 `Ops.clear`): contents, formats, notes or everything (with the merges inside).
+    pub fn clear(&mut self, sheet: usize, rect: Rect, what: Clear) {
+        for k in self.existing_keys(sheet, rect) {
+            let (r, c) = rc(k);
+            let Some(mut cell) = self.sheets[sheet].cell(r, c).cloned() else { continue };
+            match what {
+                Clear::Contents => {
+                    if !matches!(cell.content, Content::Empty) {
+                        cell.content = Content::Empty;
+                        cell.quoted = false;
+                        self.put(sheet, r, c, Some(cell));
+                    }
+                }
+                Clear::Formats => self.set_style(sheet, r, c, None),
+                Clear::Notes => {
+                    cell.note = None;
+                    let comp = self.sheets[sheet].computed.borrow().get(&k).cloned();
+                    self.put(sheet, r, c, Some(cell));
+                    if let Some(comp) = comp {
+                        self.sheets[sheet].computed.borrow_mut().insert(k, comp);
+                    }
+                }
+                Clear::All => self.put(sheet, r, c, None),
+            }
+        }
+        let (r1, c1, r2, c2) = rect;
+        if matches!(what, Clear::Formats | Clear::All) {
+            if r1 == 0 && r2 == MAX_ROWS - 1 {
+                for c in c1..=c2 {
+                    self.set_band_style(sheet, Axis::Cols, c, None);
+                }
+            }
+            if c1 == 0 && c2 == MAX_COLS - 1 {
+                for r in r1..=r2 {
+                    self.set_band_style(sheet, Axis::Rows, r, None);
+                }
+            }
+        }
+        if what == Clear::All {
+            self.sheets[sheet].merges.retain(|m| !(m.0 >= r1 && m.2 <= r2 && m.1 >= c1 && m.3 <= c2));
+        }
+    }
+
+    /// Types the same input into every cell of a rectangle (v0 `Ops.fillInput`, Ctrl+Enter); a formula is
+    /// moved relative to (`r0`, `c0`), the cell it was typed for.
+    ///
+    /// # Errors
+    /// A formula that doesn't parse; nothing changes.
+    pub fn fill_input(&mut self, sheet: usize, rect: Rect, text: &str, r0: u32, c0: u32) -> Result<(), InputError> {
+        let (r1, c1, r2, c2) = rect;
+        if let Input::Formula(src) = numfmt::parse_input(text, self.year) {
+            let ast = formula::parse(src).map_err(|e| InputError(e.0))?;
+            for r in r1..=r2 {
+                for c in c1..=c2 {
+                    let f = ast.translate(i64::from(r) - i64::from(r0), i64::from(c) - i64::from(c0));
+                    // v0 putCell: keeps the cell's style and note (a new cell takes its row's or column's)
+                    let old = self.sheets[sheet].cell(r, c).cloned();
+                    let style = match &old {
+                        Some(o) if o.style.is_some() || o.unstyled => o.style.clone(),
+                        Some(_) => None,
+                        None => self.sheets[sheet].style_at(r, c),
+                    };
+                    let unstyled = old.as_ref().is_some_and(|o| o.unstyled);
+                    let note = old.and_then(|o| o.note);
+                    let cell = Cell { content: Content::Formula(Arc::new(f)), style, quoted: false, note, unstyled };
+                    self.put(sheet, r, c, Some(cell));
+                }
+            }
+            return Ok(());
+        }
+        for r in r1..=r2 {
+            for c in c1..=c2 {
+                self.set_input(sheet, r, c, text)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets the style of whole rows (`Axis::Rows`) or columns; `None` removes it.
+    pub fn set_band_style(&mut self, sheet: usize, axis: Axis, i: u32, style: Option<Arc<Style>>) {
+        let sh = &mut self.sheets[sheet];
+        let map = if axis == Axis::Rows { &mut sh.row_styles } else { &mut sh.col_styles };
+        match style {
+            Some(st) => {
+                map.insert(i, st);
+            }
+            None => {
+                map.shift_remove(&i);
+            }
+        }
+    }
+
+    /// Sets (or with `None` removes) a cell's own style, keeping its content (v0 `setStyle`).
+    pub fn set_style(&mut self, sheet: usize, r: u32, c: u32, style: Option<Arc<Style>>) {
         let mut cell = self.sheets[sheet].cell(r, c).cloned().unwrap_or(Cell {
             content: Content::Empty,
             style: None,
@@ -627,9 +782,8 @@ impl Book {
             note: None,
             unstyled: false,
         });
-        // an empty style is kept as "none of its own" (v0 stores `{}`, which hides the row's and column's)
-        cell.unstyled = style.as_ref().is_some_and(|s| *s == CellStyle::default());
-        cell.style = style.filter(|s| *s != CellStyle::default()).map(Arc::new);
+        cell.unstyled = false;
+        cell.style = style;
         let k = key(r, c);
         let comp = self.sheets[sheet].computed.borrow().get(&k).cloned();
         self.put(sheet, r, c, Some(cell));
@@ -1084,6 +1238,19 @@ fn this_year() -> i32 {
     i32::try_from(year).unwrap_or(2026)
 }
 
+/// What [`Book::clear`] removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clear {
+    /// Values and formulas.
+    Contents,
+    /// Cell, row and column styles.
+    Formats,
+    /// Notes.
+    Notes,
+    /// Everything, with merges inside the area.
+    All,
+}
+
 /// Which way cells move when cells are inserted or deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -1138,6 +1305,17 @@ impl Shift {
             key(r, j)
         }
     }
+}
+
+/// Styles of whole rows or columns, in the order they were first set (v0 keeps a Map; whole-column
+/// formatting creates cells in this order).
+pub type BandStyles = indexmap::IndexMap<u32, Arc<Style>, rustc_hash::FxBuildHasher>;
+
+/// Band styles after a shift, in the same order.
+fn shift_bands_map(m: &BandStyles, moved: &dyn Fn(i64) -> Option<i64>) -> BandStyles {
+    m.iter()
+        .filter_map(|(&i, v)| moved(i64::from(i)).and_then(|j| u32::try_from(j).ok()).map(|j| (j, Arc::clone(v))))
+        .collect()
 }
 
 /// A row/column-indexed map after a shift (v0 `shiftIndexMap`).
@@ -1289,7 +1467,7 @@ impl Host for Book {
         self.sheets.len()
     }
     fn cell_style(&self, sheet: usize, r: u32, c: u32) -> CellStyle {
-        self.sheets.get(sheet).and_then(|s| s.style_at(r, c)).map(|st| (*st).clone()).unwrap_or_default()
+        self.sheets.get(sheet).and_then(|s| s.style_at(r, c)).map(|st| st.facts()).unwrap_or_default()
     }
     fn col_width(&self, sheet: usize, c: u32) -> Option<f64> {
         self.sheets.get(sheet)?.col_widths.get(&c).copied()
@@ -1392,10 +1570,7 @@ mod tests {
         set(&mut b, 0, "A3", "TRUE");
         b.recalc();
         assert_eq!(num(&b, 0, "A1"), Value::Num(0.05));
-        assert_eq!(
-            b.sheets[0].cell(0, 0).and_then(|c| c.style.as_ref()).and_then(|s| s.nf.clone()).as_deref(),
-            Some("0%")
-        );
+        assert_eq!(b.sheets[0].cell(0, 0).and_then(|c| c.style.as_ref()).and_then(|s| s.nf()), Some("0%"));
         assert_eq!(num(&b, 0, "A2"), Value::text("007"));
         assert_eq!(num(&b, 0, "A3"), Value::Bool(true));
         assert!(b.set_input(0, 5, 0, "=SUM(").is_err());
@@ -1434,12 +1609,14 @@ mod tests {
     #[test]
     fn formats_decide_typed_input() {
         let mut b = Book::new(1);
-        b.set_style(0, 0, 0, Some(CellStyle { nf: Some("@".into()), ..CellStyle::default() }));
+        b.set_style(0, 0, 0, Style::one("nf", Json::from("@")));
         set(&mut b, 0, "A1", "12");
         assert_eq!(num(&b, 0, "A1"), Value::text("12"));
-        b.set_style(0, 1, 0, Some(CellStyle { nf: Some("0.00".into()), ..CellStyle::default() }));
+        b.set_style(0, 1, 0, Style::one("nf", Json::from("0.00")));
         set(&mut b, 0, "A2", "5%");
-        let nf = |b: &Book, r| b.sheets[0].cell(r, 0).and_then(|c| c.style.as_ref()).and_then(|s| s.nf.clone());
+        let nf = |b: &Book, r| {
+            b.sheets[0].cell(r, 0).and_then(|c| c.style.as_ref()).and_then(|s| s.nf().map(str::to_string))
+        };
         assert_eq!(nf(&b, 1).as_deref(), Some("0.00"), "an implied format applies only without one");
         set(&mut b, 0, "A3", "5%");
         assert_eq!(nf(&b, 2).as_deref(), Some("0%"));
