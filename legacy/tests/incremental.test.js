@@ -100,3 +100,13 @@ T.suite('incremental recalc: arrays competing for cells agree with a full recalc
   const full = [sh.getValue(0, 2), sh.getValue(1, 1)].map(function (v) { return v instanceof OX.FormulaError ? v.code : v; });
   T.eq(JSON.stringify(inc), JSON.stringify(full), 'same as after reopening');
 });
+
+T.suite('incremental recalc: an array blocked by another array spills once that one goes', function () {
+  const wb = OX.Workbook.create(1), sh = wb.sheets[0];
+  // B1's array (B1:B3) is blocked by A2's (A2:B2); replacing A2 frees B2
+  wb.tx('e', function () { wb.setInput(sh, 1, 0, '=SEQUENCE(1,2)'); });
+  wb.tx('e', function () { wb.setInput(sh, 0, 1, '=SEQUENCE(3)'); });
+  T.eq(sh.getValue(0, 1).code, '#SPILL!');
+  wb.tx('e', function () { wb.setInput(sh, 1, 0, '7'); });
+  T.eq(sh.getValue(0, 1), 1, 'B1 spills'); T.eq(sh.getValue(2, 1), 3);
+});

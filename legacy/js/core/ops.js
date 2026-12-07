@@ -248,7 +248,8 @@
   function pasteCell(wb, sheet, r, c, src, mode, dr, dc, isCut) {
     if (mode === 'formats') { wb.setStyle(sheet, r, c, src.s || null); return; }
     if (mode === 'values') {
-      let v = src.f ? src.val : src.v;
+      // a formula's result; a spilled cell (no cell of its own) pastes the value it shows, as Excel does
+      let v = src.f ? src.val : src.v !== undefined ? src.v : src.val;
       if (Array.isArray(v)) v = v[0][0];
       const old = sheet.getCell(r, c);
       wb.putCell(sheet, r, c, { v: v === undefined ? undefined : v, f: undefined, s: old ? old.s : sheet.styleAt(r, c) });

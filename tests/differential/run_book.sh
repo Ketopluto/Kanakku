@@ -37,7 +37,10 @@ mode = int(seed) % 4   # 0, 2: acyclic; 1: rare cycles; 3: cycles anywhere (gen_
 tolerated = extra = 0
 for i, (a, b) in enumerate(zip(js, rs)):
     if a == b: continue
-    va, ca, ha = a.split("|"); vb, cb, hb = b.split("|")
+    va, ca, ha, ma = a.split("|"); vb, cb, hb, mb = b.split("|")
+    if ma != mb:
+        print(f"seed {seed}: merges differ after step {i}: {json.dumps(steps[i])}\n  v0   {ma}\n  rust {mb}")
+        sys.exit(1)
     if ha != hb:
         print(f"seed {seed}: cells hold different things after step {i}: {json.dumps(steps[i])}")
         for k, (x, y) in enumerate(zip(ha.split(","), hb.split(","))):

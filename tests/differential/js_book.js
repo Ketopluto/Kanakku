@@ -29,6 +29,10 @@ steps.forEach((st, i) => {
     else if (st.op === 'applystyle') OX.Ops.applyStyle(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.patch);
     else if (st.op === 'clear') OX.Ops.clear(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.what);
     else if (st.op === 'fillinput') OX.Ops.fillInput(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.t, st.r0, st.c0);
+    else if (st.op === 'paste') {
+      const clip = OX.Ops.copy(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.cut);
+      OX.Ops.paste(wb, wb.sheets[st.ts], { r1: st.target[0], c1: st.target[1], r2: st.target[2], c2: st.target[3] }, clip, st.mode);
+    }
     else if (st.op === 'unmerge') OX.Ops.unmerge(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] });
     else if (st.op === 'name') wb.tx('n', () => wb.defineName(st.n, st.f, st.scope));
     else if (st.op === 'delname') wb.tx('d', () => wb.deleteName(st.n, st.scope));
@@ -39,6 +43,8 @@ steps.forEach((st, i) => {
   // what the cells hold: formula text or the stored constant (structural changes must move the same cells)
   const held = [];
   wb.sheets.forEach(sh => { for (let r = 0; r < 14; r++) for (let c = 0; c < 8; c++) { const x = sh.cells.get(r * 16384 + c); held.push(!x ? 'B' : x.f ? 'F' + enc(OX.Formula.toString(x.f)) : canon(x.v === undefined ? null : x.v)); } });
-  out.push(cells.join(',') + '|' + wb.circular.join(';') + '|' + held.join(','));
+  // merges, sorted (they block spills)
+  const merges = wb.sheets.map(sh => sh.merges.map(m => [m.r1, m.c1, m.r2, m.c2].join(' ')).sort().join(';')).join('/');
+  out.push(cells.join(',') + '|' + wb.circular.join(';') + '|' + held.join(',') + '|' + merges);
 });
 print(out.join('\n'));

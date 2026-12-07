@@ -857,6 +857,15 @@
       };
       const oldSpill = [];
       let bad = false;
+      // arrays blocked (#SPILL!) by something in an area that changes: clearing it may let them spill
+      const unblock = function (sh, r1, c1, r2, c2, except) {
+        if (self._blocked) self._blocked.forEach(function (b, bc) {
+          if (b.sheet.cells.get(b.key) !== bc || bc.val !== OX.Err.SPILL) { self._blocked.delete(bc); return; }
+          if (b.sheet !== sh || b.key === except) return;
+          const ar = Math.floor(b.key / 16384), ac = b.key % 16384;
+          if (ar <= r2 && b.r2 >= r1 && ac <= c2 && b.c2 >= c1) add({ sheet: sh, key: b.key, cell: bc });
+        });
+      };
       tx.cells.forEach(function (rec) {
         const sh = rec.sheet;
         if (self.sheets.indexOf(sh) < 0) { bad = true; return; }
@@ -871,13 +880,9 @@
         // a cell edited inside someone's spill area changes that anchor's result (#SPILL!)
         const anc = sh.spillMap.get(rec.key);
         if (anc !== undefined) { const ac = sh.cells.get(anc); if (ac && ac.f) add({ sheet: sh, key: anc, cell: ac }); }
-        // an array blocked (#SPILL!) by a cell in this area: clearing or changing that cell may let it spill
-        if (self._blocked) self._blocked.forEach(function (b, bc) {
-          if (b.sheet.cells.get(b.key) !== bc || bc.val !== OX.Err.SPILL) { self._blocked.delete(bc); return; }
-          if (b.sheet !== sh) return;
-          const ar = Math.floor(b.key / 16384), ac2 = b.key % 16384;
-          if (r >= ar && r <= b.r2 && c >= ac2 && c <= b.c2 && rec.key !== b.key) add({ sheet: sh, key: b.key, cell: bc });
-        });
+        // an array blocked (#SPILL!) by this cell, or by the array it held
+        unblock(sh, r, c, r, c, rec.key);
+        if (rec.before && rec.before.arr) unblock(sh, r, c, r + rec.before.arr.length - 1, c + rec.before.arr[0].length - 1, rec.key);
       });
       if (bad) return false;
       D.volatile.forEach(function (e) { if (e.sheet.cells.get(e.key) === e.cell) add(e); });
@@ -888,6 +893,8 @@
         if (e.cell.arr) {
           oldSpill.push({ sheet: e.sheet, key: e.key, rows: e.cell.arr.length, cols: e.cell.arr[0].length });
           touchRect(e.sheet, r, c, r + e.cell.arr.length - 1, c + e.cell.arr[0].length - 1);
+          // its area is released: arrays it blocked may spill
+          unblock(e.sheet, r, c, r + e.cell.arr.length - 1, c + e.cell.arr[0].length - 1, e.key);
         }
         if (queue.length > 2000000) return false;
       }

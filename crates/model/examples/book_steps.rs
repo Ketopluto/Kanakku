@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use calc::Value;
-use model::book::{Axis, Book, Clear, Content, Direction, Style};
+use model::book::{Axis, Book, Clear, Content, Direction, PasteMode, Style};
 use serde_json::Value as Json;
 
 fn hex(b: &[u8]) -> String {
@@ -102,6 +102,19 @@ fn apply(b: &mut Book, st: &Json) {
         "fillinput" => {
             let _ = b.fill_input(s, rect(st), text(&st["t"]), num(&st["r0"]), num(&st["c0"]));
         }
+        "paste" => {
+            let clip = b.copy(s, rect(st), st["cut"].as_bool().unwrap_or(false));
+            let q: Vec<u32> = st["target"].as_array().map_or(Vec::new(), |a| a.iter().map(num).collect());
+            let mode = match text(&st["mode"]) {
+                "values" => PasteMode::Values,
+                "formulas" => PasteMode::Formulas,
+                "formats" => PasteMode::Formats,
+                "transpose" => PasteMode::Transpose,
+                _ => PasteMode::All,
+            };
+            let ts = usize::try_from(st["ts"].as_u64().unwrap_or(0)).unwrap_or(0);
+            let _ = b.paste(ts, (q[0], q[1], q[2], q[3]), &clip, mode);
+        }
         "merge" => b.merge(s, rect(st)),
         "unmerge" => b.unmerge(s, rect(st)),
         _ => {}
@@ -124,7 +137,17 @@ fn dump(b: &Book) -> String {
             }
         }
     }
-    format!("{}|{}|{}", cells.join(","), b.circular.borrow().join(";"), held.join(","))
+    // merges, sorted (they block spills)
+    let merges: Vec<String> = b
+        .sheets
+        .iter()
+        .map(|sh| {
+            let mut m: Vec<String> = sh.merges.iter().map(|m| format!("{} {} {} {}", m.0, m.1, m.2, m.3)).collect();
+            m.sort();
+            m.join(";")
+        })
+        .collect();
+    format!("{}|{}|{}|{}", cells.join(","), b.circular.borrow().join(";"), held.join(","), merges.join("/"))
 }
 
 fn main() {

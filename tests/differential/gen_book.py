@@ -3,7 +3,7 @@
 """Random edit sequences for the workbook differential test (run_book.sh): typed constants, formulas over
 cells, ranges, other sheets, spills (A1#), names, volatile INDIRECT/OFFSET, SUBTOTAL over hidden and filtered
 rows; number formats set before typing ('@' keeps text, an implied format applies only without one), merges
-(they block spills), row and column styles, style patches, clearing, Ctrl+Enter fills, rows, columns and cells inserted
+(they block spills), row and column styles, style patches, clearing, Ctrl+Enter fills, copy and paste, rows, columns and cells inserted
 and deleted, and several edits in one
 transaction.
 
@@ -141,6 +141,8 @@ def small_rect():
 steps = []
 for _ in range(N):
     k = rnd.random()
+    if rnd.random() < .03:
+        k = .977   # copy and paste: 3% of the steps
     s = 0 if rnd.random() < .8 else 1
     if k < .77:
         e = cell_edit(s)
@@ -196,6 +198,28 @@ for _ in range(N):
             e = "=" + expr()
             LIM.update(rows=ROWS, sheet2=True, names=True)
         steps.append({"op": "fillinput", "s": s, "rect": rect, "t": e or rnd.choice(CONSTS), "r0": rect[0], "c0": rect[1]})
+    elif .976 <= k < .978:
+        # copy and paste (all, values, formulas, formats, transposed; tiled when the target is a multiple), or
+        # cut and paste. Acyclic seeds keep formulas from moving up (absolute references would then point
+        # below them): same sheet, target not above the source (transposed: below its last row), cuts sideways
+        src = small_rect()
+        h, w = src[2] - src[0] + 1, src[3] - src[1] + 1
+        cut = rnd.random() < .3
+        mode = "all" if cut else rnd.choice(["all", "values", "formulas", "formats", "transpose"])
+        bh, bw = (w, h) if mode == "transpose" else (h, w)
+        ts = s if ACYCLIC else (0 if rnd.random() < .8 else 1)
+        if ACYCLIC and cut:
+            r0 = src[0]
+        elif ACYCLIC:
+            lo = src[0] + (h - 1 if mode == "transpose" else 0)
+            if lo >= ROWS: continue
+            r0 = rnd.randrange(lo, ROWS)
+        else:
+            r0 = rnd.randrange(ROWS)
+        c0 = rnd.randrange(COLS)
+        ny, nx = (1, 1) if cut or rnd.random() < .7 else (rnd.randint(1, 2), rnd.randint(1, 2))
+        target = [r0, c0, r0 + bh * ny - 1, c0 + bw * nx - 1]
+        steps.append({"op": "paste", "s": s, "rect": src, "ts": ts, "target": target, "mode": mode, "cut": cut})
     elif k < .98:
         # cells inserted or deleted, the rest shifting; up and down could put a formula inside a range above
         # it that didn't move, so acyclic seeds shift sideways only

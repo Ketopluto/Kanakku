@@ -759,6 +759,174 @@ impl Book {
         Ok(())
     }
 
+    /// Copies (or cuts) a rectangle (v0 `Ops.copy`): what the cells hold, their styles (a cell without one
+    /// takes its row's or column's), notes, shown values and the merges inside.
+    #[must_use]
+    pub fn copy(&self, sheet: usize, rect: Rect, cut: bool) -> Clip {
+        let sh = &self.sheets[sheet];
+        let (r1, c1, r2, c2) = rect;
+        let rows = (r1..=r2)
+            .map(|r| {
+                (c1..=c2)
+                    .map(|c| {
+                        let cell = sh.cell(r, c);
+                        ClipCell {
+                            content: cell.map_or(Content::Empty, |x| x.content.clone()),
+                            style: match cell {
+                                Some(x) => x.style.clone(),
+                                None => sh.style_at(r, c),
+                            },
+                            note: cell.and_then(|x| x.note.clone()),
+                            quoted: cell.is_some_and(|x| x.quoted),
+                            shown: self.value(sheet, r, c),
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        let merges = sh
+            .merges
+            .iter()
+            .filter(|m| m.0 >= r1 && m.2 <= r2 && m.1 >= c1 && m.3 <= c2)
+            .map(|m| (m.0 - r1, m.1 - c1, m.2 - r1, m.3 - c1))
+            .collect();
+        Clip { sheet, rect, rows, merges, cut }
+    }
+
+    /// Pastes a clip at `target`'s top-left (v0 `Ops.paste`); a target a whole multiple of the clip's size
+    /// is tiled (not when moving). A cut clip moves: its cells leave the source and references to them
+    /// follow. Returns the pasted area. Recalculate afterwards.
+    ///
+    /// # Errors
+    /// The paste would go past the sheet's edge; nothing changes.
+    pub fn paste(&mut self, sheet: usize, target: Rect, clip: &Clip, mode: PasteMode) -> Result<Rect, InputError> {
+        let (sh_rows, sh_cols) = (dim(clip.rows.len()), dim(clip.rows.first().map_or(0, Vec::len)));
+        let transpose = mode == PasteMode::Transpose;
+        let (bh, bw) = if transpose { (sh_cols, sh_rows) } else { (sh_rows, sh_cols) };
+        let (th, tw) = (target.2 - target.0 + 1, target.3 - target.1 + 1);
+        let (mut ny, mut nx) = (if th % bh == 0 { th / bh } else { 1 }, if tw % bw == 0 { tw / bw } else { 1 });
+        if clip.cut {
+            (ny, nx) = (1, 1);
+        }
+        let (r0, c0) = (target.0, target.1);
+        if u64::from(r0) + u64::from(bh) * u64::from(ny) > u64::from(MAX_ROWS)
+            || u64::from(c0) + u64::from(bw) * u64::from(nx) > u64::from(MAX_COLS)
+        {
+            return Err(InputError("The paste area is outside the sheet.".into()));
+        }
+        let src = clip.rect;
+        if clip.cut && clip.sheet < self.sheets.len() {
+            for k in self.existing_keys(clip.sheet, src) {
+                let (r, c) = rc(k);
+                self.put(clip.sheet, r, c, None);
+            }
+            self.sheets[clip.sheet].merges.retain(|m| !(m.0 >= src.0 && m.2 <= src.2 && m.1 >= src.1 && m.3 <= src.3));
+        }
+        for ty in 0..ny {
+            for tx in 0..nx {
+                for (i, row) in clip.rows.iter().enumerate() {
+                    for (j, cell) in row.iter().enumerate() {
+                        let (i, j) = (dim(i), dim(j));
+                        let (di, dj) = if transpose { (j, i) } else { (i, j) };
+                        let (r, c) = (r0 + ty * bh + di, c0 + tx * bw + dj);
+                        let (dr, dc) = (i64::from(r) - i64::from(src.0 + i), i64::from(c) - i64::from(src.1 + j));
+                        self.paste_cell(sheet, r, c, cell, mode, dr, dc, clip.cut);
+                    }
+                }
+                if matches!(mode, PasteMode::All | PasteMode::Formats | PasteMode::Transpose) {
+                    let (e_r, e_c) = (r0 + bh * ny - 1, c0 + bw * nx - 1);
+                    let mut merges: Vec<Rect> = self.sheets[sheet]
+                        .merges
+                        .iter()
+                        .copied()
+                        .filter(|m| !(m.0 <= e_r && m.2 >= r0 && m.1 <= e_c && m.3 >= c0))
+                        .collect();
+                    for m in &clip.merges {
+                        for yy in 0..ny {
+                            for xx in 0..nx {
+                                let (br, bc) = (r0 + yy * bh, c0 + xx * bw);
+                                merges.push(if transpose {
+                                    (br + m.1, bc + m.0, br + m.3, bc + m.2)
+                                } else {
+                                    (br + m.0, bc + m.1, br + m.2, bc + m.3)
+                                });
+                            }
+                        }
+                    }
+                    self.sheets[sheet].merges = merges;
+                }
+            }
+        }
+        if clip.cut && clip.sheet < self.sheets.len() {
+            let from = self.sheets[clip.sheet].name.clone();
+            let to = (sheet != clip.sheet).then(|| self.sheets[sheet].name.clone());
+            let block = (i64::from(src.0), i64::from(src.1), i64::from(src.2), i64::from(src.3));
+            let mv = adjust::Move {
+                sheet: &from,
+                rect: block,
+                dr: i64::from(r0) - i64::from(src.0),
+                dc: i64::from(c0) - i64::from(src.1),
+                to_sheet: to.as_deref(),
+            };
+            for other in &mut self.sheets {
+                let host = other.name.clone();
+                for (_, cell) in other.cells.values_mut() {
+                    if let Content::Formula(ast) = &cell.content {
+                        let (g, changed) = adjust::for_move(ast, &host, &mv);
+                        // v0 keeps the value until the recalculation
+                        if changed {
+                            cell.content = Content::Formula(Arc::new(g));
+                        }
+                    }
+                }
+            }
+        }
+        Ok((r0, c0, r0 + bh * ny - 1, c0 + bw * nx - 1))
+    }
+
+    /// One pasted cell (v0 `pasteCell`).
+    #[allow(clippy::too_many_arguments)]
+    fn paste_cell(
+        &mut self,
+        sheet: usize,
+        r: u32,
+        c: u32,
+        src: &ClipCell,
+        mode: PasteMode,
+        dr: i64,
+        dc: i64,
+        cut: bool,
+    ) {
+        if mode == PasteMode::Formats {
+            self.set_style(sheet, r, c, src.style.clone());
+            return;
+        }
+        // values and formulas keep the target's style (a new cell takes its row's or column's, or none)
+        let (style, unstyled, note) = if let Some(o) = self.sheets[sheet].cell(r, c) {
+            (o.style.clone(), o.unstyled, o.note.clone())
+        } else {
+            let st = self.sheets[sheet].style_at(r, c);
+            let none = st.is_none();
+            (st, none, None)
+        };
+        let moved = |ast: &Arc<Node>| if cut { Arc::clone(ast) } else { Arc::new(ast.translate(dr, dc)) };
+        let content = match (mode, &src.content) {
+            // a formula's result, or what a cell without a constant shows (a spilled value)
+            (PasteMode::Values, Content::Formula(_) | Content::Empty) => value_content(&src.shown),
+            (PasteMode::Values, Content::Value(v)) => Content::Value(v.clone()),
+            (_, Content::Formula(ast)) => Content::Formula(moved(ast)),
+            (_, other) => other.clone(),
+        };
+        let cell = match mode {
+            PasteMode::Values => Cell { content, style, quoted: false, note, unstyled },
+            PasteMode::Formulas => Cell { content, style, quoted: src.quoted, note, unstyled },
+            _ => {
+                Cell { content, style: src.style.clone(), quoted: src.quoted, note: src.note.clone(), unstyled: false }
+            }
+        };
+        self.put(sheet, r, c, Some(cell));
+    }
+
     /// Sets the style of whole rows (`Axis::Rows`) or columns; `None` removes it.
     pub fn set_band_style(&mut self, sheet: usize, axis: Axis, i: u32, style: Option<Arc<Style>>) {
         let sh = &mut self.sheets[sheet];
@@ -1236,6 +1404,59 @@ fn this_year() -> i32 {
     let mp = (5 * doy + 2) / 153;
     let year = yoe + era * 400 + i64::from(mp >= 10);
     i32::try_from(year).unwrap_or(2026)
+}
+
+/// A copied (or cut) block of cells.
+#[derive(Debug, Clone)]
+pub struct Clip {
+    /// The sheet it came from.
+    pub sheet: usize,
+    /// Where it came from.
+    pub rect: Rect,
+    /// Its cells, row by row.
+    pub rows: Vec<Vec<ClipCell>>,
+    /// Merges inside it, relative to its top-left cell.
+    pub merges: Vec<Rect>,
+    /// Cut (pasting moves it).
+    pub cut: bool,
+}
+
+/// One copied cell.
+#[derive(Debug, Clone)]
+pub struct ClipCell {
+    /// What it held.
+    pub content: Content,
+    /// Its style (its row's or column's when it had no cell).
+    pub style: Option<Arc<Style>>,
+    /// Its note.
+    pub note: Option<Arc<str>>,
+    /// Typed with an apostrophe.
+    pub quoted: bool,
+    /// The value it showed.
+    pub shown: Value,
+}
+
+/// What [`Book::paste`] pastes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasteMode {
+    /// Everything.
+    All,
+    /// Values (formulas' results) only, keeping the target's formats.
+    Values,
+    /// Formulas and constants, keeping the target's formats.
+    Formulas,
+    /// Formats only.
+    Formats,
+    /// Everything, rows and columns swapped.
+    Transpose,
+}
+
+/// A shown value as a cell's content (blank: nothing).
+fn value_content(v: &Value) -> Content {
+    match v {
+        Value::Blank | Value::Missing => Content::Empty,
+        other => Content::Value(other.clone()),
+    }
 }
 
 /// What [`Book::clear`] removes.
