@@ -4,7 +4,7 @@
 cells, ranges, other sheets, spills (A1#), names, volatile INDIRECT/OFFSET, SUBTOTAL over hidden and filtered
 rows; number formats set before typing ('@' keeps text, an implied format applies only without one), merges
 (they block spills), row and column styles, style patches, clearing, Ctrl+Enter fills, fill series, copy and paste, sort, remove duplicates, text to
-columns, replace, sheets renamed, deleted and moved, notes, borders, clipboard text, rows, columns and cells inserted
+columns, replace, sheets renamed, deleted and moved, notes, borders, clipboard text, conditional formats, data validation, rows, columns and cells inserted
 and deleted, and several edits in one
 transaction.
 
@@ -179,6 +179,35 @@ for _ in range(N):
             text = "".join(rnd.choice(parts) + rnd.choice(["\t", "\t", "\n", "\r\n"]) for _ in range(rnd.randint(1, 6)))
             if rnd.random() < .5: text = text[:-1]
             steps.append({"op": "pastetext", "s": ts, "text": text, "at": [rnd.randrange(ROWS), rnd.randrange(COLS)]})
+    elif .11 <= special < .125:
+        # conditional formats and data validation (rules over one or two areas)
+        ranges = [dict(zip(("r1", "c1", "r2", "c2"), small_rect())) for _ in range(rnd.randint(1, 2))]
+        if rnd.random() < .6:
+            t = rnd.choice(["cellIs", "cellIs", "expression", "containsText", "notContainsText", "beginsWith", "endsWith", "blanks",
+                            "notBlanks", "errors", "noErrors", "duplicate", "unique", "top10", "aboveAverage", "colorScale", "dataBar", "iconSet"])
+            rule = {"type": t, "ranges": ranges, "style": rnd.choice([{"b": True}, {"fill": "#ff0"}, None])}
+            if t == "cellIs":
+                rule.update(op=rnd.choice(["greaterThan", "lessThan", "greaterThanOrEqual", "lessThanOrEqual", "equal", "notEqual", "between", "notBetween"]),
+                            f1=rnd.choice(["5", "=A1", "2", '"abc"', "=$A$1*2", "=B2+1", 3]), f2=rnd.choice(["9", "=B1", None, "x"]))
+            elif t == "expression": rule["f1"] = rnd.choice(["=A1>2", "=ISNUMBER(A1)", "=MOD(ROW(),2)=0", "=$B$1", "=A1=", "=TRUE", None])
+            elif t in ("containsText", "notContainsText", "beginsWith", "endsWith"): rule["text"] = rnd.choice(["a", "1", "x", "", "TEM"])
+            elif t == "top10": rule.update(rank=rnd.choice([1, 3, 10, 2.5]), percent=rnd.random() < .3, bottom=rnd.random() < .3)
+            elif t == "aboveAverage": rule["below"] = rnd.random() < .5
+            elif t == "colorScale" and rnd.random() < .6: rule["colors"] = rnd.choice([["#FF0000", "#00FF00"], ["#F8696B", "#FFEB84", "#63BE7B"]])
+            elif t == "dataBar" and rnd.random() < .5: rule["color"] = "#ABCDEF"
+            if rnd.random() < .2: rule["stopIfTrue"] = True
+            steps.append({"op": "cf", "s": s, "rule": rule})
+        else:
+            t = rnd.choice(["whole", "decimal", "list", "list", "textLength", "custom", "any", "date"])
+            rule = {"type": t, "ranges": ranges}
+            if t == "list": rule["f1"] = rnd.choice(["a,b,c", '"x, y"', "A1:A5", "=Sheet2!A1:A3", "=$B$1:$B$3", "1, 2 ,3", ""])
+            elif t == "custom": rule["f1"] = rnd.choice(["=A1>0", "=LEN(A1)<3", "=$B$2", None])
+            elif t != "any":
+                rule.update(op=rnd.choice(["between", "notBetween", "equal", "notEqual", "greaterThan", "lessThan", "greaterThanOrEqual", "lessThanOrEqual", None]),
+                            f1=rnd.choice(["1", "=A1", "5%", 4, None, "x"]), f2=rnd.choice(["10", "=B1", None]))
+            if rnd.random() < .3: rule["allowBlank"] = False
+            if rnd.random() < .3: rule["error"] = "Nope"
+            steps.append({"op": "dv", "s": s, "rule": rule})
     elif .06 <= special < .08:
         # range commands: sort, remove duplicates, text to columns, replace
         kind = rnd.random()

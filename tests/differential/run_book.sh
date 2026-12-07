@@ -37,7 +37,7 @@ mode = int(seed) % 4   # 0, 2: acyclic; 1: rare cycles; 3: cycles anywhere (gen_
 tolerated = extra = 0
 for i, (a, b) in enumerate(zip(js, rs)):
     if a == b: continue
-    va, ca, ha, ma, ta, sa, na, ya, ba = a.split("|"); vb, cb, hb, mb, tb, sb, nb, yb, bb = b.split("|")
+    va, ca, ha, ma, ta, sa, na, ya, ba, fa, da = a.split("|"); vb, cb, hb, mb, tb, sb, nb, yb, bb, fb, db = b.split("|")
     # on cyclic seeds values may differ while a cycle stands (below); a step turning values into contents then
     # makes the contents differ too, and every later step with them: stop comparing there
     st = steps[i]
@@ -48,7 +48,7 @@ for i, (a, b) in enumerate(zip(js, rs)):
     if ba != bb:
         print(f"seed {seed}: sheets or names differ after step {i}: {json.dumps(st)}\n  v0   {bytes.fromhex(ba).decode()}\n  rust {bytes.fromhex(bb).decode()}")
         sys.exit(1)
-    for what, x, y in (("typed text (getInput)", ta, tb), ("notes", na, nb), ("styles", ya, yb), ("shown text", sa, sb) if va == vb else ("", "", "")):
+    for what, x, y in (("typed text (getInput)", ta, tb), ("notes", na, nb), ("styles", ya, yb), *((("shown text", sa, sb), ("conditional formats", fa, fb), ("validation", da, db)) if va == vb else ())):
         if x != y:
             print(f"seed {seed}: {what} differs after step {i}: {json.dumps(steps[i])}")
             for k, (p, q) in enumerate(zip(x.split(","), y.split(","))):

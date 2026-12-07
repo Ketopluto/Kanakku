@@ -954,7 +954,7 @@
         if (out.style && !res.style) res.style = out.style;
         if (out.bar && !res.bar) res.bar = out.bar;
         if (out.scale && !res.scale) res.scale = out.scale;
-        if (out.icon && !res.icon) res.icon = out.icon;
+        if (out.icon !== undefined && res.icon === undefined) res.icon = out.icon; // 0 is the low icon
         if (pr.rule.stopIfTrue) break;
       }
       memo.set(k, res);

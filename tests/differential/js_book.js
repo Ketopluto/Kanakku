@@ -45,6 +45,8 @@ steps.forEach((st, i) => {
     else if (st.op === 'borders') OX.Ops.applyBorders(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.preset, st.color, st.line);
     else if (st.op === 'copytext') OX.Ops.pasteText(wb, wb.sheets[st.ts], { r1: st.at[0], c1: st.at[1] }, OX.Ops.parseTSV(OX.Ops.toTSV(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] })));
     else if (st.op === 'pastetext') OX.Ops.pasteText(wb, wb.sheets[st.s], { r1: st.at[0], c1: st.at[1] }, OX.Ops.parseTSV(st.text));
+    else if (st.op === 'cf') wb.tx('cf', () => wb.setProp(wb.sheets[st.s], 'condFormats', wb.sheets[st.s].condFormats.concat([st.rule])));
+    else if (st.op === 'dv') wb.tx('dv', () => wb.setProp(wb.sheets[st.s], 'validations', wb.sheets[st.s].validations.concat([st.rule])));
     else if (st.op === 'unmerge') OX.Ops.unmerge(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] });
     else if (st.op === 'name') wb.tx('n', () => wb.defineName(st.n, st.f, st.scope));
     else if (st.op === 'delname') wb.tx('d', () => wb.deleteName(st.n, st.scope));
@@ -64,7 +66,21 @@ steps.forEach((st, i) => {
   const canonJSON = x => x === null || typeof x !== 'object' ? JSON.stringify(x) : '{' + Object.keys(x).sort().map(k => JSON.stringify(k) + ':' + canonJSON(x[k])).join(',') + '}';
   const notes = [], styles = [];
   wb.sheets.forEach(sh => { for (let r = 0; r < 14; r++) for (let c = 0; c < 8; c++) { const x = sh.cells.get(r * 16384 + c); notes.push(enc(x && x.n ? x.n : '')); const st = sh.styleAt(r, c); styles.push(enc(st && Object.keys(st).length ? canonJSON(st) : '')); } });
-  const book = wb.sheets.map(sh => sh.name).join('/') + ':' + Array.from(wb.names.entries()).map(e => e[0] + '=' + OX.Formula.toString(e[1].ast)).sort().join(';');
-  out.push(cells.join(',') + '|' + wb.circular.join(';') + '|' + held.join(',') + '|' + merges + '|' + typed.join(',') + '|' + shown.join(',') + '|' + notes.join(',') + '|' + styles.join(',') + '|' + enc(book));
+  // conditional formatting and validation of each window cell (validation: the verdict on sample inputs and
+  // a list's choices)
+  const SAMPLES = ['5', 'abc', '', '12', '2.5', '=1', 'A', 'b', 'x, y'];
+  const cond = [], valid = [];
+  wb.sheets.forEach(sh => {
+    const ev = OX.Ops.condFormatEvaluator(wb, sh);
+    for (let r = 0; r < 14; r++) for (let c = 0; c < 8; c++) {
+      const x = ev ? ev(r, c) : null;
+      cond.push(enc(!x ? '' : [x.style ? canonJSON(x.style) : '', x.bar ? String(x.bar.pct) + ' ' + x.bar.color : '', x.scale || '', x.icon === undefined ? '' : String(x.icon)].join('/')));
+      const rule = OX.Ops.validationAt(sh, r, c);
+      valid.push(enc(!rule ? '' : SAMPLES.map(t => { const m = OX.Ops.validate(wb, sh, r, c, t); return m === null ? 'ok' : m; }).join(';') + (rule.type === 'list' ? '|' + OX.Ops.validationList(wb, sh, rule, r, c).join(';') : '')));
+    }
+  });
+  const ranges = rs => rs.map(x => x.ranges.map(g => [g.r1, g.c1, g.r2, g.c2].join(' ')).join(',')).join(';');
+  const book = wb.sheets.map(sh => sh.name + '[' + ranges(sh.condFormats) + '][' + ranges(sh.validations) + ']').join('/') + ':' + Array.from(wb.names.entries()).map(e => e[0] + '=' + OX.Formula.toString(e[1].ast)).sort().join(';');
+  out.push(cells.join(',') + '|' + wb.circular.join(';') + '|' + held.join(',') + '|' + merges + '|' + typed.join(',') + '|' + shown.join(',') + '|' + notes.join(',') + '|' + styles.join(',') + '|' + enc(book) + '|' + cond.join(',') + '|' + valid.join(','));
 });
 print(out.join('\n'));

@@ -140,6 +140,12 @@ T.suite('ops: conditional formatting & validation', function () {
   T.eq(OX.Ops.validate(wb, sh, 0, 3, '5'), null);
   T.ok(OX.Ops.validate(wb, sh, 0, 3, '5.5') !== null, 'whole invalid');
   T.ok(OX.Ops.validate(wb, sh, 0, 3, '11') !== null, 'range invalid');
+  // icon sets: the low icon is 0 and is kept (found by the Rust workbook differential)
+  sh.condFormats.length = 0;
+  sh.condFormats.push({ ranges: [R('A1:A3')], type: 'iconSet' });
+  wb.version++;
+  const ic = OX.Ops.condFormatEvaluator(wb, sh);
+  T.eq([ic(0, 0).icon, ic(1, 0).icon, ic(2, 0).icon], [0, 1, 2]);
 });
 
 T.suite('ops: find/replace', function () {

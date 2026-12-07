@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 use calc::Value;
 use model::book::{
-    parse_tsv, Axis, Book, Borders, Clear, ColorBy, Content, Direction, FindOptions, PasteMode, SortKey, Style,
+    parse_tsv, Axis, Book, Borders, Clear, ColorBy, Content, Direction, FindOptions, PasteMode, RangeRule, SortKey,
+    Style,
 };
 use serde_json::Value as Json;
 
@@ -47,6 +48,31 @@ fn toggle(set: &mut rustc_hash::FxHashSet<u32>, i: u32, on: bool) {
         set.insert(i);
     } else {
         set.remove(&i);
+    }
+}
+
+/// Applies a sheet-level step: sheets renamed, deleted and added back, moved; notes, borders, rules.
+fn apply_sheet(b: &mut Book, s: usize, st: &Json) {
+    match text(&st["op"]) {
+        "cf" => b.sheets[s].cond_formats.push(RangeRule::from_json(&st["rule"])),
+        "dv" => b.sheets[s].validations.push(RangeRule::from_json(&st["rule"])),
+        "rename" => {
+            let _ = b.rename_sheet(s, text(&st["name"]));
+        }
+        "resheet" => {
+            let name = b.sheets[s].name.clone();
+            if b.remove_sheet(s).is_ok() {
+                let _ = b.add_sheet(Some(&name), Some(s));
+            }
+        }
+        "movesheet" => b.move_sheet(s, 1 - s),
+        "note" => b.set_note(s, num(&st["r"]), num(&st["c"]), st["note"].as_str()),
+        "borders" => {
+            if let Some(p) = Borders::from_name(text(&st["preset"])) {
+                b.apply_borders(s, rect(st), p, st["color"].as_str(), st["line"].as_str());
+            }
+        }
+        _ => {}
     }
 }
 
@@ -161,22 +187,7 @@ fn apply(b: &mut Book, st: &Json) {
             let ts = usize::try_from(st["ts"].as_u64().unwrap_or(0)).unwrap_or(0);
             let _ = b.paste(ts, (q[0], q[1], q[2], q[3]), &clip, mode);
         }
-        "rename" => {
-            let _ = b.rename_sheet(s, text(&st["name"]));
-        }
-        "resheet" => {
-            let name = b.sheets[s].name.clone();
-            if b.remove_sheet(s).is_ok() {
-                let _ = b.add_sheet(Some(&name), Some(s));
-            }
-        }
-        "movesheet" => b.move_sheet(s, 1 - s),
-        "note" => b.set_note(s, num(&st["r"]), num(&st["c"]), st["note"].as_str()),
-        "borders" => {
-            if let Some(p) = Borders::from_name(text(&st["preset"])) {
-                b.apply_borders(s, rect(st), p, st["color"].as_str(), st["line"].as_str());
-            }
-        }
+        "rename" | "resheet" | "movesheet" | "note" | "borders" | "cf" | "dv" => apply_sheet(b, s, st),
         "copytext" | "pastetext" => {
             let at: Vec<u32> = st["at"].as_array().map_or(Vec::new(), |a| a.iter().map(num).collect());
             let (to, t) = if text(&st["op"]) == "copytext" {
@@ -190,6 +201,44 @@ fn apply(b: &mut Book, st: &Json) {
         "unmerge" => b.unmerge(s, rect(st)),
         _ => {}
     }
+}
+
+/// Conditional formatting and validation of each window cell (validation: the verdict on sample inputs and
+/// a list's choices).
+fn rules_dump(b: &Book) -> (Vec<String>, Vec<String>) {
+    const SAMPLES: [&str; 9] = ["5", "abc", "", "12", "2.5", "=1", "A", "b", "x, y"];
+    let (mut cond, mut valid) = (Vec::new(), Vec::new());
+    for si in 0..b.sheets.len() {
+        let ev = b.cond_eval(si);
+        for r in 0..14 {
+            for c in 0..8 {
+                let x = ev.at(r, c).map_or_else(String::new, |x| {
+                    [
+                        x.style.as_ref().map_or_else(String::new, Json::to_string),
+                        x.bar
+                            .as_ref()
+                            .map_or_else(String::new, |(p, col)| format!("{} {col}", numfmt::jsnum::js_string(*p))),
+                        x.scale.unwrap_or_default(),
+                        x.icon.map_or_else(String::new, |i| i.to_string()),
+                    ]
+                    .join("/")
+                });
+                cond.push(hex(x.as_bytes()));
+                let v = b.validation_at(si, r, c).map_or_else(String::new, |rule| {
+                    let verdicts: Vec<String> =
+                        SAMPLES.iter().map(|t| b.validate(si, r, c, t).unwrap_or_else(|| "ok".into())).collect();
+                    let list = if rule.rule["type"] == "list" {
+                        format!("|{}", b.validation_list(si, rule, r, c).join(";"))
+                    } else {
+                        String::new()
+                    };
+                    format!("{}{list}", verdicts.join(";"))
+                });
+                valid.push(hex(v.as_bytes()));
+            }
+        }
+    }
+    (cond, valid)
 }
 
 /// The window after a step: values | circular references | what the cells hold.
@@ -244,10 +293,21 @@ fn dump(b: &Book) -> String {
     }
     let mut names: Vec<String> = b.defined_names().map(|(k, d)| format!("{k}={}", d.ast)).collect();
     names.sort();
-    let sheet_names: Vec<&str> = b.sheets.iter().map(|s| s.name.as_str()).collect();
+    let ranges = |rs: &[RangeRule]| {
+        rs.iter()
+            .map(|x| x.ranges.iter().map(|g| format!("{} {} {} {}", g.0, g.1, g.2, g.3)).collect::<Vec<_>>().join(","))
+            .collect::<Vec<_>>()
+            .join(";")
+    };
+    let sheet_names: Vec<String> = b
+        .sheets
+        .iter()
+        .map(|s| format!("{}[{}][{}]", s.name, ranges(&s.cond_formats), ranges(&s.validations)))
+        .collect();
+    let (cond, valid) = rules_dump(b);
     let book = format!("{}:{}", sheet_names.join("/"), names.join(";"));
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         cells.join(","),
         b.circular.borrow().join(";"),
         held.join(","),
@@ -256,7 +316,9 @@ fn dump(b: &Book) -> String {
         shown.join(","),
         notes.join(","),
         styles.join(","),
-        hex(book.as_bytes())
+        hex(book.as_bytes()),
+        cond.join(","),
+        valid.join(",")
     )
 }
 

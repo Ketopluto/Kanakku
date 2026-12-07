@@ -25,8 +25,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value as Json;
 
 mod ops;
+mod rules;
 mod sheets;
 pub use ops::{parse_tsv, ColorBy, FindOptions, Hit, LookIn, SortKey};
+pub use rules::{CondEval, CondResult, RangeRule};
 pub use sheets::Borders;
 
 /// Rows in a sheet.
@@ -140,6 +142,10 @@ pub struct Sheet {
     pub hidden_cols: FxHashSet<u32>,
     /// Frozen rows and columns at the top left.
     pub freeze: (u32, u32),
+    /// Conditional formats, in priority order.
+    pub cond_formats: Vec<RangeRule>,
+    /// Data validations (the last one covering a cell applies).
+    pub validations: Vec<RangeRule>,
     /// Styles of whole rows (a cell without its own style takes its row's, then its column's).
     pub row_styles: BandStyles,
     /// Styles of whole columns.
@@ -196,6 +202,22 @@ impl Sheet {
             .filter_map(|&m| shift_rect(m, sh.axis, sh.at, sh.count))
             .filter(|m| m.0 != m.2 || m.1 != m.3)
             .collect();
+        let frozen = if sh.axis == Axis::Rows { &mut self.freeze.0 } else { &mut self.freeze.1 };
+        if i64::from(*frozen) > sh.at {
+            *frozen = u32::try_from(sh.at.max(i64::from(*frozen) + sh.count)).unwrap_or(0);
+        }
+        // conditional formats and validations follow their areas (a rule whose areas all go, goes)
+        let shift_rules = |list: &[RangeRule]| -> Vec<RangeRule> {
+            list.iter()
+                .filter_map(|x| {
+                    let ranges: Vec<Rect> =
+                        x.ranges.iter().filter_map(|&g| shift_rect(g, sh.axis, sh.at, sh.count)).collect();
+                    (!ranges.is_empty()).then(|| RangeRule { ranges, rule: x.rule.clone() })
+                })
+                .collect()
+        };
+        self.cond_formats = shift_rules(&self.cond_formats);
+        self.validations = shift_rules(&self.validations);
     }
 
     /// Number of stored cells.
