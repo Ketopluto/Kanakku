@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Differential-testing helper: replays edit steps (tests/differential/gen_book.py) in the Rust workbook and
 //! prints the window's values after each, in the canonical form of tests/differential/js_book.js.
-use calc::Value;
+use calc::{CellStyle, Value};
 use model::book::Book;
 
 fn hex(b: &[u8]) -> String {
@@ -41,6 +41,33 @@ fn main() {
                     b.define_name(st["n"].as_str().unwrap_or(""), st["f"].as_str().unwrap_or(""), st["scope"].as_str());
             }
             "delname" => b.delete_name(st["n"].as_str().unwrap_or(""), st["scope"].as_str()),
+            "multi" => {
+                for x in st["sets"].as_array().map_or(&[][..], Vec::as_slice) {
+                    let xs = usize::try_from(x["s"].as_u64().unwrap_or(0)).unwrap_or(0);
+                    let _ = b.set_input(xs, u(&x["r"]), u(&x["c"]), x["t"].as_str().unwrap_or(""));
+                }
+            }
+            "style" => {
+                let style = st["nf"].as_str().map(|nf| CellStyle { nf: Some(nf.to_string()), ..CellStyle::default() });
+                b.set_style(s, u(&st["r"]), u(&st["c"]), style);
+            }
+            "filter" => {
+                let r = u(&st["r"]);
+                if st["on"].as_bool().unwrap_or(false) {
+                    b.sheets[s].filtered_rows.insert(r);
+                } else {
+                    b.sheets[s].filtered_rows.remove(&r);
+                }
+            }
+            "merge" | "unmerge" => {
+                let q: Vec<u32> = st["rect"].as_array().map_or(Vec::new(), |a| a.iter().map(u).collect());
+                let rect = (q[0], q[1], q[2], q[3]);
+                if st["op"] == "merge" {
+                    b.merge(s, rect);
+                } else {
+                    b.unmerge(s, rect);
+                }
+            }
             "hide" => {
                 let r = u(&st["r"]);
                 if st["on"].as_bool().unwrap_or(false) {

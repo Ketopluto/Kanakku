@@ -19,6 +19,11 @@ steps.forEach((st, i) => {
   printErr(i + ' ' + JSON.stringify(st));
   try {
     if (st.op === 'set') wb.tx('t', () => wb.setInput(wb.sheets[st.s], st.r, st.c, st.t));
+    else if (st.op === 'multi') wb.tx('m', () => st.sets.forEach(x => wb.setInput(wb.sheets[x.s], x.r, x.c, x.t)));
+    else if (st.op === 'style') wb.tx('s', () => wb.setStyle(wb.sheets[st.s], st.r, st.c, st.nf === null ? null : { nf: st.nf }));
+    else if (st.op === 'filter') wb.tx('f', () => wb.setSetMember(wb.sheets[st.s].filterHidden, st.r, st.on));
+    else if (st.op === 'merge') OX.Ops.merge(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, 'merge');
+    else if (st.op === 'unmerge') OX.Ops.unmerge(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] });
     else if (st.op === 'name') wb.tx('n', () => wb.defineName(st.n, st.f, st.scope));
     else if (st.op === 'delname') wb.tx('d', () => wb.deleteName(st.n, st.scope));
     else if (st.op === 'hide') wb.tx('h', () => wb.setSetMember(wb.sheets[st.s].hiddenRows, st.r, st.on));

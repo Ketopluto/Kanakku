@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Random edit sequences for the workbook differential test (run_book.sh): typed constants, formulas over
-cells, ranges, other sheets, spills (A1#), names, volatile INDIRECT/OFFSET, SUBTOTAL over hidden rows.
+cells, ranges, other sheets, spills (A1#), names, volatile INDIRECT/OFFSET, SUBTOTAL over hidden and filtered
+rows; number formats set before typing ('@' keeps text, an implied format applies only without one), merges
+(they block spills), and several edits in one transaction.
 
 Even seeds build no circular references: a formula refers only to rows above it on its sheet (Sheet1 may
 also read Sheet2, never the reverse; names read Sheet2's first rows and only Sheet1 uses them), so every value
@@ -102,30 +104,49 @@ def expr(d=0):
     if k == 38:
         if ACYCLIC: return f"SUM({sheet2_cell()}:{col(rnd.randrange(COLS))}{rnd.randrange(ROWS) + 1})" if LIM["sheet2"] else cell()
         return f"SUM({col(rnd.randrange(COLS))}:{col(rnd.randrange(COLS))})"
-    return f"N({cell()})"
+    return f'CELL("format",{cell()})' if rnd.random() < .5 else f"N({cell()})"
+
+
+def cell_edit(s):
+    """A typed constant or formula for some cell of sheet s (None: nothing this time)."""
+    global ACYCLIC
+    if rnd.random() < .6:
+        return {"op": "set", "s": s, "r": rnd.randrange(ROWS), "c": rnd.randrange(COLS), "t": rnd.choice(CONSTS)}
+    r = rnd.randrange(ROWS)
+    if RARE_FREE and rnd.random() < .04:
+        ACYCLIC = False
+        out = {"op": "set", "s": s, "r": r, "c": rnd.randrange(COLS), "t": "=" + expr()}
+        ACYCLIC = True
+        return out
+    if ACYCLIC:
+        if r == 0:
+            return None
+        LIM.update(rows=r, sheet2=(s == 0), names=(s == 0))
+    out = {"op": "set", "s": s, "r": r, "c": rnd.randrange(COLS), "t": "=" + expr()}
+    LIM.update(rows=ROWS, sheet2=True, names=True)
+    return out
+
+
+def small_rect():
+    r, c = rnd.randrange(ROWS), rnd.randrange(COLS)
+    return [r, c, min(ROWS - 1, r + rnd.randint(0, 2)), min(COLS - 1, c + rnd.randint(0, 2))]
 
 
 steps = []
 for _ in range(N):
     k = rnd.random()
     s = 0 if rnd.random() < .8 else 1
-    if k < .55:
-        steps.append({"op": "set", "s": s, "r": rnd.randrange(ROWS), "c": rnd.randrange(COLS), "t": rnd.choice(CONSTS)})
-    elif k < .92:
-        r = rnd.randrange(ROWS)
-        free = RARE_FREE and rnd.random() < .04
-        if free:
-            ACYCLIC = False
-            steps.append({"op": "set", "s": s, "r": r, "c": rnd.randrange(COLS), "t": "=" + expr()})
-            ACYCLIC = True
-            continue
-        if ACYCLIC:
-            if r == 0:
-                continue
-            LIM.update(rows=r, sheet2=(s == 0), names=(s == 0))
-        steps.append({"op": "set", "s": s, "r": r, "c": rnd.randrange(COLS), "t": "=" + expr()})
-        LIM.update(rows=ROWS, sheet2=True, names=True)
-    elif k < .96:
+    if k < .80:
+        e = cell_edit(s)
+        if e: steps.append(e)
+    elif k < .86:
+        # several edits in one transaction (v0 recalculates them together)
+        sets = [e for e in (cell_edit(s) for _ in range(rnd.randint(2, 4))) if e]
+        if sets: steps.append({"op": "multi", "sets": sets})
+    elif k < .90:
+        steps.append({"op": "style", "s": s, "r": rnd.randrange(ROWS), "c": rnd.randrange(COLS),
+                      "nf": rnd.choice(["@", "0.00", "0%", "yyyy-mm-dd", "#,##0", None])})
+    elif k < .935:
         scope = rnd.choice([None, None, "Sheet1", "Sheet2"])
         name = "Local" if scope else rnd.choice(["Rate", "Local"])
         if ACYCLIC:
@@ -134,8 +155,14 @@ for _ in range(N):
         else:
             body = rnd.choice([absc(), "Sheet2!" + absc(), str(rnd.randint(1, 9)), f"SUM({rng()})", "Rate*2", rng()])
         steps.append({"op": "name", "n": name, "f": "=" + body, "scope": scope})
-    elif k < .975:
+    elif k < .95:
         steps.append({"op": "delname", "n": rnd.choice(["Rate", "Local"]), "scope": rnd.choice([None, "Sheet1"])})
-    else:
+    elif k < .965:
         steps.append({"op": "hide", "s": 0, "r": rnd.randrange(ROWS), "on": rnd.random() < .6})
+    elif k < .98:
+        steps.append({"op": "filter", "s": 0, "r": rnd.randrange(ROWS), "on": rnd.random() < .6})
+    elif k < .99:
+        steps.append({"op": "merge", "s": s, "rect": small_rect()})
+    else:
+        steps.append({"op": "unmerge", "s": s, "rect": small_rect()})
 print(json.dumps(steps))

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Workbook differential test: random edit sequences replayed in the v0 engine (JavaScriptCore) and the Rust
 # workbook (crates/model/src/book.rs); every value of a 2-sheet window and the circular-reference list must
-# match after every step (odd seeds, which build circular chains: except while either reports one).
+# match after every step; seeds that build circular chains allow the differences gen_book.py describes.
 # Usage: tests/differential/run_book.sh <steps> <seed>...
 set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; T="$ROOT/tests/differential"; D=$(mktemp -d)
@@ -32,15 +32,18 @@ def show(x):
     if x.startswith("N"):
         import struct; return repr(struct.unpack(">d", bytes.fromhex(x[1:]))[0])
     return x
-lenient = int(seed) % 2 == 1
-tolerated = 0
+mode = int(seed) % 4   # 0, 2: acyclic; 1: rare cycles; 3: cycles anywhere (gen_book.py)
+tolerated = extra = 0
 for i, (a, b) in enumerate(zip(js, rs)):
     if a == b: continue
     va, ca = a.split("|"); vb, cb = b.split("|")
-    if lenient and (ca or cb):
-        # inside circular chains the reading order decides values; and v0's SUM stops at the first error, so
-        # it can miss a self-reference later in the range that Rust (reading the whole range, like Excel's
-        # static check) reports (see gen_book.py)
+    if mode % 2 == 1 and va == vb and set(filter(None, ca.split(";"))) < set(cb.split(";")):
+        # v0's SUM stops at the first error in a range and can miss a self-reference that Rust (reading the
+        # whole range, like Excel's static check) reports; values agree (ADR-0011)
+        extra += 1
+        continue
+    if (mode == 1 and ca and cb) or (mode == 3 and (ca or cb)):
+        # inside circular chains the reading order decides which cell sees the unfinished 0
         tolerated += 1
         continue
     print(f"seed {seed}: first difference after step {i}: {json.dumps(steps[i])}")
@@ -50,7 +53,9 @@ for i, (a, b) in enumerate(zip(js, rs)):
     # the steps that built the differing cells
     sys.exit(1)
 if len(js) != len(rs): print(f"seed {seed}: {len(js)} vs {len(rs)} lines"); sys.exit(1)
-print(f"seed {seed}: {len(js) - tolerated} of {len(js)} steps identical" + (f"; {tolerated} differ while a circular reference stands (allowed)" if tolerated else ""))
+print(f"seed {seed}: {len(js) - tolerated - extra} of {len(js)} steps identical"
+      + (f"; {tolerated} differ while a circular reference stands (allowed)" if tolerated else "")
+      + (f"; {extra} where only Rust reports a self-reference v0's SUM skipped (allowed)" if extra else ""))
 PY
   if [ $FAIL = 1 ]; then echo "steps kept in $D/steps.json"; exit 1; fi
 done

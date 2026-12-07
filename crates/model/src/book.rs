@@ -306,6 +306,43 @@ impl Book {
         Ok(())
     }
 
+    /// Merges a rectangle (v0 `Ops.merge`, mode "merge"): merges overlapping it are replaced, and every cell
+    /// but the top-left loses its content (style and note stay). Recalculate afterwards.
+    pub fn merge(&mut self, sheet: usize, rect: Rect) {
+        let (r1, c1, r2, c2) = rect;
+        if r1 == r2 && c1 == c2 {
+            return;
+        }
+        let mut keys: Vec<u64> = self.sheets[sheet]
+            .cells
+            .keys()
+            .copied()
+            .filter(|&k| {
+                let (r, c) = rc(k);
+                (r1..=r2).contains(&r) && (c1..=c2).contains(&c) && (r, c) != (r1, c1)
+            })
+            .collect();
+        keys.sort_unstable();
+        for k in keys {
+            let (r, c) = rc(k);
+            if let Some(mut cell) = self.sheets[sheet].cell(r, c).cloned() {
+                if cell.has_content() {
+                    cell.content = Content::Empty;
+                    cell.quoted = false;
+                    self.put(sheet, r, c, Some(cell));
+                }
+            }
+        }
+        let merges = &mut self.sheets[sheet].merges;
+        merges.retain(|m| !overlaps(*m, rect));
+        merges.push(rect);
+    }
+
+    /// Removes the merges overlapping a rectangle (v0 `Ops.unmerge`).
+    pub fn unmerge(&mut self, sheet: usize, rect: Rect) {
+        self.sheets[sheet].merges.retain(|m| !overlaps(*m, rect));
+    }
+
     /// Sets the style facts of a cell, keeping its content.
     pub fn set_style(&mut self, sheet: usize, r: u32, c: u32, style: Option<CellStyle>) {
         let mut cell = self.sheets[sheet].cell(r, c).cloned().unwrap_or(Cell {
@@ -769,6 +806,10 @@ fn this_year() -> i32 {
     i32::try_from(year).unwrap_or(2026)
 }
 
+fn overlaps(a: Rect, b: Rect) -> bool {
+    a.0 <= b.2 && a.2 >= b.0 && a.1 <= b.3 && a.3 >= b.1
+}
+
 fn dim(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
@@ -977,5 +1018,64 @@ mod tests {
         assert_eq!(num(&b, 0, "A2"), Value::text("007"));
         assert_eq!(num(&b, 0, "A3"), Value::Bool(true));
         assert!(b.set_input(0, 5, 0, "=SUM(").is_err());
+    }
+
+    #[test]
+    fn reports_a_self_reference_after_an_error() {
+        // v0's SUM stops at D1's error and never reads F10; Rust reads the range and reports the cycle
+        // (Excel's check is static). The value agrees (ADR-0011).
+        let mut b = Book::new(1);
+        set(&mut b, 0, "D1", "#N/A");
+        set(&mut b, 0, "F10", "=SUM(D:H)");
+        b.recalc();
+        assert_eq!(num(&b, 0, "F10"), Value::Err(ErrCode::NA));
+        assert_eq!(*b.circular.borrow(), vec!["Sheet1!F10".to_string()]);
+    }
+
+    #[test]
+    fn merges_block_spills_and_lose_content() {
+        let mut b = Book::new(1);
+        set(&mut b, 0, "B2", "x");
+        set(&mut b, 0, "A1", "=SEQUENCE(3)");
+        b.merge(0, (1, 1, 2, 1));
+        b.recalc();
+        assert_eq!(num(&b, 0, "A1"), Value::Num(1.0));
+        assert_eq!(num(&b, 0, "B2"), Value::text("x"), "the top-left keeps its value");
+        set(&mut b, 0, "B3", "y");
+        b.merge(0, (0, 0, 1, 0));
+        b.recalc();
+        assert_eq!(num(&b, 0, "A1"), Value::Err(ErrCode::Spill));
+        b.unmerge(0, (0, 0, 0, 0));
+        b.recalc();
+        assert_eq!(num(&b, 0, "A2"), Value::Num(2.0));
+    }
+
+    #[test]
+    fn formats_decide_typed_input() {
+        let mut b = Book::new(1);
+        b.set_style(0, 0, 0, Some(CellStyle { nf: Some("@".into()), ..CellStyle::default() }));
+        set(&mut b, 0, "A1", "12");
+        assert_eq!(num(&b, 0, "A1"), Value::text("12"));
+        b.set_style(0, 1, 0, Some(CellStyle { nf: Some("0.00".into()), ..CellStyle::default() }));
+        set(&mut b, 0, "A2", "5%");
+        let nf = |b: &Book, r| b.sheets[0].cell(r, 0).and_then(|c| c.style.as_ref()).and_then(|s| s.nf.clone());
+        assert_eq!(nf(&b, 1).as_deref(), Some("0.00"), "an implied format applies only without one");
+        set(&mut b, 0, "A3", "5%");
+        assert_eq!(nf(&b, 2).as_deref(), Some("0%"));
+    }
+
+    #[test]
+    fn subtotal_tells_filtered_from_hidden_rows() {
+        let mut b = Book::new(1);
+        for (r, v) in ["1", "2", "4"].iter().enumerate() {
+            b.set_input(0, u32::try_from(r).expect("row"), 0, v).expect("input");
+        }
+        set(&mut b, 0, "B1", "=SUBTOTAL(9,A1:A3)");
+        set(&mut b, 0, "B2", "=SUBTOTAL(109,A1:A3)");
+        b.sheets[0].hidden_rows.insert(1);
+        b.sheets[0].filtered_rows.insert(2);
+        b.recalc();
+        assert_eq!(num(&b, 0, "B1"), Value::Num(3.0), "9 skips filtered rows only");
+        assert_eq!(num(&b, 0, "B2"), Value::Num(1.0), "109 skips hidden rows too");
     }
 }
