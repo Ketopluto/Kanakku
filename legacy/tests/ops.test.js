@@ -200,7 +200,41 @@ T.suite('ops: rules follow inserted and deleted cells, and cut cells', function 
   // a cut cell takes the references of rule formulas with it
   const clip = OX.Ops.copy(wb, s1, R('E1'), true);
   OX.Ops.paste(wb, s1, R('G5'), clip);
-  T.eq(s1.condFormats[2].f1, '=G5=1');
+  // ...and its rule moves with it; what stays behind (E2) keeps reading its own cell
+  T.eq([areas(s1.condFormats[2]), s1.condFormats[2].f1, areas(s1.condFormats[3]), s1.condFormats[3].f1], ['E2', '=E2=1', 'G5', '=G5=1']);
+  wb.undo();
+  T.eq([s1.condFormats.length, areas(s1.condFormats[2]), s1.condFormats[2].f1], [3, 'E1:E2', '=E1=1']);
+});
+
+T.suite('ops: copied cells take their conditional formats and validations', function () {
+  const wb = T.wb({ B1: 'a', B2: 'b', B3: 'c' });
+  const sh = wb.sheets[0];
+  const areas = function (x) { return x.ranges.map(function (g) { return OX.rangeAddr(g.r1, g.c1, g.r2, g.c2); }).join(' '); };
+  wb.tx('rules', function () {
+    wb.setProp(sh, 'condFormats', [{ ranges: [R('A1:A3')], type: 'expression', f1: '=A1>2', style: { b: true } }]);
+    wb.setProp(sh, 'validations', [{ ranges: [R('A1:A3')], type: 'list', f1: '=B1:B1' }]);
+  });
+  // a relative list source reads from each cell's own row
+  const dv = sh.validations[0];
+  T.eq([OX.Ops.validationList(wb, sh, dv, 0, 0), OX.Ops.validationList(wb, sh, dv, 2, 0)], [['a'], ['c']]);
+  T.eq([OX.Ops.validate(wb, sh, 2, 0, 'c'), typeof OX.Ops.validate(wb, sh, 2, 0, 'a')], [null, 'string']);
+  // copy A2:A3 to D6: the rules come along, their formulas shifted as copied formulas are
+  OX.Ops.paste(wb, sh, R('D6'), OX.Ops.copy(wb, sh, R('A2:A3')));
+  T.eq([areas(sh.condFormats[1]), sh.condFormats[1].f1, areas(sh.validations[1]), sh.validations[1].f1], ['D6:D7', '=D6>2', 'D6:D7', '=E6:E6']);
+  // tiled: one rule over every copy
+  OX.Ops.paste(wb, sh, R('F1:F4'), OX.Ops.copy(wb, sh, R('A1:A2')));
+  T.eq(areas(sh.condFormats[2]), 'F1:F2 F3:F4');
+  wb.undo();
+  // Paste Formats takes the conditional format only, replacing the one in the target
+  OX.Ops.paste(wb, sh, R('D6'), OX.Ops.copy(wb, sh, R('A1')), 'formats');
+  T.eq([sh.condFormats.length, areas(sh.condFormats[1]), sh.condFormats[1].f1, areas(sh.condFormats[2]), sh.condFormats[2].f1, sh.validations.length],
+    [3, 'D7', '=D7>2', 'D6', '=D6>2', 2]);
+  // Paste Values leaves rules alone
+  OX.Ops.paste(wb, sh, R('H1'), OX.Ops.copy(wb, sh, R('A1')), 'values');
+  T.eq([sh.condFormats.length, sh.validations.length], [3, 2]);
+  // undo takes the rules back
+  wb.undo(); wb.undo(); wb.undo();
+  T.eq([sh.condFormats.length, sh.validations.length], [1, 1]);
 });
 
 T.suite('ops: a rule over several areas reads relative to its first area', function () {

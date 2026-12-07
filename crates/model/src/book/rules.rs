@@ -35,7 +35,70 @@ pub struct RangeRule {
     pub rule: Json,
 }
 
+/// `g` with `e` taken out: up to four rectangles, above, below, left and right (v0 `minusRect`).
+pub(crate) fn minus_rect(g: Rect, e: Rect) -> Vec<Rect> {
+    if g.2 < e.0 || g.0 > e.2 || g.3 < e.1 || g.1 > e.3 {
+        return vec![g];
+    }
+    let mut out = Vec::new();
+    if g.0 < e.0 {
+        out.push((g.0, g.1, e.0 - 1, g.3));
+    }
+    if g.2 > e.2 {
+        out.push((e.2 + 1, g.1, g.2, g.3));
+    }
+    let (r1, r2) = (g.0.max(e.0), g.2.min(e.2));
+    if g.1 < e.1 {
+        out.push((r1, g.1, r2, e.1 - 1));
+    }
+    if g.3 > e.3 {
+        out.push((r1, e.3 + 1, r2, g.3));
+    }
+    out
+}
+
+/// The rules with the cells of `rect` taken out (rules left with none go); a rule whose first area moves is
+/// rewritten to read the same cells (v0 `rulesWithout`). `None` when nothing changes.
+pub(crate) fn rules_without(list: &[RangeRule], rect: Rect, validation: bool) -> Option<Vec<RangeRule>> {
+    let mut changed = false;
+    let mut out = Vec::new();
+    for x in list {
+        let mut ranges = Vec::new();
+        let mut cut = false;
+        for &g in &x.ranges {
+            let p = minus_rect(g, rect);
+            if p.len() != 1 || p[0] != g {
+                cut = true;
+            }
+            ranges.extend(p);
+        }
+        if !cut {
+            out.push(x.clone());
+            continue;
+        }
+        changed = true;
+        let (Some(&first), Some(&old)) = (ranges.first(), x.ranges.first()) else { continue };
+        let mut y = x.clone();
+        y.translate(validation, i64::from(first.0) - i64::from(old.0), i64::from(first.1) - i64::from(old.1));
+        y.ranges = ranges;
+        out.push(y);
+    }
+    changed.then_some(out)
+}
+
 impl RangeRule {
+    /// Moves the relative references of the rule's formulas by (dr, dc) (v0 `translateRule`).
+    pub(crate) fn translate(&mut self, validation: bool, dr: i64, dc: i64) {
+        if dr == 0 && dc == 0 {
+            return;
+        }
+        self.adjust_formulas(validation, &|a| {
+            let t = a.translate(dr, dc);
+            let changed = t.to_string() != a.to_string();
+            (t, changed)
+        });
+    }
+
     /// From v0's rule object (`ranges: [{r1, c1, r2, c2}]`).
     #[must_use]
     pub fn from_json(v: &Json) -> Self {
@@ -299,6 +362,11 @@ impl Book {
         }
         let text = src.strip_prefix('=').unwrap_or(src);
         let Ok(ast) = formula::parse(&format!("={text}")) else { return Vec::new() };
+        // relative references read from the cell (the formula is written for the rule's first cell)
+        let ast = match rule.ranges.first() {
+            Some(g) => ast.translate(i64::from(r) - i64::from(g.0), i64::from(c) - i64::from(g.1)),
+            None => ast,
+        };
         let ctx = Ctx::new(self, sheet, r, c);
         let cells = match ctx.finalize(ctx.eval(&ast)) {
             Value::Arr(m) => m.cells.clone(),
@@ -382,7 +450,12 @@ impl Book {
                 return Some(n);
             }
             let text = s.strip_prefix('=').unwrap_or(&s);
-            match calc::evaluate(self, &format!("={text}"), sheet, r, c) {
+            let ast = formula::parse(&format!("={text}")).ok()?;
+            let ast = match rule.ranges.first() {
+                Some(g) => ast.translate(i64::from(r) - i64::from(g.0), i64::from(c) - i64::from(g.1)),
+                None => ast,
+            };
+            match self.evaluate_ast(&ast, sheet, r, c) {
                 Value::Num(n) => Some(n),
                 _ => None,
             }
@@ -749,7 +822,43 @@ mod tests {
         assert_eq!(b.sheets[0].cond_formats[1].ranges, vec![(0, 0, 0, 0)]);
         let clip = b.copy(0, (0, 4, 0, 4), true);
         b.paste(0, (4, 6, 4, 6), &clip, PasteMode::All).expect("paste");
-        assert_eq!(b.sheets[0].cond_formats[2].rule["f1"], json!("=G5=1"));
+        // the cut cell's rule moves with it (reading the moved cell); what stays behind keeps reading its own
+        let cf = &b.sheets[0].cond_formats;
+        assert_eq!((cf[2].ranges.clone(), cf[2].rule["f1"].clone()), (vec![(1, 4, 1, 4)], json!("=E2=1")));
+        assert_eq!((cf[3].ranges.clone(), cf[3].rule["f1"].clone()), (vec![(4, 6, 4, 6)], json!("=G5=1")));
+    }
+
+    #[test]
+    fn copied_cells_take_their_rules_and_lists_read_relative_to_the_cell() {
+        use crate::book::PasteMode;
+        let mut b = Book::new(1);
+        let one = |r1, c1, r2, c2| json!([{ "r1": r1, "c1": c1, "r2": r2, "c2": c2 }]);
+        for (r, t) in [(0, "a"), (1, "b"), (2, "c")] {
+            b.set_input(0, r, 1, t).expect("set");
+        }
+        b.sheets[0].cond_formats =
+            vec![RangeRule::from_json(&json!({ "type": "expression", "f1": "=A1>2", "ranges": one(0, 0, 2, 0) }))];
+        b.sheets[0].validations =
+            vec![RangeRule::from_json(&json!({ "type": "list", "f1": "=B1:B1", "ranges": one(0, 0, 2, 0) }))];
+        // the list's relative source reads from each cell's row
+        let rule = b.sheets[0].validations[0].clone();
+        assert_eq!(
+            (b.validation_list(0, &rule, 0, 0), b.validation_list(0, &rule, 2, 0)),
+            (vec!["a".to_string()], vec!["c".to_string()])
+        );
+        let clip = b.copy(0, (1, 0, 2, 0), false);
+        b.paste(0, (5, 3, 5, 3), &clip, PasteMode::All).expect("paste");
+        let (cf, dv) = (&b.sheets[0].cond_formats, &b.sheets[0].validations);
+        assert_eq!((cf[1].ranges.clone(), cf[1].rule["f1"].clone()), (vec![(5, 3, 6, 3)], json!("=D6>2")));
+        assert_eq!((dv[1].ranges.clone(), dv[1].rule["f1"].clone()), (vec![(5, 3, 6, 3)], json!("=E6:E6")));
+        // pasting formats only takes the conditional format, and replaces the one there
+        let clip = b.copy(0, (0, 0, 0, 0), false);
+        b.paste(0, (5, 3, 5, 3), &clip, PasteMode::Formats).expect("paste");
+        let cf = &b.sheets[0].cond_formats;
+        assert_eq!(cf.len(), 3);
+        assert_eq!((cf[1].ranges.clone(), cf[1].rule["f1"].clone()), (vec![(6, 3, 6, 3)], json!("=D7>2")));
+        assert_eq!((cf[2].ranges.clone(), cf[2].rule["f1"].clone()), (vec![(5, 3, 5, 3)], json!("=D6>2")));
+        assert_eq!(b.sheets[0].validations.len(), 2);
     }
 
     #[test]

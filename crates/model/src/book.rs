@@ -1036,7 +1036,29 @@ impl Book {
             .filter(|m| m.0 >= r1 && m.2 <= r2 && m.1 >= c1 && m.3 <= c2)
             .map(|m| (m.0 - r1, m.1 - c1, m.2 - r1, m.3 - c1))
             .collect();
-        Clip { sheet, rect, rows, merges, cut }
+        // conditional formats and validations over the copied cells: the parts inside, relative to its top-left
+        let mut rules = Vec::new();
+        for (list, validation) in [(&sh.cond_formats, false), (&sh.validations, true)] {
+            for x in list {
+                let pieces: Vec<Rect> = x
+                    .ranges
+                    .iter()
+                    .filter_map(|g| {
+                        let (a, b, c, d) = (g.0.max(r1), g.1.max(c1), g.2.min(r2), g.3.min(c2));
+                        (a <= c && b <= d).then(|| (a - r1, b - c1, c - r1, d - c1))
+                    })
+                    .collect();
+                if let (false, Some(first)) = (pieces.is_empty(), x.ranges.first()) {
+                    rules.push(ClipRule {
+                        validation,
+                        anchor: (first.0, first.1),
+                        pieces,
+                        rule: RangeRule { ranges: Vec::new(), rule: x.rule.clone() },
+                    });
+                }
+            }
+        }
+        Clip { sheet, rect, rows, merges, cut, rules }
     }
 
     /// Pastes a clip at `target`'s top-left (v0 `Ops.paste`); a target a whole multiple of the clip's size
@@ -1110,6 +1132,9 @@ impl Book {
                 }
             }
         }
+        if mode != PasteMode::Transpose {
+            self.paste_rules(sheet, clip, mode, (r0, c0), (bh, bw), (ny, nx));
+        }
         if clip.cut && clip.sheet < self.sheets.len() {
             let from = self.sheets[clip.sheet].name.clone();
             let to = (sheet != clip.sheet).then(|| self.sheets[sheet].name.clone());
@@ -1142,6 +1167,69 @@ impl Book {
             self.adjust_rules(&|host, a| adjust::for_move(a, host, &mv));
         }
         Ok((r0, c0, r0 + bh * ny - 1, c0 + bw * nx - 1))
+    }
+
+    /// Paste's rules (v0 `pasteRules`): the target area loses its own, then gets the copied ones (conditional
+    /// formats with All and Formats, validations with All); a cut takes them from the source.
+    fn paste_rules(
+        &mut self,
+        sheet: usize,
+        clip: &Clip,
+        mode: PasteMode,
+        at: (u32, u32),
+        block: (u32, u32),
+        tiles: (u32, u32),
+    ) {
+        fn pick(s: &mut Sheet, validation: bool) -> &mut Vec<RangeRule> {
+            if validation {
+                &mut s.validations
+            } else {
+                &mut s.cond_formats
+            }
+        }
+        if !matches!(mode, PasteMode::All | PasteMode::Formats) {
+            return;
+        }
+        let ((r0, c0), (bh, bw), (ny, nx)) = (at, block, tiles);
+        let area = (r0, c0, r0 + bh * ny - 1, c0 + bw * nx - 1);
+        for validation in [false, true] {
+            if validation && mode != PasteMode::All {
+                continue;
+            }
+            if clip.cut && clip.sheet < self.sheets.len() {
+                if let Some(l) =
+                    rules::rules_without(pick(&mut self.sheets[clip.sheet], validation), clip.rect, validation)
+                {
+                    *pick(&mut self.sheets[clip.sheet], validation) = l;
+                }
+            }
+            let mut list = rules::rules_without(pick(&mut self.sheets[sheet], validation), area, validation)
+                .unwrap_or_else(|| pick(&mut self.sheets[sheet], validation).clone());
+            let (dr, dc) = (i64::from(r0) - i64::from(clip.rect.0), i64::from(c0) - i64::from(clip.rect.1));
+            for x in clip.rules.iter().filter(|x| x.validation == validation) {
+                let mut ranges = Vec::new();
+                for ty in 0..ny {
+                    for tx in 0..nx {
+                        for p in &x.pieces {
+                            let (br, bc) = (r0 + ty * bh, c0 + tx * bw);
+                            ranges.push((br + p.0, bc + p.1, br + p.2, bc + p.3));
+                        }
+                    }
+                }
+                let n = ranges[0];
+                let mut y = x.rule.clone();
+                // a copy shifts relative references as a copied formula does; a move keeps them
+                let (mr, mc) = if clip.cut { (dr, dc) } else { (0, 0) };
+                y.translate(
+                    validation,
+                    i64::from(n.0) - i64::from(x.anchor.0) - mr,
+                    i64::from(n.1) - i64::from(x.anchor.1) - mc,
+                );
+                y.ranges = ranges;
+                list.push(y);
+            }
+            *pick(&mut self.sheets[sheet], validation) = list;
+        }
     }
 
     /// One pasted cell (v0 `pasteCell`).
@@ -1705,6 +1793,21 @@ pub struct Clip {
     pub merges: Vec<Rect>,
     /// Cut (pasting moves it).
     pub cut: bool,
+    /// The conditional formats and validations over it.
+    pub rules: Vec<ClipRule>,
+}
+
+/// A conditional format or validation over (part of) a copied block.
+#[derive(Debug, Clone)]
+pub struct ClipRule {
+    /// A validation (else a conditional format).
+    pub validation: bool,
+    /// The rule's first cell (its formulas are written for it).
+    pub anchor: (u32, u32),
+    /// Its areas inside the block, relative to the block's top-left.
+    pub pieces: Vec<Rect>,
+    /// The rule (no areas).
+    pub rule: RangeRule,
 }
 
 /// One copied cell.

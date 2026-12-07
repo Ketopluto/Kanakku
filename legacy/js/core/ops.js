@@ -147,8 +147,81 @@
       .map(function (m) { return { r1: m.r1 - rect.r1, c1: m.c1 - rect.c1, r2: m.r2 - rect.r1, c2: m.c2 - rect.c1 }; });
     const colW = [], rowH = [];
     for (let c = rect.c1; c <= rect.c2; c++) colW.push(sheet.colWidths.get(c));
-    return { sheetId: sheet.id, rect: Object.assign({}, rect), rows: rows, merges: merges, cut: !!cut, colW: colW, rowH: rowH, wbRef: wb };
+    // conditional formats and validations over the copied cells: the parts inside it, relative to its top-left
+    const rules = [];
+    [['condFormats', false], ['validations', true]].forEach(function (kv) {
+      (sheet[kv[0]] || []).forEach(function (x) {
+        const pieces = [];
+        x.ranges.forEach(function (g) {
+          const r1 = Math.max(g.r1, rect.r1), r2 = Math.min(g.r2, rect.r2), c1 = Math.max(g.c1, rect.c1), c2 = Math.min(g.c2, rect.c2);
+          if (r1 <= r2 && c1 <= c2) pieces.push({ r1: r1 - rect.r1, c1: c1 - rect.c1, r2: r2 - rect.r1, c2: c2 - rect.c1 });
+        });
+        if (!pieces.length) return;
+        const rest = OX.deepClone(x); delete rest.ranges;
+        rules.push({ validation: kv[1], anchor: { r: x.ranges[0].r1, c: x.ranges[0].c1 }, pieces: pieces, rule: rest });
+      });
+    });
+    return { sheetId: sheet.id, rect: Object.assign({}, rect), rows: rows, merges: merges, cut: !!cut, colW: colW, rowH: rowH, rules: rules, wbRef: wb };
   };
+
+  // ---------- rules travelling with pasted cells ----------
+  /** g with e taken out: up to four rectangles (above, below, left, right). */
+  function minusRect(g, e) {
+    if (g.r2 < e.r1 || g.r1 > e.r2 || g.c2 < e.c1 || g.c1 > e.c2) return [g];
+    const out = [];
+    if (g.r1 < e.r1) out.push({ r1: g.r1, c1: g.c1, r2: e.r1 - 1, c2: g.c2 });
+    if (g.r2 > e.r2) out.push({ r1: e.r2 + 1, c1: g.c1, r2: g.r2, c2: g.c2 });
+    const r1 = Math.max(g.r1, e.r1), r2 = Math.min(g.r2, e.r2);
+    if (g.c1 < e.c1) out.push({ r1: r1, c1: g.c1, r2: r2, c2: e.c1 - 1 });
+    if (g.c2 > e.c2) out.push({ r1: r1, c1: e.c2 + 1, r2: r2, c2: g.c2 });
+    return out;
+  }
+  /** A rule's formulas with relative references moved by (dr, dc). */
+  function translateRule(rule, isValidation, dr, dc) {
+    if (!dr && !dc) return rule;
+    return F.adjustRule(rule, isValidation, function (ast) { const t = F.translate(ast, dr, dc); return { ast: t, changed: F.toString(t) !== F.toString(ast) }; });
+  }
+  /** The rules with the cells of rect taken out (rules left with none go); a rule whose first area moves is
+   * rewritten to read the same cells (formulas read relative to the first area's top-left). */
+  function rulesWithout(list, rect, isValidation) {
+    let changed = false;
+    const out = [];
+    list.forEach(function (x) {
+      const ranges = [];
+      let cut = false;
+      x.ranges.forEach(function (g) { const p = minusRect(g, rect); if (p.length !== 1 || p[0] !== g) cut = true; p.forEach(function (q) { ranges.push(q); }); });
+      if (!cut) { out.push(x); return; }
+      changed = true;
+      if (!ranges.length) return;
+      const y = translateRule(x, isValidation, ranges[0].r1 - x.ranges[0].r1, ranges[0].c1 - x.ranges[0].c1);
+      out.push(Object.assign({}, y, { ranges: ranges }));
+    });
+    return changed ? out : list;
+  }
+  /** Paste's rules: the target area loses its own, then gets the copied ones (conditional formats with All and
+   * Formats, validations with All); a cut takes them from the source. */
+  function pasteRules(wb, sheet, srcSheet, clip, mode, R, C, bh, bw, ny, nx) {
+    if (!clip.rules || (mode !== 'all' && mode !== 'formats')) return;
+    const area = { r1: R, c1: C, r2: R + bh * ny - 1, c2: C + bw * nx - 1 };
+    [['condFormats', false], ['validations', true]].forEach(function (kv) {
+      const prop = kv[0], isV = kv[1];
+      if (isV && mode !== 'all') return;
+      if (clip.cut && srcSheet) { const l = rulesWithout(srcSheet[prop], clip.rect, isV); if (l !== srcSheet[prop]) wb.setProp(srcSheet, prop, l); }
+      const mine = clip.rules.filter(function (x) { return x.validation === isV; });
+      let list = rulesWithout(sheet[prop], area, isV);
+      mine.forEach(function (x) {
+        const ranges = [];
+        for (let ty = 0; ty < ny; ty++) for (let tx = 0; tx < nx; tx++) {
+          x.pieces.forEach(function (p) { ranges.push({ r1: R + ty * bh + p.r1, c1: C + tx * bw + p.c1, r2: R + ty * bh + p.r2, c2: C + tx * bw + p.c2 }); });
+        }
+        // a copy shifts relative references as a copied formula does; a move keeps them (the cut fixes the rest)
+        const n = ranges[0], dr = R - clip.rect.r1, dc = C - clip.rect.c1;
+        const y = translateRule(x.rule, isV, n.r1 - x.anchor.r - (clip.cut ? dr : 0), n.c1 - x.anchor.c - (clip.cut ? dc : 0));
+        list = list.concat([Object.assign({ ranges: ranges }, OX.deepClone(y))]);
+      });
+      if (list !== sheet[prop]) wb.setProp(sheet, prop, list);
+    });
+  }
 
   /** Plain-text (TSV) representation of the displayed values of a rect. */
   Ops.toTSV = function (wb, sheet, rect) {
@@ -230,6 +303,7 @@
           if (clip.merges.length || merges.length !== sheet.merges.length) wb.setProp(sheet, 'merges', merges);
         }
       }
+      if (mode !== 'transpose') pasteRules(wb, sheet, srcSheet, clip, mode, R, C, bh, bw, ny, nx);
       if (clip.cut && srcSheet) {
         const dr = R - clip.rect.r1, dc = C - clip.rect.c1;
         const spec = { sheet: srcSheet.name, r1: clip.rect.r1, c1: clip.rect.c1, r2: clip.rect.r2, c2: clip.rect.c2, dr: dr, dc: dc, toSheet: sheet !== srcSheet ? sheet.name : null };
@@ -1195,7 +1269,11 @@
       return src.replace(/^"|"$/g, '').split(',').map(function (s) { return s.trim(); });
     }
     try {
-      const v = wb.evaluateFormula('=' + src.replace(/^=/, ''), sheet, r, c);
+      // relative references read from the cell, as in Excel (the formula is written for the rule's first cell)
+      const g = rule.ranges && rule.ranges[0];
+      let ast = F.parse('=' + src.replace(/^=/, ''));
+      if (g) ast = F.translate(ast, r - g.r1, c - g.c1);
+      const v = wb.evaluateFormula(ast, sheet, r, c);
       const m = Array.isArray(v) ? v : [[v]];
       const out = [];
       m.forEach(function (row) { row.forEach(function (x) { if (x !== null && x !== '' && !(x instanceof OX.FormulaError)) out.push(OX.NumFmt.format(x, null).text); }); });
@@ -1234,7 +1312,13 @@
       if (f === undefined || f === null || f === '') return null;
       const pp = OX.NumFmt.parseInput(String(f));
       if (typeof pp.value === 'number') return pp.value;
-      try { const v = wb.evaluateFormula('=' + String(f).replace(/^=/, ''), sheet, r, c); return typeof v === 'number' ? v : null; } catch (e) { return null; }
+      try {
+        const g = rule.ranges && rule.ranges[0];
+        let ast = F.parse('=' + String(f).replace(/^=/, ''));
+        if (g) ast = F.translate(ast, r - g.r1, c - g.c1);
+        const v = wb.evaluateFormula(ast, sheet, r, c);
+        return typeof v === 'number' ? v : null;
+      } catch (e) { return null; }
     };
     const a = num(rule.f1), b = num(rule.f2);
     let ok = true;
