@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Workbook commands over ranges of a normal sheet: sort, remove duplicates, text to columns, find and
 //! replace (v0 `Ops.sort`, `Ops.removeDuplicates`, `Ops.textToColumns`, `Ops.findAll`, `Ops.replaceAll`),
-//! and the texts they read: a cell as typed (`getInput`) and as shown (`displayText`).
+//! the texts they read (a cell as typed, `getInput`, and as shown, `displayText`), clipboard text (TSV and
+//! HTML out, TSV in) and the current region.
 use std::cmp::Ordering;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use calc::Value;
@@ -14,7 +16,7 @@ use regex::Regex;
 use rustc_hash::FxHashSet;
 use serde_json::Value as Json;
 
-use super::{rc, Book, Cell, Content, Rect};
+use super::{rc, Book, Cell, Content, Rect, MAX_COLS, MAX_ROWS};
 use formula::parse::num_to_string;
 
 /// One sort key.
@@ -136,7 +138,176 @@ fn dedup_key(v: &Value, out: &mut String) {
     out.push('\0');
 }
 
+/// Rows of cells from clipboard text (v0 `Ops.parseTSV`): tabs between cells, line breaks between rows, a
+/// cell starting with `"` quoted (`""` inside for a quote, tabs and line breaks kept).
+#[must_use]
+pub fn parse_tsv(text: &str) -> Vec<Vec<String>> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text = text.strip_suffix('\n').unwrap_or(&text);
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let (mut cur, mut in_q, mut cell_start) = (String::new(), false, true);
+    let mut it = text.chars().peekable();
+    while let Some(ch) = it.next() {
+        if in_q {
+            if ch == '"' {
+                if it.peek() == Some(&'"') {
+                    cur.push('"');
+                    it.next();
+                } else {
+                    in_q = false;
+                }
+            } else {
+                cur.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '"' if cell_start => {
+                in_q = true;
+                cell_start = false;
+            }
+            '\t' => {
+                row.push(std::mem::take(&mut cur));
+                cell_start = true;
+            }
+            '\n' => {
+                row.push(std::mem::take(&mut cur));
+                rows.push(std::mem::take(&mut row));
+                cell_start = true;
+            }
+            _ => {
+                cur.push(ch);
+                cell_start = false;
+            }
+        }
+    }
+    row.push(cur);
+    rows.push(row);
+    rows
+}
+
 impl Book {
+    /// The shown text of a rectangle as TSV (v0 `Ops.toTSV`): hidden rows left out of a several-row area,
+    /// cells with tabs, line breaks or quotes quoted, rows ended by CRLF.
+    #[must_use]
+    pub fn to_tsv(&self, sheet: usize, rect: Rect) -> String {
+        let sh = &self.sheets[sheet];
+        let mut lines = Vec::new();
+        for r in rect.0..=rect.2 {
+            if (sh.hidden_rows.contains(&r) || sh.filtered_rows.contains(&r)) && rect.2 > rect.0 {
+                continue;
+            }
+            let cells: Vec<String> = (rect.1..=rect.3)
+                .map(|c| {
+                    let t = self.display_text(sheet, r, c);
+                    if t.contains(['\t', '\n', '"']) {
+                        format!("\"{}\"", t.replace('"', "\"\""))
+                    } else {
+                        t
+                    }
+                })
+                .collect();
+            lines.push(cells.join("\t"));
+        }
+        lines.join("\r\n")
+    }
+
+    /// The shown text of a rectangle as an HTML table with bold, italic, colour and fill (v0 `Ops.toHTML`).
+    #[must_use]
+    pub fn to_html(&self, sheet: usize, rect: Rect) -> String {
+        let mut h = String::from("<table>");
+        for r in rect.0..=rect.2 {
+            h.push_str("<tr>");
+            for c in rect.1..=rect.3 {
+                let st = self.sheets[sheet].style_at(r, c);
+                let attr = |k: &str| {
+                    st.as_ref().and_then(|s| s.get(k)).filter(|v| !matches!(v, Json::Null | Json::Bool(false)))
+                };
+                let mut css = String::new();
+                if attr("b").is_some() {
+                    css.push_str("font-weight:bold;");
+                }
+                if attr("i").is_some() {
+                    css.push_str("font-style:italic;");
+                }
+                if let Some(v) = attr("color") {
+                    let _ = write!(css, "color:{};", json_text(v));
+                }
+                if let Some(v) = attr("fill") {
+                    let _ = write!(css, "background:{};", json_text(v));
+                }
+                let t = self.display_text(sheet, r, c).replace('&', "&amp;").replace('<', "&lt;");
+                if css.is_empty() {
+                    let _ = write!(h, "<td>{t}</td>");
+                } else {
+                    let _ = write!(h, "<td style=\"{css}\">{t}</td>");
+                }
+            }
+            h.push_str("</tr>");
+        }
+        h.push_str("</table>");
+        h
+    }
+
+    /// Types rows of text from the clipboard in from `target`'s top-left cell (v0 `Ops.pasteText`); text
+    /// that isn't valid input (a broken formula) is kept as text. Returns the area pasted. Recalculate
+    /// afterwards.
+    pub fn paste_text(&mut self, sheet: usize, target: (u32, u32), rows: &[Vec<String>]) -> Rect {
+        let height = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+        let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+        for (i, row) in rows.iter().enumerate() {
+            for j in 0..width {
+                let r = u32::try_from(i).ok().and_then(|i| target.0.checked_add(i)).filter(|&r| r < MAX_ROWS);
+                let c = u32::try_from(j).ok().and_then(|j| target.1.checked_add(j)).filter(|&c| c < MAX_COLS);
+                let (Some(r), Some(c)) = (r, c) else { continue };
+                let t = row.get(j).map_or("", String::as_str);
+                if self.set_input(sheet, r, c, t).is_err() {
+                    self.put_content(sheet, r, c, Content::Value(Value::Text(t.into())));
+                }
+            }
+        }
+        let width = u32::try_from(width).unwrap_or(u32::MAX);
+        (
+            target.0,
+            target.1,
+            target.0.saturating_add(height).saturating_sub(1),
+            target.1.saturating_add(width).saturating_sub(1),
+        )
+    }
+
+    /// The block of filled cells around (r, c), bounded by empty rows and columns (v0 `Ops.currentRegion`:
+    /// Ctrl+A, Ctrl+Shift+8). Reads calculated values.
+    #[must_use]
+    pub fn current_region(&self, sheet: usize, r: u32, c: u32) -> Rect {
+        let (max_r, max_c) = (MAX_ROWS - 1, MAX_COLS - 1);
+        let has = |rr: u32, cc: u32| !matches!(self.value(sheet, rr, cc), Value::Blank | Value::Missing);
+        let (mut r1, mut r2, mut c1, mut c2) = (r, r, c, c);
+        let row_has = |rr: u32, c1: u32, c2: u32| (c1.saturating_sub(1)..=(c2 + 1).min(max_c)).any(|cc| has(rr, cc));
+        let col_has = |cc: u32, r1: u32, r2: u32| (r1.saturating_sub(1)..=(r2 + 1).min(max_r)).any(|rr| has(rr, cc));
+        let mut grew = true;
+        while grew {
+            grew = false;
+            while r1 > 0 && row_has(r1 - 1, c1, c2) {
+                r1 -= 1;
+                grew = true;
+            }
+            while r2 < max_r && row_has(r2 + 1, c1, c2) {
+                r2 += 1;
+                grew = true;
+            }
+            while c1 > 0 && col_has(c1 - 1, r1, r2) {
+                c1 -= 1;
+                grew = true;
+            }
+            while c2 < max_c && col_has(c2 + 1, r1, r2) {
+                c2 += 1;
+                grew = true;
+            }
+        }
+        (r1, c1, r2, c2)
+    }
+
     /// What (r, c) holds as it would be typed (v0 `getInput`): a formula's text, a number (a date as a
     /// date, a percentage as one), text (with an apostrophe when it would otherwise read as something else).
     #[must_use]
@@ -416,5 +587,47 @@ impl Book {
             }
         }
         n
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_text() {
+        let rows = parse_tsv("a\t\"b\tc\"\r\n\"x \"\"y\"\"\"\t\"two\nlines\"\n");
+        assert_eq!(rows, vec![vec!["a".to_string(), "b\tc".into()], vec!["x \"y\"".into(), "two\nlines".into()]]);
+        assert_eq!(parse_tsv(""), vec![vec![String::new()]]);
+        let mut b = Book::new(1);
+        let at = b.paste_text(0, (1, 1), &rows);
+        b.set_input(0, 0, 1, "=1+").ok();
+        b.paste_text(0, (5, 0), &[vec!["=1+".to_string(), "5%".into()]]);
+        b.recalc();
+        assert_eq!(at, (1, 1, 2, 2));
+        assert_eq!(b.value(0, 5, 0), Value::Text("=1+".into()), "a broken formula is kept as text");
+        assert_eq!(b.to_tsv(0, (1, 1, 2, 2)), "a\t\"b\tc\"\r\n\"x \"\"y\"\"\"\t\"two\nlines\"");
+        assert_eq!(b.to_tsv(0, (5, 1, 5, 1)), "5%");
+        b.apply_style(0, (5, 1, 5, 1), &[("b".to_string(), Json::Bool(true))].into());
+        assert_eq!(
+            b.to_html(0, (5, 0, 5, 1)),
+            "<table><tr><td>=1+</td><td style=\"font-weight:bold;\">5%</td></tr></table>"
+        );
+    }
+
+    #[test]
+    fn current_region_grows_to_empty_rows_and_columns() {
+        let mut b = Book::new(1);
+        for (r, c) in [(2, 2), (3, 3), (4, 3), (4, 5), (8, 8)] {
+            b.set_input(0, r, c, "1").expect("set");
+        }
+        b.recalc();
+        // F5 is cut off by the empty column E; a cell at E6 joins it diagonally
+        assert_eq!(b.current_region(0, 3, 3), (2, 2, 4, 3));
+        b.set_input(0, 5, 4, "1").expect("set");
+        b.recalc();
+        assert_eq!(b.current_region(0, 3, 3), (2, 2, 5, 5));
+        assert_eq!(b.current_region(0, 8, 8), (8, 8, 8, 8));
+        assert_eq!(b.current_region(0, 20, 20), (20, 20, 20, 20));
     }
 }

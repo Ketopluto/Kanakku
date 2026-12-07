@@ -5,7 +5,9 @@
 use std::collections::BTreeMap;
 
 use calc::Value;
-use model::book::{Axis, Book, Borders, Clear, ColorBy, Content, Direction, FindOptions, PasteMode, SortKey, Style};
+use model::book::{
+    parse_tsv, Axis, Book, Borders, Clear, ColorBy, Content, Direction, FindOptions, PasteMode, SortKey, Style,
+};
 use serde_json::Value as Json;
 
 fn hex(b: &[u8]) -> String {
@@ -174,6 +176,15 @@ fn apply(b: &mut Book, st: &Json) {
             if let Some(p) = Borders::from_name(text(&st["preset"])) {
                 b.apply_borders(s, rect(st), p, st["color"].as_str(), st["line"].as_str());
             }
+        }
+        "copytext" | "pastetext" => {
+            let at: Vec<u32> = st["at"].as_array().map_or(Vec::new(), |a| a.iter().map(num).collect());
+            let (to, t) = if text(&st["op"]) == "copytext" {
+                (usize::try_from(st["ts"].as_u64().unwrap_or(0)).unwrap_or(0), b.to_tsv(s, rect(st)))
+            } else {
+                (s, text(&st["text"]).to_string())
+            };
+            b.paste_text(to, (at[0], at[1]), &parse_tsv(&t));
         }
         "merge" => b.merge(s, rect(st)),
         "unmerge" => b.unmerge(s, rect(st)),

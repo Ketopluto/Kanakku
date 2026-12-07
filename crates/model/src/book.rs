@@ -26,7 +26,7 @@ use serde_json::Value as Json;
 
 mod ops;
 mod sheets;
-pub use ops::{ColorBy, FindOptions, Hit, LookIn, SortKey};
+pub use ops::{parse_tsv, ColorBy, FindOptions, Hit, LookIn, SortKey};
 pub use sheets::Borders;
 
 /// Rows in a sheet.
@@ -838,6 +838,20 @@ impl Book {
         self.put(sheet, r, c, cell);
     }
 
+    /// Replaces what a cell holds, keeping its style and note; a new cell takes its row's or column's style
+    /// (v0 `putCell`).
+    fn put_content(&mut self, sheet: usize, r: u32, c: u32, content: Content) {
+        let old = self.sheets[sheet].cell(r, c).cloned();
+        let style = match &old {
+            Some(o) if o.style.is_some() || o.unstyled => o.style.clone(),
+            Some(_) => None,
+            None => self.sheets[sheet].style_at(r, c),
+        };
+        let unstyled = old.as_ref().is_some_and(|o| o.unstyled);
+        let note = old.and_then(|o| o.note);
+        self.put(sheet, r, c, Some(Cell { content, style, quoted: false, note, unstyled }));
+    }
+
     /// Types the same input into every cell of a rectangle (v0 `Ops.fillInput`, Ctrl+Enter); a formula is
     /// moved relative to (`r0`, `c0`), the cell it was typed for.
     ///
@@ -850,17 +864,7 @@ impl Book {
             for r in r1..=r2 {
                 for c in c1..=c2 {
                     let f = ast.translate(i64::from(r) - i64::from(r0), i64::from(c) - i64::from(c0));
-                    // v0 putCell: keeps the cell's style and note (a new cell takes its row's or column's)
-                    let old = self.sheets[sheet].cell(r, c).cloned();
-                    let style = match &old {
-                        Some(o) if o.style.is_some() || o.unstyled => o.style.clone(),
-                        Some(_) => None,
-                        None => self.sheets[sheet].style_at(r, c),
-                    };
-                    let unstyled = old.as_ref().is_some_and(|o| o.unstyled);
-                    let note = old.and_then(|o| o.note);
-                    let cell = Cell { content: Content::Formula(Arc::new(f)), style, quoted: false, note, unstyled };
-                    self.put(sheet, r, c, Some(cell));
+                    self.put_content(sheet, r, c, Content::Formula(Arc::new(f)));
                 }
             }
             return Ok(());

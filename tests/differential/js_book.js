@@ -43,6 +43,8 @@ steps.forEach((st, i) => {
     else if (st.op === 'movesheet') wb.tx('m', () => wb.moveSheet(wb.sheets[st.s], 1 - st.s));
     else if (st.op === 'note') wb.tx('n', () => wb.setNote(wb.sheets[st.s], st.r, st.c, st.note));
     else if (st.op === 'borders') OX.Ops.applyBorders(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.preset, st.color, st.line);
+    else if (st.op === 'copytext') OX.Ops.pasteText(wb, wb.sheets[st.ts], { r1: st.at[0], c1: st.at[1] }, OX.Ops.parseTSV(OX.Ops.toTSV(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] })));
+    else if (st.op === 'pastetext') OX.Ops.pasteText(wb, wb.sheets[st.s], { r1: st.at[0], c1: st.at[1] }, OX.Ops.parseTSV(st.text));
     else if (st.op === 'unmerge') OX.Ops.unmerge(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] });
     else if (st.op === 'name') wb.tx('n', () => wb.defineName(st.n, st.f, st.scope));
     else if (st.op === 'delname') wb.tx('d', () => wb.deleteName(st.n, st.scope));

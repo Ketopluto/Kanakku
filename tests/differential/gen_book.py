@@ -4,7 +4,7 @@
 cells, ranges, other sheets, spills (A1#), names, volatile INDIRECT/OFFSET, SUBTOTAL over hidden and filtered
 rows; number formats set before typing ('@' keeps text, an implied format applies only without one), merges
 (they block spills), row and column styles, style patches, clearing, Ctrl+Enter fills, fill series, copy and paste, sort, remove duplicates, text to
-columns, replace, sheets renamed, deleted and moved, notes, borders, rows, columns and cells inserted
+columns, replace, sheets renamed, deleted and moved, notes, borders, clipboard text, rows, columns and cells inserted
 and deleted, and several edits in one
 transaction.
 
@@ -169,6 +169,16 @@ for _ in range(N):
             steps.append({"op": "borders", "s": s, "rect": rect,
                           "preset": rnd.choice(["none", "all", "outer", "thickOuter", "inner", "top", "bottom", "left", "right", "bottomDouble"]),
                           "color": rnd.choice([None, "#ff0000"]), "line": rnd.choice([None, "dashed"])})
+    elif .095 <= special < .11:
+        # clipboard text: a block's shown text pasted elsewhere (toTSV, parseTSV, pasteText), or TSV typed in
+        ts = s if ACYCLIC else (0 if rnd.random() < .8 else 1)
+        if rnd.random() < .5:
+            steps.append({"op": "copytext", "s": s, "rect": small_rect(), "ts": ts, "at": [rnd.randrange(ROWS), rnd.randrange(COLS)]})
+        else:
+            parts = ["1", "abc", "", '"a\tb"', '"x ""y"""', '"line\nbreak"', "2.5", "TRUE", "Item 3", "#N/A", 'q"t', "5%", "=", " 7 "]
+            text = "".join(rnd.choice(parts) + rnd.choice(["\t", "\t", "\n", "\r\n"]) for _ in range(rnd.randint(1, 6)))
+            if rnd.random() < .5: text = text[:-1]
+            steps.append({"op": "pastetext", "s": ts, "text": text, "at": [rnd.randrange(ROWS), rnd.randrange(COLS)]})
     elif .06 <= special < .08:
         # range commands: sort, remove duplicates, text to columns, replace
         kind = rnd.random()
