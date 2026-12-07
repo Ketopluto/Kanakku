@@ -28,6 +28,7 @@ mod incr;
 mod ops;
 mod rules;
 mod sheets;
+pub mod steps;
 pub use incr::{FullReason, Recalc};
 pub use ops::{parse_tsv, ColorBy, FindOptions, Hit, LookIn, SortKey};
 pub use rules::{CondEval, CondResult, RangeRule};

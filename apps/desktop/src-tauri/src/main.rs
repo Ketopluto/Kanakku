@@ -19,6 +19,7 @@
 
 mod engine;
 mod files;
+mod shadow;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -230,8 +231,6 @@ fn diag_script() -> Option<String> {
     Some(diag)
 }
 
-// long mainly because of the list of commands the UI may call
-#[allow(clippy::too_many_lines)]
 /// Opens the main window; a test-profile run gets private, throwaway page storage (no session restore,
 /// nothing saved) and says so in its title.
 fn open_main_window(app: &tauri::App, core: &str) -> tauri::Result<()> {
@@ -268,6 +267,8 @@ fn window_event(win: &tauri::Window, ev: &WindowEvent) {
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+// long mainly because of the list of commands the UI may call
+#[allow(clippy::too_many_lines)]
 fn main() {
     let start = elapsed();
     let core = model::version();
@@ -280,8 +281,12 @@ fn main() {
         .manage(engine::Engine::default())
         .manage(PendingOpens::default())
         .manage(files::FileAccess::default())
+        .manage(shadow::Shadow::default())
         .invoke_handler(tauri::generate_handler![
             bench_log,
+            shadow::shadow_enabled,
+            shadow::shadow_load,
+            shadow::shadow_apply,
             take_pending_opens,
             app_quit_ready,
             window_control,

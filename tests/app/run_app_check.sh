@@ -5,6 +5,8 @@
 # Usage: tests/app/run_app_check.sh <file-to-open> <check.js> [timeout-seconds]
 # The script runs once the UI is ready, with `log(msg)` and `sleep(ms)`, and `table()` resolving to the data
 # table opened from <file-to-open> (it refuses any other table). It must log DONE (or FAIL: ...) at the end.
+# Shadow mode (shadow.js): KANAKKU_SHADOW=1 tests/app/run_app_check.sh <file> tests/app/shadow.js. The other
+# checks need a CSV of at least 10 rows and 6 columns, B and E numbers and C whole words such as alpha.
 set -e
 FILE="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; CHECK="$2"; TIMEOUT="${3:-300}"
 APP="${KANAKKU_APP:-/Applications/Kanakku.app/Contents/MacOS/Kanakku}" # KANAKKU_APP: a freshly built binary instead
