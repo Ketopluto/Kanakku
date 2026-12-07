@@ -3,10 +3,13 @@
 //!
 //! - [`parse`] reads formula text into a [`Node`] tree; [`Node`]'s `Display` writes it back.
 //! - [`refs`]: A1 addresses, column names, sheet-name quoting.
+//! - [`adjust`]: rewriting references when rows or columns are inserted or deleted, cells move, or sheets
+//!   are renamed or deleted.
 //!
 //! A port of the v0 parser (legacy/js/core/parser.js), checked against it on generated formulas
 //! (`examples/parse_lines.rs`). The evaluator is in the `calc` crate.
 
+pub mod adjust;
 pub mod parse;
 pub mod refs;
 

@@ -2,7 +2,7 @@
 //! Differential-testing helper: replays edit steps (tests/differential/gen_book.py) in the Rust workbook and
 //! prints the window's values after each, in the canonical form of tests/differential/js_book.js.
 use calc::{CellStyle, Value};
-use model::book::Book;
+use model::book::{Axis, Book};
 
 fn hex(b: &[u8]) -> String {
     use std::fmt::Write as _;
@@ -57,6 +57,16 @@ fn main() {
                     b.sheets[s].filtered_rows.insert(r);
                 } else {
                     b.sheets[s].filtered_rows.remove(&r);
+                }
+            }
+            "bandstyle" | "shift" => {
+                let axis = if st["axis"] == "row" { Axis::Rows } else { Axis::Cols };
+                if st["op"] == "shift" {
+                    let _ = b.shift(s, axis, u(&st["at"]), st["count"].as_i64().unwrap_or(0));
+                } else {
+                    let style =
+                        st["nf"].as_str().map(|nf| CellStyle { nf: Some(nf.to_string()), ..CellStyle::default() });
+                    b.set_band_style(s, axis, u(&st["i"]), style);
                 }
             }
             "merge" | "unmerge" => {

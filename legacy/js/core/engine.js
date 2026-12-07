@@ -894,11 +894,15 @@
       const pass = this.pass;
       this.circular = [];
       dirty.forEach(function (e) { e.cell._pass = -1; e.cell._st = 0; });
-      // release old spill areas of dirty anchors
+      // release old spill areas of dirty anchors; a read of a released cell (through OFFSET or INDIRECT,
+      // which order nothing) calculates its anchor first, as in _fullRecalc (spillValue's _prevSpill)
+      const released = new Map();
       oldSpill.forEach(function (o) {
         const r = Math.floor(o.key / 16384), c = o.key % 16384;
-        for (let i = 0; i < o.rows; i++) for (let j = 0; j < o.cols; j++) { const kk = (r + i) * 16384 + c + j; if (o.sheet.spillMap.get(kk) === o.key) o.sheet.spillMap.delete(kk); }
+        let rel = released.get(o.sheet); if (!rel) released.set(o.sheet, rel = new Map());
+        for (let i = 0; i < o.rows; i++) for (let j = 0; j < o.cols; j++) { const kk = (r + i) * 16384 + c + j; if (o.sheet.spillMap.get(kk) === o.key) { o.sheet.spillMap.delete(kk); rel.set(kk, o.key); } }
       });
+      released.forEach(function (rel, sh) { sh._prevSpill = rel; });
       // order dirty formulas by dependency (DFS restricted to the dirty set)
       const byCol = new Map();
       dirty.forEach(function (e) {
@@ -951,6 +955,7 @@
         const e = order[i];
         if (e.cell._pass !== pass) { e.cell._st = 0; this.calcCell(e.sheet, e.key, e.cell); }
       }
+      released.forEach(function (rel, sh) { sh._prevSpill = null; });
       // if any array changed shape, spill layout may affect other cells: fall back to a full pass
       let reshaped = false;
       const shapes = new Map();

@@ -3,7 +3,8 @@
 """Random edit sequences for the workbook differential test (run_book.sh): typed constants, formulas over
 cells, ranges, other sheets, spills (A1#), names, volatile INDIRECT/OFFSET, SUBTOTAL over hidden and filtered
 rows; number formats set before typing ('@' keeps text, an implied format applies only without one), merges
-(they block spills), and several edits in one transaction.
+(they block spills), row and column styles, rows and columns inserted and deleted, and several edits in one
+transaction.
 
 Even seeds build no circular references: a formula refers only to rows above it on its sheet (Sheet1 may
 also read Sheet2, never the reverse; names read Sheet2's first rows and only Sheet1 uses them), so every value
@@ -82,11 +83,15 @@ def expr(d=0):
     if k == 19: return f"UNIQUE({colrng()})"
     if k == 20: return f"FILTER({colrng()},{colrng()}>{rnd.randint(0, 5)})"
     if k == 21: return f"TRANSPOSE({rng()})"
-    if k == 22: return f'INDIRECT("{cell()}")'
+    if k == 22:
+        # INDIRECT's text doesn't move when rows are inserted or deleted: acyclic seeds point it at Sheet2
+        if ACYCLIC: return f'INDIRECT("{sheet2_cell()}")' if LIM["sheet2"] else cell()
+        return f'INDIRECT("{cell()}")'
     if k == 23:
-        if ACYCLIC and LIM["rows"] < 7: return cell()
-        base = f"{col(rnd.randrange(COLS))}{rnd.randrange(LIM['rows'] - 6 if ACYCLIC else ROWS) + 1}"
-        return f"OFFSET({base},{rnd.randint(0, 2)},{rnd.randint(0, 2)},{rnd.randint(1, 3)},{rnd.randint(1, 2)})"
+        if ACYCLIC:
+            # nor do OFFSET's row offsets: stay on the base row, which is above the formula
+            return f"OFFSET({cell()},0,{rnd.randint(0, 2)},1,{rnd.randint(1, 2)})"
+        return f"OFFSET({cell()},{rnd.randint(0, 2)},{rnd.randint(0, 2)},{rnd.randint(1, 3)},{rnd.randint(1, 2)})"
     if k == 24: return f"SUBTOTAL({rnd.choice([9, 109, 3, 103])},{colrng()})"
     if k == 25: return f"VLOOKUP({expr(d + 1)},{rng()},{rnd.randint(1, 2)},FALSE)"
     if k == 26: return f"INDEX({rng()},{rnd.randint(1, 3)},{rnd.randint(1, 2)})"
@@ -136,17 +141,17 @@ steps = []
 for _ in range(N):
     k = rnd.random()
     s = 0 if rnd.random() < .8 else 1
-    if k < .80:
+    if k < .77:
         e = cell_edit(s)
         if e: steps.append(e)
-    elif k < .86:
+    elif k < .83:
         # several edits in one transaction (v0 recalculates them together)
         sets = [e for e in (cell_edit(s) for _ in range(rnd.randint(2, 4))) if e]
         if sets: steps.append({"op": "multi", "sets": sets})
-    elif k < .90:
+    elif k < .87:
         steps.append({"op": "style", "s": s, "r": rnd.randrange(ROWS), "c": rnd.randrange(COLS),
                       "nf": rnd.choice(["@", "0.00", "0%", "yyyy-mm-dd", "#,##0", None])})
-    elif k < .935:
+    elif k < .90:
         scope = rnd.choice([None, None, "Sheet1", "Sheet2"])
         name = "Local" if scope else rnd.choice(["Rate", "Local"])
         if ACYCLIC:
@@ -155,14 +160,23 @@ for _ in range(N):
         else:
             body = rnd.choice([absc(), "Sheet2!" + absc(), str(rnd.randint(1, 9)), f"SUM({rng()})", "Rate*2", rng()])
         steps.append({"op": "name", "n": name, "f": "=" + body, "scope": scope})
-    elif k < .95:
+    elif k < .91:
         steps.append({"op": "delname", "n": rnd.choice(["Rate", "Local"]), "scope": rnd.choice([None, "Sheet1"])})
-    elif k < .965:
+    elif k < .925:
         steps.append({"op": "hide", "s": 0, "r": rnd.randrange(ROWS), "on": rnd.random() < .6})
-    elif k < .98:
+    elif k < .94:
         steps.append({"op": "filter", "s": 0, "r": rnd.randrange(ROWS), "on": rnd.random() < .6})
-    elif k < .99:
+    elif k < .95:
         steps.append({"op": "merge", "s": s, "rect": small_rect()})
-    else:
+    elif k < .955:
         steps.append({"op": "unmerge", "s": s, "rect": small_rect()})
+    elif k < .965:
+        axis = rnd.choice(["row", "col"])
+        steps.append({"op": "bandstyle", "s": s, "axis": axis, "i": rnd.randrange(ROWS if axis == "row" else COLS),
+                      "nf": rnd.choice(["@", "0.00", "0%", None])})
+    else:
+        # rows or columns inserted or deleted (references move with the cells)
+        axis = rnd.choice(["row", "col"])
+        steps.append({"op": "shift", "s": s, "axis": axis, "at": rnd.randrange(ROWS if axis == "row" else COLS),
+                      "count": rnd.choice([1, 2, 3, -1, -2, -3])})
 print(json.dumps(steps))

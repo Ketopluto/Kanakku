@@ -78,3 +78,13 @@ T.suite('incremental recalc: spills (found by the Rust workbook differential)', 
   wb.tx('e', function () { wb.setInput(sh, 4, 3, '1'); wb.setInput(sh, 0, 3, '10'); });
   T.eq(sh.getValue(1, 0), 12); T.eq(sh.getValue(4, 2), 13, 'C5 reads the new A2');
 });
+
+T.suite('incremental recalc: OFFSET reading a recalculated array', function () {
+  // B1's OFFSET reads D2 (spilled from D1) without depending on D1: D1 is still calculated first
+  const wb = OX.Workbook.create(1), sh = wb.sheets[0];
+  wb.tx('e', function () { wb.setInput(sh, 0, 3, '=SEQUENCE(2)*A1'); wb.setInput(sh, 0, 0, '1'); wb.setInput(sh, 0, 1, '=OFFSET(C1,1,1)'); });
+  T.eq(sh.getValue(0, 1), 2);
+  // the edit reaches B1 (through C1) before D1 (through A1)
+  wb.tx('e', function () { wb.setInput(sh, 0, 2, 'x'); wb.setInput(sh, 0, 0, '5'); });
+  T.eq(sh.getValue(1, 3), 10); T.eq(sh.getValue(0, 1), 10, 'B1 sees the new D2');
+});

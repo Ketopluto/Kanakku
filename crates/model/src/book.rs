@@ -16,6 +16,8 @@ use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use calc::{CellStyle, Ctx, ErrCode, Host, Matrix, Value};
+use formula::adjust;
+pub use formula::adjust::Axis;
 use formula::Node;
 use numfmt::input::Input;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -65,6 +67,9 @@ pub struct Cell {
     pub style: Option<Arc<CellStyle>>,
     /// Text typed with a leading apostrophe.
     pub quoted: bool,
+    /// Typed while no style was in effect: it keeps having none rather than taking a style its row or
+    /// column gets later (v0 stores `s: null`, which `styleAt` returns as is).
+    pub unstyled: bool,
     /// A note.
     pub note: Option<Arc<str>>,
 }
@@ -121,6 +126,14 @@ pub struct Sheet {
     pub merges: Vec<(u32, u32, u32, u32)>,
     /// Column widths in pixels (CELL("width")).
     pub col_widths: FxHashMap<u32, f64>,
+    /// Row heights in points.
+    pub row_heights: FxHashMap<u32, f64>,
+    /// Columns hidden by hand.
+    pub hidden_cols: FxHashSet<u32>,
+    /// Styles of whole rows (a cell without its own style takes its row's, then its column's).
+    pub row_styles: FxHashMap<u32, Arc<CellStyle>>,
+    /// Styles of whole columns.
+    pub col_styles: FxHashMap<u32, Arc<CellStyle>>,
     /// Calculated formula state by key.
     computed: RefCell<FxHashMap<u64, Computed>>,
     /// Spilled cells: key -> (anchor key, sequence of the write).
@@ -138,6 +151,41 @@ impl Sheet {
     #[must_use]
     pub fn cell(&self, r: u32, c: u32) -> Option<&Cell> {
         self.cells.get(&key(r, c)).map(|x| &x.1)
+    }
+
+    /// The style in effect at (r, c) (v0 `styleAt`): the cell's own, else its row's, else its column's.
+    #[must_use]
+    pub fn style_at(&self, r: u32, c: u32) -> Option<Arc<CellStyle>> {
+        if let Some(cell) = self.cell(r, c) {
+            if cell.style.is_some() || cell.unstyled {
+                return cell.style.clone();
+            }
+        }
+        self.row_styles.get(&r).or_else(|| self.col_styles.get(&c)).cloned()
+    }
+
+    /// Moves row or column properties, hidden and filtered rows and merges for a shift.
+    fn shift_bands(&mut self, sh: &Shift) {
+        let shift_set = |set: &FxHashSet<u32>| -> FxHashSet<u32> {
+            set.iter().filter_map(|&i| sh.moved(i64::from(i)).and_then(|j| u32::try_from(j).ok())).collect()
+        };
+        let moved = |i| sh.moved(i);
+        if sh.axis == Axis::Rows {
+            self.hidden_rows = shift_set(&self.hidden_rows);
+            self.filtered_rows = shift_set(&self.filtered_rows);
+            self.row_heights = shift_map(&self.row_heights, &moved);
+            self.row_styles = shift_map(&self.row_styles, &moved);
+        } else {
+            self.hidden_cols = shift_set(&self.hidden_cols);
+            self.col_widths = shift_map(&self.col_widths, &moved);
+            self.col_styles = shift_map(&self.col_styles, &moved);
+        }
+        self.merges = self
+            .merges
+            .iter()
+            .filter_map(|&m| shift_rect(m, sh.axis, sh.at, sh.count))
+            .filter(|m| m.0 != m.2 || m.1 != m.3)
+            .collect();
     }
 
     /// Number of stored cells.
@@ -269,10 +317,12 @@ impl Book {
     /// A formula that doesn't parse; nothing changes.
     pub fn set_input(&mut self, sheet: usize, r: u32, c: u32, text: &str) -> Result<(), InputError> {
         let old = self.sheets[sheet].cell(r, c).cloned();
-        let style = old.as_ref().and_then(|o| o.style.clone());
+        // the cell's own style, else the row's or column's (v0 `setInput`)
+        let style = self.sheets[sheet].style_at(r, c);
         let note = old.as_ref().and_then(|o| o.note.clone());
         let input = numfmt::parse_input(text, self.year);
-        let mut cell = Cell { content: Content::Empty, style: style.clone(), quoted: false, note };
+        let mut cell =
+            Cell { content: Content::Empty, style: style.clone(), quoted: false, note, unstyled: style.is_none() };
         match input {
             Input::Formula(src) => {
                 let ast = formula::parse(src).map_err(|e| InputError(e.0))?;
@@ -343,6 +393,129 @@ impl Book {
         self.sheets[sheet].merges.retain(|m| !overlaps(*m, rect));
     }
 
+    /// Inserts (`count > 0`) or deletes (`count < 0`) rows or columns at index `at` (v0 `Ops.shift`).
+    ///
+    /// Cells move; references to the sheet are rewritten in every formula and defined name (a reference
+    /// entirely inside deleted rows becomes `#REF!`); inserted rows or columns take the styles of the cells
+    /// before them; row and column properties, hidden and filtered rows and merges move too. Recalculate
+    /// afterwards.
+    ///
+    /// # Errors
+    /// An insert that would push a cell with content off the sheet; nothing changes.
+    pub fn shift(&mut self, sheet: usize, axis: Axis, at: u32, count: i64) -> Result<(), InputError> {
+        let sh = Shift::new(axis, at, count);
+        if count > 0
+            && self.sheets[sheet]
+                .cells
+                .iter()
+                .any(|(k, (_, cell))| sh.index(*k) + count >= sh.max && cell.has_content())
+        {
+            return Err(InputError("Cannot shift nonblank cells off of the worksheet.".into()));
+        }
+        let name = self.sheets[sheet].name.clone();
+        self.move_cells(sheet, &sh, &name);
+        if count > 0 && at > 0 {
+            self.inherit_styles(sheet, &sh);
+        }
+        self.sheets[sheet].shift_bands(&sh);
+        self.adjust_other_refs(sheet, &sh, &name);
+        Ok(())
+    }
+
+    /// Moves a sheet's cells for a shift, keeping their order. Their calculated state moves with them; a
+    /// formula whose references change is calculated afresh.
+    fn move_cells(&mut self, sheet: usize, sh: &Shift, name: &str) {
+        let s = &mut self.sheets[sheet];
+        let old_cells = std::mem::take(&mut s.cells);
+        let mut old_comp = std::mem::take(&mut *s.computed.borrow_mut());
+        let mut comp = FxHashMap::default();
+        for (k, (seq, mut cell)) in old_cells {
+            let Some(j) = sh.moved(sh.index(k)) else { continue };
+            let nk = sh.rekey(k, j);
+            let mut keep = true;
+            if let Content::Formula(ast) = &cell.content {
+                let adj = adjust::for_structure(ast, name, name, sh.axis, sh.at, sh.count);
+                if adj.changed {
+                    cell.content = Content::Formula(Arc::new(adj.ast));
+                    keep = false;
+                }
+            }
+            if keep {
+                if let Some(x) = old_comp.remove(&k) {
+                    comp.insert(nk, x);
+                }
+            }
+            s.cells.insert(nk, (seq, cell));
+        }
+        *s.computed.borrow_mut() = comp;
+    }
+
+    /// Inserted rows or columns take the styles of the cells before them (Excel's default).
+    fn inherit_styles(&mut self, sheet: usize, sh: &Shift) {
+        let src = sh.at - 1;
+        let mut add: Vec<(u64, u64, Arc<CellStyle>)> = self.sheets[sheet]
+            .cells
+            .iter()
+            .filter(|(k, _)| sh.index(**k) == src)
+            .filter_map(|(k, (seq, cell))| cell.style.clone().map(|st| (*seq, *k, st)))
+            .collect();
+        add.sort_unstable_by_key(|x| x.0);
+        for (_, k, st) in add {
+            for n in 0..sh.count {
+                let (r, c) = rc(sh.rekey(k, sh.at + n));
+                let cell = Cell {
+                    content: Content::Empty,
+                    style: Some(Arc::clone(&st)),
+                    quoted: false,
+                    note: None,
+                    unstyled: false,
+                };
+                self.put(sheet, r, c, Some(cell));
+            }
+        }
+    }
+
+    /// Rewrites references to a shifted sheet in other sheets' formulas and in defined names.
+    fn adjust_other_refs(&mut self, sheet: usize, sh: &Shift, name: &str) {
+        for (hs, other) in self.sheets.iter_mut().enumerate() {
+            if hs == sheet {
+                continue;
+            }
+            let host = other.name.clone();
+            let mut comp = other.computed.borrow_mut();
+            for (k, (_, cell)) in &mut other.cells {
+                if let Content::Formula(ast) = &cell.content {
+                    let adj = adjust::for_structure(ast, name, &host, sh.axis, sh.at, sh.count);
+                    if adj.changed {
+                        cell.content = Content::Formula(Arc::new(adj.ast));
+                        comp.remove(k);
+                    }
+                }
+            }
+        }
+        for def in self.names.values_mut() {
+            let host = def.sheet.clone().unwrap_or_else(|| name.to_string());
+            let adj = adjust::for_structure(&def.ast, name, &host, sh.axis, sh.at, sh.count);
+            if adj.changed {
+                def.ast = Arc::new(adj.ast);
+            }
+        }
+    }
+
+    /// Sets the style of whole rows (`Axis::Rows`) or columns; `None` removes it.
+    pub fn set_band_style(&mut self, sheet: usize, axis: Axis, i: u32, style: Option<CellStyle>) {
+        let sh = &mut self.sheets[sheet];
+        let map = if axis == Axis::Rows { &mut sh.row_styles } else { &mut sh.col_styles };
+        match style.filter(|s| *s != CellStyle::default()) {
+            Some(st) => {
+                map.insert(i, Arc::new(st));
+            }
+            None => {
+                map.remove(&i);
+            }
+        }
+    }
+
     /// Sets the style facts of a cell, keeping its content.
     pub fn set_style(&mut self, sheet: usize, r: u32, c: u32, style: Option<CellStyle>) {
         let mut cell = self.sheets[sheet].cell(r, c).cloned().unwrap_or(Cell {
@@ -350,7 +523,10 @@ impl Book {
             style: None,
             quoted: false,
             note: None,
+            unstyled: false,
         });
+        // an empty style is kept as "none of its own" (v0 stores `{}`, which hides the row's and column's)
+        cell.unstyled = style.as_ref().is_some_and(|s| *s == CellStyle::default());
         cell.style = style.filter(|s| *s != CellStyle::default()).map(Arc::new);
         let k = key(r, c);
         let comp = self.sheets[sheet].computed.borrow().get(&k).cloned();
@@ -806,6 +982,96 @@ fn this_year() -> i32 {
     i32::try_from(year).unwrap_or(2026)
 }
 
+/// Rows or columns inserted (`count > 0`) or deleted at index `at`.
+struct Shift {
+    axis: Axis,
+    at: i64,
+    count: i64,
+    /// Rows or columns in a sheet.
+    max: i64,
+}
+
+impl Shift {
+    fn new(axis: Axis, at: u32, count: i64) -> Self {
+        Self { axis, at: i64::from(at), count, max: i64::from(if axis == Axis::Rows { MAX_ROWS } else { MAX_COLS }) }
+    }
+    /// A key's row (or column).
+    fn index(&self, k: u64) -> i64 {
+        let (r, c) = rc(k);
+        i64::from(if self.axis == Axis::Rows { r } else { c })
+    }
+    /// Where an index goes (`None`: deleted, or pushed off the sheet).
+    fn moved(&self, i: i64) -> Option<i64> {
+        if self.count > 0 {
+            let j = if i >= self.at { i + self.count } else { i };
+            (j < self.max).then_some(j)
+        } else if i >= self.at && i < self.at - self.count {
+            None
+        } else if i >= self.at - self.count {
+            Some(i + self.count)
+        } else {
+            Some(i)
+        }
+    }
+    /// A key with its row (or column) replaced.
+    fn rekey(&self, k: u64, j: i64) -> u64 {
+        let (r, c) = rc(k);
+        let j = u32::try_from(j).unwrap_or(0);
+        if self.axis == Axis::Rows {
+            key(j, c)
+        } else {
+            key(r, j)
+        }
+    }
+}
+
+/// A row/column-indexed map after a shift (v0 `shiftIndexMap`).
+fn shift_map<V: Clone>(m: &FxHashMap<u32, V>, moved: &dyn Fn(i64) -> Option<i64>) -> FxHashMap<u32, V> {
+    m.iter()
+        .filter_map(|(&i, v)| moved(i64::from(i)).and_then(|j| u32::try_from(j).ok()).map(|j| (j, v.clone())))
+        .collect()
+}
+
+/// A rectangle after rows or columns are inserted or deleted (v0 `shiftRect`); `None` when deleted.
+fn shift_rect(rect: Rect, axis: Axis, at: i64, count: i64) -> Option<Rect> {
+    let rows = axis == Axis::Rows;
+    let max = i64::from(if rows { MAX_ROWS } else { MAX_COLS });
+    let (mut lo, mut hi) =
+        if rows { (i64::from(rect.0), i64::from(rect.2)) } else { (i64::from(rect.1), i64::from(rect.3)) };
+    if count > 0 {
+        if lo >= at {
+            lo += count;
+        }
+        if hi >= at {
+            hi = (max - 1).min(hi + count);
+        }
+        if lo >= max {
+            return None;
+        }
+    } else {
+        let del = -count;
+        let end = at + del - 1;
+        if lo >= at && hi <= end {
+            return None;
+        }
+        if lo > end {
+            lo -= del;
+        } else if lo >= at {
+            lo = at;
+        }
+        if hi > end {
+            hi -= del;
+        } else if hi >= at {
+            hi = at - 1;
+        }
+        if hi < lo {
+            return None;
+        }
+    }
+    let (lo, hi) = (u32::try_from(lo).ok()?, u32::try_from(hi).ok()?);
+    Some(if rows { (lo, rect.1, hi, rect.3) } else { (rect.0, lo, rect.2, hi) })
+}
+
 fn overlaps(a: Rect, b: Rect) -> bool {
     a.0 <= b.2 && a.2 >= b.0 && a.1 <= b.3 && a.3 >= b.1
 }
@@ -908,7 +1174,7 @@ impl Host for Book {
         self.sheets.len()
     }
     fn cell_style(&self, sheet: usize, r: u32, c: u32) -> CellStyle {
-        self.sheets.get(sheet).and_then(|s| s.cell(r, c)).and_then(|c| c.style.as_deref().cloned()).unwrap_or_default()
+        self.sheets.get(sheet).and_then(|s| s.style_at(r, c)).map(|st| (*st).clone()).unwrap_or_default()
     }
     fn col_width(&self, sheet: usize, c: u32) -> Option<f64> {
         self.sheets.get(sheet)?.col_widths.get(&c).copied()
