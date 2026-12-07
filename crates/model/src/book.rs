@@ -502,6 +502,108 @@ impl Book {
         }
     }
 
+    /// Inserts cells (shifting the cells of `rect`'s columns down, or of its rows right) or deletes them
+    /// (shifting the cells below up, or to the right left) (v0 `Ops.shiftCells`). References follow the
+    /// moved cells; references entirely inside deleted cells become `#REF!`. Recalculate afterwards.
+    pub fn shift_cells(&mut self, sheet: usize, rect: Rect, dir: Direction) {
+        let (r1, c1, r2, c2) = rect;
+        let (height, width) = (r2 - r1 + 1, c2 - c1 + 1);
+        let s = &mut self.sheets[sheet];
+        let old: Vec<(u64, u64, Cell)> = {
+            let mut v: Vec<(u64, u64, Cell)> =
+                std::mem::take(&mut s.cells).into_iter().map(|(k, (seq, c))| (seq, k, c)).collect();
+            v.sort_unstable_by_key(|x| x.0);
+            v
+        };
+        let mut old_comp = std::mem::take(&mut *s.computed.borrow_mut());
+        let mut comp = FxHashMap::default();
+        // unmoved cells keep their place in the order; moved ones go after them (v0 rebuilds its Map so)
+        let mut moved = Vec::new();
+        for (seq, k, cell) in old {
+            let (r, c) = rc(k);
+            let (in_cols, in_rows) = ((c1..=c2).contains(&c), (r1..=r2).contains(&r));
+            let to = match dir {
+                Direction::Down if in_cols && r >= r1 => Some((u64::from(r) + u64::from(height), u64::from(c))),
+                Direction::Right if in_rows && c >= c1 => Some((u64::from(r), u64::from(c) + u64::from(width))),
+                Direction::Up if in_cols && r >= r1 => {
+                    if r <= r2 {
+                        continue;
+                    }
+                    Some((u64::from(r - height), u64::from(c)))
+                }
+                Direction::Left if in_rows && c >= c1 => {
+                    if c <= c2 {
+                        continue;
+                    }
+                    Some((u64::from(r), u64::from(c - width)))
+                }
+                _ => None,
+            };
+            match to {
+                None => {
+                    if let Some(x) = old_comp.remove(&k) {
+                        comp.insert(k, x);
+                    }
+                    s.cells.insert(k, (seq, cell));
+                }
+                Some((nr, nc)) => {
+                    if nr >= u64::from(MAX_ROWS) || nc >= u64::from(MAX_COLS) {
+                        continue;
+                    }
+                    #[allow(clippy::cast_possible_truncation)] // checked above
+                    let nk = key(nr as u32, nc as u32);
+                    if let Some(x) = old_comp.remove(&k) {
+                        comp.insert(nk, x);
+                    }
+                    moved.push((nk, cell));
+                }
+            }
+        }
+        for (nk, cell) in moved {
+            self.seq += 1;
+            s.cells.insert(nk, (self.seq, cell));
+        }
+        *s.computed.borrow_mut() = comp;
+        // references: those inside deleted cells become #REF!; the rest move with the shifted block
+        let (mr, mc) = (i64::from(MAX_ROWS), i64::from(MAX_COLS));
+        let (r1, c1, r2, c2, height, width) =
+            (i64::from(r1), i64::from(c1), i64::from(r2), i64::from(c2), i64::from(height), i64::from(width));
+        let (block, dr, dc) = match dir {
+            Direction::Down => ((r1, c1, mr - 1 - height, c2), height, 0),
+            Direction::Right => ((r1, c1, r2, mc - 1 - width), 0, width),
+            Direction::Up => ((r2 + 1, c1, mr - 1, c2), -height, 0),
+            Direction::Left => ((r1, c2 + 1, r2, mc - 1), 0, -width),
+        };
+        let name = self.sheets[sheet].name.clone();
+        let deleting = matches!(dir, Direction::Up | Direction::Left);
+        for other in &mut self.sheets {
+            let host = other.name.clone();
+            for (_, cell) in other.cells.values_mut() {
+                let Content::Formula(ast) = &cell.content else { continue };
+                let mut changed = false;
+                let mut f = (**ast).clone();
+                if deleting {
+                    let hit = Flag::new(false);
+                    f = f.map(&|n| {
+                        let Node::Ref(x) = n else { return None };
+                        let same = x.sheet.as_deref().unwrap_or(&host).to_lowercase() == name.to_lowercase();
+                        (same && x.r1 >= r1 && x.r2 <= r2 && x.c1 >= c1 && x.c2 <= c2).then(|| {
+                            hit.set(true);
+                            Node::RefErr(x.sheet.clone())
+                        })
+                    });
+                    changed = hit.get();
+                }
+                let mv = adjust::Move { sheet: &name, rect: block, dr, dc, to_sheet: None };
+                let (g, moved) = adjust::for_move(&f, &host, &mv);
+                // v0 keeps the value and array of a rewritten formula until the recalculation
+                if moved || changed {
+                    cell.content = Content::Formula(Arc::new(g));
+                }
+            }
+        }
+    }
+
     /// Sets the style of whole rows (`Axis::Rows`) or columns; `None` removes it.
     pub fn set_band_style(&mut self, sheet: usize, axis: Axis, i: u32, style: Option<CellStyle>) {
         let sh = &mut self.sheets[sheet];
@@ -980,6 +1082,19 @@ fn this_year() -> i32 {
     let mp = (5 * doy + 2) / 153;
     let year = yoe + era * 400 + i64::from(mp >= 10);
     i32::try_from(year).unwrap_or(2026)
+}
+
+/// Which way cells move when cells are inserted or deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// Insert: the cells below move down.
+    Down,
+    /// Insert: the cells to the right move right.
+    Right,
+    /// Delete: the cells below move up.
+    Up,
+    /// Delete: the cells to the right move left.
+    Left,
 }
 
 /// Rows or columns inserted (`count > 0`) or deleted at index `at`.

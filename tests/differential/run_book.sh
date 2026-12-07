@@ -29,6 +29,7 @@ def addr(i):
     return f"Sheet{s + 1}!{'ABCDEFGH'[c]}{r + 1}"
 def show(x):
     if x.startswith("S"): return repr(bytes.fromhex(x[1:]).decode())
+    if x.startswith("F"): return "=" + bytes.fromhex(x[1:]).decode()
     if x.startswith("N"):
         import struct; return repr(struct.unpack(">d", bytes.fromhex(x[1:]))[0])
     return x
@@ -36,14 +37,21 @@ mode = int(seed) % 4   # 0, 2: acyclic; 1: rare cycles; 3: cycles anywhere (gen_
 tolerated = extra = 0
 for i, (a, b) in enumerate(zip(js, rs)):
     if a == b: continue
-    va, ca = a.split("|"); vb, cb = b.split("|")
+    va, ca, ha = a.split("|"); vb, cb, hb = b.split("|")
+    if ha != hb:
+        print(f"seed {seed}: cells hold different things after step {i}: {json.dumps(steps[i])}")
+        for k, (x, y) in enumerate(zip(ha.split(","), hb.split(","))):
+            if x != y: print(f"  {addr(k)}: v0 {show(x)}  rust {show(y)}")
+        sys.exit(1)
     if mode % 2 == 1 and va == vb and set(filter(None, ca.split(";"))) < set(cb.split(";")):
         # v0's SUM stops at the first error in a range and can miss a self-reference that Rust (reading the
         # whole range, like Excel's static check) reports; values agree (ADR-0011)
         extra += 1
         continue
-    if (mode == 1 and ca and cb) or (mode == 3 and (ca or cb)):
-        # inside circular chains the reading order decides which cell sees the unfinished 0
+    if (mode == 1 and cb) or (mode == 3 and (ca or cb)):
+        # inside circular chains the reading order decides which cell sees the unfinished 0 (and which of two
+        # arrays competing for a cell spills); v0 can miss a cycle Rust reports (see above), so on seeds 1 mod 4
+        # Rust's report decides
         tolerated += 1
         continue
     print(f"seed {seed}: first difference after step {i}: {json.dumps(steps[i])}")

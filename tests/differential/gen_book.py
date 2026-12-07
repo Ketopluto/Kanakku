@@ -174,6 +174,11 @@ for _ in range(N):
         axis = rnd.choice(["row", "col"])
         steps.append({"op": "bandstyle", "s": s, "axis": axis, "i": rnd.randrange(ROWS if axis == "row" else COLS),
                       "nf": rnd.choice(["@", "0.00", "0%", None])})
+    elif k < .98:
+        # cells inserted or deleted, the rest shifting; up and down could put a formula inside a range above
+        # it that didn't move, so acyclic seeds shift sideways only
+        dirs = ["right", "left"] if ACYCLIC else ["down", "right", "up", "left"]
+        steps.append({"op": "shiftcells", "s": s, "rect": small_rect(), "dir": rnd.choice(dirs)})
     else:
         # rows or columns inserted or deleted (references move with the cells)
         axis = rnd.choice(["row", "col"])

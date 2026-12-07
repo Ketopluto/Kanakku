@@ -88,3 +88,15 @@ T.suite('incremental recalc: OFFSET reading a recalculated array', function () {
   wb.tx('e', function () { wb.setInput(sh, 0, 2, 'x'); wb.setInput(sh, 0, 0, '5'); });
   T.eq(sh.getValue(1, 3), 10); T.eq(sh.getValue(0, 1), 10, 'B1 sees the new D2');
 });
+
+T.suite('incremental recalc: arrays competing for cells agree with a full recalculation', function () {
+  const wb = OX.Workbook.create(1), sh = wb.sheets[0];
+  // A9 reads both arrays' areas, and column B's formulas come first (B5), so a full pass calculates the newer
+  // B2 before C1
+  wb.tx('e', function () { wb.setInput(sh, 8, 0, '=COUNT(A1:D3)'); wb.setInput(sh, 4, 1, '=1'); wb.setInput(sh, 0, 2, '=SEQUENCE(2)'); });
+  wb.tx('e', function () { wb.setInput(sh, 1, 1, '=SEQUENCE(1,2)'); });
+  const inc = [sh.getValue(0, 2), sh.getValue(1, 1)].map(function (v) { return v instanceof OX.FormulaError ? v.code : v; });
+  wb._fullRecalc();
+  const full = [sh.getValue(0, 2), sh.getValue(1, 1)].map(function (v) { return v instanceof OX.FormulaError ? v.code : v; });
+  T.eq(JSON.stringify(inc), JSON.stringify(full), 'same as after reopening');
+});

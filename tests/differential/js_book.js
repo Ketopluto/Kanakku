@@ -25,6 +25,7 @@ steps.forEach((st, i) => {
     else if (st.op === 'merge') OX.Ops.merge(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, 'merge');
     else if (st.op === 'bandstyle') wb.tx('b', () => wb.setMapValue(wb.sheets[st.s][st.axis === 'row' ? 'rowStyles' : 'colStyles'], st.i, st.nf === null ? null : { nf: st.nf }));
     else if (st.op === 'shift') OX.Ops.shift(wb, wb.sheets[st.s], st.axis, st.at, st.count);
+    else if (st.op === 'shiftcells') OX.Ops.shiftCells(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.dir);
     else if (st.op === 'unmerge') OX.Ops.unmerge(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] });
     else if (st.op === 'name') wb.tx('n', () => wb.defineName(st.n, st.f, st.scope));
     else if (st.op === 'delname') wb.tx('d', () => wb.deleteName(st.n, st.scope));
@@ -32,6 +33,9 @@ steps.forEach((st, i) => {
   } catch (e) { /* refused, as the Rust side */ }
   const cells = [];
   wb.sheets.forEach(sh => { for (let r = 0; r < 14; r++) for (let c = 0; c < 8; c++) cells.push(canon(sh.getValue(r, c))); });
-  out.push(cells.join(',') + '|' + wb.circular.join(';'));
+  // what the cells hold: formula text or the stored constant (structural changes must move the same cells)
+  const held = [];
+  wb.sheets.forEach(sh => { for (let r = 0; r < 14; r++) for (let c = 0; c < 8; c++) { const x = sh.cells.get(r * 16384 + c); held.push(!x ? 'B' : x.f ? 'F' + enc(OX.Formula.toString(x.f)) : canon(x.v === undefined ? null : x.v)); } });
+  out.push(cells.join(',') + '|' + wb.circular.join(';') + '|' + held.join(','));
 });
 print(out.join('\n'));

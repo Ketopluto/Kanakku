@@ -722,7 +722,8 @@
           if (!i && !j) continue;
           const kk = (r + i) * 16384 + c + j;
           const oc = sheet.cells.get(kk);
-          if (cellHasContent(oc) || (sheet.spillMap.has(kk) && sheet.spillMap.get(kk) !== k) || sheet.mergeAt(r + i, c + j)) { blocked = true; break; }
+          const otherSpill = sheet.spillMap.has(kk) && sheet.spillMap.get(kk) !== k;
+          if (cellHasContent(oc) || otherSpill || sheet.mergeAt(r + i, c + j)) { blocked = true; if (otherSpill) this._spillConflict = true; break; }
         }
         if (blocked) {
           cell.val = OX.Err.SPILL;
@@ -951,6 +952,7 @@
           else { state.set(top.f.cell, 2); order.push(top.f); stack.pop(); }
         }
       });
+      this._spillConflict = false;
       for (let i = 0; i < order.length; i++) {
         const e = order[i];
         if (e.cell._pass !== pass) { e.cell._st = 0; this.calcCell(e.sheet, e.key, e.cell); }
@@ -966,7 +968,9 @@
         const was = shapes.get(e.sheet.id + ':' + e.key) || null;
         if (now !== was) reshaped = true;
       });
-      if (reshaped || this.circular.length) { this._fullRecalc(); }
+      // two arrays competing for cells: which spills depends on the order of a full pass, so take one (an
+      // incremental pass would favour the array already there, and reopening the file would disagree)
+      if (reshaped || this.circular.length || this._spillConflict) { this._fullRecalc(); }
       return true;
     }
 

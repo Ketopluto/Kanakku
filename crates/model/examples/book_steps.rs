@@ -2,7 +2,7 @@
 //! Differential-testing helper: replays edit steps (tests/differential/gen_book.py) in the Rust workbook and
 //! prints the window's values after each, in the canonical form of tests/differential/js_book.js.
 use calc::{CellStyle, Value};
-use model::book::{Axis, Book};
+use model::book::{Axis, Book, Content, Direction};
 
 fn hex(b: &[u8]) -> String {
     use std::fmt::Write as _;
@@ -69,6 +69,16 @@ fn main() {
                     b.set_band_style(s, axis, u(&st["i"]), style);
                 }
             }
+            "shiftcells" => {
+                let q: Vec<u32> = st["rect"].as_array().map_or(Vec::new(), |a| a.iter().map(u).collect());
+                let dir = match st["dir"].as_str().unwrap_or("") {
+                    "down" => Direction::Down,
+                    "right" => Direction::Right,
+                    "up" => Direction::Up,
+                    _ => Direction::Left,
+                };
+                b.shift_cells(s, (q[0], q[1], q[2], q[3]), dir);
+            }
             "merge" | "unmerge" => {
                 let q: Vec<u32> = st["rect"].as_array().map_or(Vec::new(), |a| a.iter().map(u).collect());
                 let rect = (q[0], q[1], q[2], q[3]);
@@ -97,7 +107,20 @@ fn main() {
                 }
             }
         }
-        out.push(format!("{}|{}", cells.join(","), b.circular.borrow().join(";")));
+        // what the cells hold: formula text or the stored constant
+        let mut held = Vec::with_capacity(2 * 14 * 8);
+        for sheet in &b.sheets {
+            for r in 0..14 {
+                for c in 0..8 {
+                    held.push(match sheet.cell(r, c).map(|x| &x.content) {
+                        Some(Content::Formula(ast)) => format!("F{}", hex(ast.to_string().as_bytes())),
+                        Some(Content::Value(v)) => canon(v),
+                        None | Some(Content::Empty) => "B".to_string(),
+                    });
+                }
+            }
+        }
+        out.push(format!("{}|{}|{}", cells.join(","), b.circular.borrow().join(";"), held.join(",")));
     }
     println!("{}", out.join("\n"));
 }
