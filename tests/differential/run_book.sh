@@ -55,7 +55,7 @@ for i, (a, b) in enumerate(zip(js, rs)):
 if len(js) != len(rs): print(f"seed {seed}: {len(js)} vs {len(rs)} lines"); sys.exit(1)
 print(f"seed {seed}: {len(js) - tolerated - extra} of {len(js)} steps identical"
       + (f"; {tolerated} differ while a circular reference stands (allowed)" if tolerated else "")
-      + (f"; {extra} where only Rust reports a self-reference v0's SUM skipped (allowed)" if extra else ""))
+      + (f"; {extra} where only Rust reports a cycle v0's SUM stopped short of (allowed)" if extra else ""))
 PY
   if [ $FAIL = 1 ]; then echo "steps kept in $D/steps.json"; exit 1; fi
 done
