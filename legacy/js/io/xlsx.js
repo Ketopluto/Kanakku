@@ -826,23 +826,24 @@
     sheet.colWidths.forEach(function (v, c) { colSet.add(c); });
     sheet.hiddenCols.forEach(function (c) { colSet.add(c); });
     sheet.colStyles.forEach(function (v, c) { colSet.add(c); });
+    if (sheet.colLevels) sheet.colLevels.forEach(function (v, c) { colSet.add(c); });
     const cols = Array.from(colSet).filter(function (c) { return c >= 0 && c < OX.MAX_COLS; }).sort(function (a, b) { return a - b; });
     if (cols.length) {
       const items = cols.map(function (c) {
         const cs = sheet.colStyles.get(c);
         return {
           c: c, w: sheet.colWidths.has(c) ? sheet.colWidths.get(c) : null, hidden: sheet.hiddenCols.has(c),
-          s: cs ? st.xf(cs, false) : 0
+          s: cs ? st.xf(cs, false) : 0, lv: (sheet.colLevels && sheet.colLevels.get(c)) || 0
         };
       });
       let x = '<cols>';
       for (let i = 0; i < items.length;) {
         let j = i;
-        while (j + 1 < items.length && items[j + 1].c === items[j].c + 1 && items[j + 1].w === items[i].w && items[j + 1].hidden === items[i].hidden && items[j + 1].s === items[i].s) j++;
+        while (j + 1 < items.length && items[j + 1].c === items[j].c + 1 && items[j + 1].w === items[i].w && items[j + 1].hidden === items[i].hidden && items[j + 1].s === items[i].s && items[j + 1].lv === items[i].lv) j++;
         const it = items[i];
         const w = pxToWidth(it.w !== null ? it.w : (sheet.defaultColWidth || 64));
         x += '<col min="' + (it.c + 1) + '" max="' + (items[j].c + 1) + '" width="' + w + '"' + (it.s ? ' style="' + it.s + '"' : '') +
-          (it.hidden ? ' hidden="1"' : '') + (it.w !== null ? ' customWidth="1"' : '') + '/>';
+          (it.hidden ? ' hidden="1"' : '') + (it.w !== null ? ' customWidth="1"' : '') + (it.lv ? ' outlineLevel="' + it.lv + '"' : '') + '/>';
         i = j + 1;
       }
       parts.push(x + '</cols>');
@@ -857,6 +858,7 @@
     sheet.hiddenRows.forEach(function (r) { rowSet.add(r); });
     if (sheet.filterHidden) sheet.filterHidden.forEach(function (r) { rowSet.add(r); });
     sheet.rowStyles.forEach(function (v, r) { rowSet.add(r); });
+    if (sheet.rowLevels) sheet.rowLevels.forEach(function (v, r) { rowSet.add(r); });
     const byRow = new Map();
     let last = -1;
     keys.forEach(function (k) {
@@ -875,6 +877,7 @@
       if (rs) rx += ' s="' + st.xf(rs, false) + '" customFormat="1"';
       if (sheet.rowHeights.has(r)) rx += ' ht="' + pxToPt(sheet.rowHeights.get(r)) + '"' + (sheet.autoRows && sheet.autoRows.has(r) ? '' : ' customHeight="1"');
       if (sheet.hiddenRows.has(r) || (sheet.filterHidden && sheet.filterHidden.has(r))) rx += ' hidden="1"';
+      if (sheet.rowLevels && sheet.rowLevels.get(r)) rx += ' outlineLevel="' + sheet.rowLevels.get(r) + '"';
       const ks = byRow.get(r);
       if (!ks) { parts.push(rx + '/>'); return; }
       const cx = [];
@@ -1461,6 +1464,7 @@
           if (setWidth) sheet.colWidths.set(c, px);
           if (hidden) sheet.hiddenCols.add(c);
           if (st) sheet.colStyles.set(c, st);
+          if (+at(col, 'outlineLevel') > 0) sheet.colLevels.set(c, Math.min(7, +at(col, 'outlineLevel')));
         }
       });
       hasColStyles = sheet.colStyles.size > 0;
@@ -1478,6 +1482,7 @@
         if (!custom && px !== sheet.defaultRowHeight) sheet.autoRows.add(r);
       }
       if (truthy(at(row, 'hidden'), false)) hiddenRowList.push(r);
+      if (+at(row, 'outlineLevel') > 0) sheet.rowLevels.set(r, Math.min(7, +at(row, 'outlineLevel')));
       let rowStyle = null;
       if (truthy(at(row, 'customFormat'), false) && at(row, 's') !== undefined) {
         rowStyle = styles.xfs[+at(row, 's')];

@@ -55,6 +55,8 @@
       this.colWidths = new Map();
       this.rowHeights = new Map();
       this.autoRows = new Set(); // rows whose height follows their content (wrapped text), not set by hand
+      this.rowLevels = new Map(); // outline (Group): row -> level 1..7
+      this.colLevels = new Map(); // outline (Group): column -> level 1..7
       this.hiddenRows = new Set();
       this.hiddenCols = new Set();
       this.filterHidden = new Set();

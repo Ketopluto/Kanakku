@@ -459,6 +459,7 @@
     }, true);
 
     OX.Ribbon.registerTab({ id: 'review', label: 'Review', groups: [
+      { label: 'Proofing', items: [{ big: true, icon: 'find', label: 'Spelling', cmd: 'spelling', title: 'Check spelling (F7)' }] },
       { label: 'Comments', items: [
         { big: true, icon: 'commentNew', label: 'New Comment', cmd: 'newComment' },
         { stack: [{ icon: 'comment', label: 'Delete', cmd: 'deleteComment' }, { icon: 'prev', label: 'Previous', cmd: 'prevComment' }, { icon: 'next', label: 'Next', cmd: 'nextComment' }] },

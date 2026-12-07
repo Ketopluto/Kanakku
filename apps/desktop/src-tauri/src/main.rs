@@ -21,6 +21,7 @@ mod engine;
 mod files;
 mod recent;
 mod shadow;
+mod spell;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -294,6 +295,8 @@ fn main() {
             recent::recent_open,
             recent::recent_remove,
             recent::recent_clear,
+            spell::spell_check,
+            spell::spell_add,
             take_pending_opens,
             app_quit_ready,
             window_control,

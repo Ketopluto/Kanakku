@@ -418,6 +418,11 @@
           { big: true, icon: 'textcols', label: 'Text to Columns', cmd: 'textToColumns' },
           { big: true, icon: 'dedupe', label: 'Remove Duplicates', cmd: 'removeDuplicates' },
           { big: true, icon: 'validate', label: 'Data Validation', cmd: 'validation' }
+        ] },
+        // js/ui/outline.js
+        { label: 'Outline', items: [
+          { stack: [{ label: 'Group', cmd: 'outline.group', title: 'Group rows or columns (' + (OX.isMac ? '⇧⌘K' : 'Alt+Shift+Right') + ')' }, { label: 'Ungroup', cmd: 'outline.ungroup', title: 'Ungroup (' + (OX.isMac ? '⇧⌘J' : 'Alt+Shift+Left') + ')' }, { label: 'Clear Outline', cmd: 'outline.clear' }] },
+          { stack: [{ label: 'Show Detail', cmd: 'outline.showDetail' }, { label: 'Hide Detail', cmd: 'outline.hideDetail' }] }
         ] }
       ] },
       { id: 'view', label: 'View', groups: [

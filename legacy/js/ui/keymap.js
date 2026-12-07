@@ -88,7 +88,7 @@
     k('hyperlink', 'Insert hyperlink', ['Ctrl+K'], ['Cmd+K', 'Ctrl+K'], 'insertLink');
     k('note', 'Insert or edit a note', ['Shift+F2'], ['Shift+F2'], 'insertNote');
     k('comment', 'Insert a threaded comment, or reply', ['Ctrl+Shift+F2', 'Ctrl+Alt+M'], ['Cmd+Shift+F2', 'Cmd+Alt+M'], 'newComment');
-    later('spelling', 'Check spelling', ['F7'], ['F7'], 'No spelling checker yet');
+    k('spelling', 'Check spelling', ['F7'], ['F7'], 'spelling');
     later('thesaurus', 'Thesaurus', [], ['Shift+F7'], 'No thesaurus yet');
     sec('Entering and editing in a cell');
     k('editCell', 'Edit the active cell', ['F2'], ['F2', 'Ctrl+U'], 'edit.cell', { note: 'While editing, F2 switches between Edit and Enter mode' });
@@ -141,9 +141,9 @@
     k('unhideCols', 'Unhide columns', ['Ctrl+Shift+0'], ['Ctrl+Shift+0', 'Cmd+Shift+0'], 'unhideCols');
     k('insertSheet', 'Insert a sheet', ['Shift+F11', 'Alt+Shift+F1'], ['Shift+F11'], 'insertSheet');
     k('toggleObjects', 'Hide or show objects (charts, shapes, pictures)', ['Ctrl+6'], ['Ctrl+6'], 'view.toggleObjects');
-    later('group', 'Group rows or columns', ['Alt+Shift+Right'], ['Cmd+Shift+K'], 'No row/column grouping (outlines) yet');
-    later('ungroup', 'Ungroup rows or columns', ['Alt+Shift+Left'], ['Cmd+Shift+J'], 'No row/column grouping (outlines) yet');
-    later('outlineSymbols', 'Show or hide outline symbols', ['Ctrl+8'], ['Ctrl+8'], 'No row/column grouping (outlines) yet');
+    k('group', 'Group rows or columns', ['Alt+Shift+Right'], ['Cmd+Shift+K'], 'outline.group');
+    k('ungroup', 'Ungroup rows or columns', ['Alt+Shift+Left'], ['Cmd+Shift+J'], 'outline.ungroup');
+    k('outlineSymbols', 'Show or hide outline symbols', ['Ctrl+8'], ['Ctrl+8'], 'outline.symbols');
     sec('Moving around');
     b('arrows', 'Move one cell', ['Up', 'Down', 'Left', 'Right'], ['Up', 'Down', 'Left', 'Right']);
     b('edge', 'Move to the edge of the data', ['Ctrl+Up', 'Ctrl+Down', 'Ctrl+Left', 'Ctrl+Right'], ['Cmd+Up', 'Cmd+Down', 'Cmd+Left', 'Cmd+Right']);
@@ -206,7 +206,7 @@
     k('refreshAll', 'Refresh all PivotTables', ['Ctrl+Alt+F5'], ['Ctrl+Alt+F5'], 'pivot.refreshAll');
     k('chart', 'Insert a chart of the selection', ['Alt+F1'], ['Alt+F1'], 'chart.quick');
     k('chartF11', 'Insert a chart of the selection', ['F11'], ['F11'], 'chart.quick', { note: 'Excel puts it on a chart sheet; here it is placed on the sheet. On a Mac, F11 shows the desktop unless that is turned off in System Settings › Keyboard › Shortcuts' });
-    later('quickAnalysis', 'Quick Analysis', ['Ctrl+Q'], [], 'Not yet');
+    k('quickAnalysis', 'Quick Analysis', ['Ctrl+Q'], ['Ctrl+Q'], 'quickAnalysis');
     sec('View and window');
     k('ribbon', 'Show or hide the ribbon', ['Ctrl+F1'], ['Cmd+Alt+R'], 'toggleRibbon', { when: 'both' });
     k('fullScreen', 'Full screen', ['Ctrl+Shift+F1'], ['Cmd+Ctrl+F'], 'view.fullScreen', { when: 'both' });
