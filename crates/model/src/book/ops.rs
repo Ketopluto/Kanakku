@@ -438,6 +438,9 @@ impl Book {
                 });
                 self.put(sheet, dst, c, moved);
             }
+            if heights[i] != self.sheets[sheet].row_heights.get(&dst).copied() {
+                self.structure_changed();
+            }
             match heights[i] {
                 Some(h) => self.sheets[sheet].row_heights.insert(dst, h),
                 None => self.sheets[sheet].row_heights.remove(&dst),

@@ -24,9 +24,11 @@ use numfmt::input::Input;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value as Json;
 
+mod incr;
 mod ops;
 mod rules;
 mod sheets;
+pub use incr::{FullReason, Recalc};
 pub use ops::{parse_tsv, ColorBy, FindOptions, Hit, LookIn, SortKey};
 pub use rules::{CondEval, CondResult, RangeRule};
 pub use sheets::Borders;
@@ -291,6 +293,10 @@ pub struct Book {
     /// The calculation pass.
     pass: Flag<u64>,
     spill_seq: Flag<u64>,
+    /// Edits since the last recalculation.
+    pending: RefCell<incr::Pending>,
+    /// What incremental recalculation keeps between calculations.
+    incr: incr::State,
 }
 
 impl Default for Book {
@@ -311,6 +317,8 @@ impl Book {
             seq: 0,
             pass: Flag::new(0),
             spill_seq: Flag::new(0),
+            pending: RefCell::new(incr::Pending::default()),
+            incr: incr::State::default(),
         }
     }
 
@@ -330,6 +338,7 @@ impl Book {
     /// Replaces the cell at (r, c); `None` (or a cell with nothing in it) deletes it.
     pub fn put(&mut self, sheet: usize, r: u32, c: u32, cell: Option<Cell>) {
         let k = key(r, c);
+        self.touch(sheet, k);
         let sh = &mut self.sheets[sheet];
         match cell.filter(|c| !c.is_empty()) {
             None => {
@@ -344,6 +353,22 @@ impl Book {
             },
         }
         sh.computed.borrow_mut().remove(&k);
+    }
+
+    /// Logs a write to a cell for the next recalculation, with the shape of the array it spills now (the
+    /// first write of the cell since the last recalculation counts, as in v0's transactions).
+    fn touch(&mut self, sheet: usize, k: u64) {
+        let shape = self.sheets[sheet]
+            .computed
+            .get_mut()
+            .get(&k)
+            .and_then(|x| x.arr.as_ref().map(|m| (dim(m.rows), dim(m.cols))));
+        self.pending.get_mut().cells.entry((sheet, k)).or_insert(shape);
+    }
+
+    /// Something other than cells changed (v0 records an operation): the next recalculation is a full one.
+    pub(crate) fn structure_changed(&mut self) {
+        self.pending.get_mut().full = true;
     }
 
     /// What the user typed into (r, c) (v0 `setInput`): a formula, a number (the format the text implies
@@ -399,6 +424,7 @@ impl Book {
         if r1 == r2 && c1 == c2 {
             return;
         }
+        self.structure_changed();
         let mut keys: Vec<u64> = self.sheets[sheet]
             .cells
             .keys()
@@ -426,6 +452,7 @@ impl Book {
 
     /// Removes the merges overlapping a rectangle (v0 `Ops.unmerge`).
     pub fn unmerge(&mut self, sheet: usize, rect: Rect) {
+        self.structure_changed();
         self.sheets[sheet].merges.retain(|m| !overlaps(*m, rect));
     }
 
@@ -448,6 +475,7 @@ impl Book {
         {
             return Err(InputError("Cannot shift nonblank cells off of the worksheet.".into()));
         }
+        self.structure_changed();
         let name = self.sheets[sheet].name.clone();
         self.move_cells(sheet, &sh, &name);
         if count > 0 && at > 0 {
@@ -560,6 +588,7 @@ impl Book {
     /// (shifting the cells below up, or to the right left) (v0 `Ops.shiftCells`). References follow the
     /// moved cells; references entirely inside deleted cells become `#REF!`. Recalculate afterwards.
     pub fn shift_cells(&mut self, sheet: usize, rect: Rect, dir: Direction) {
+        self.structure_changed();
         let (r1, c1, r2, c2) = rect;
         let (height, width) = (r2 - r1 + 1, c2 - c1 + 1);
         let s = &mut self.sheets[sheet];
@@ -803,7 +832,11 @@ impl Book {
             }
         }
         if what == Clear::All {
+            let before = self.sheets[sheet].merges.len();
             self.sheets[sheet].merges.retain(|m| !(m.0 >= r1 && m.2 <= r2 && m.1 >= c1 && m.3 <= c2));
+            if self.sheets[sheet].merges.len() != before {
+                self.structure_changed();
+            }
         }
     }
 
@@ -1008,7 +1041,11 @@ impl Book {
                 let (r, c) = rc(k);
                 self.put(clip.sheet, r, c, None);
             }
+            let before = self.sheets[clip.sheet].merges.len();
             self.sheets[clip.sheet].merges.retain(|m| !(m.0 >= src.0 && m.2 <= src.2 && m.1 >= src.1 && m.3 <= src.3));
+            if self.sheets[clip.sheet].merges.len() != before {
+                self.structure_changed();
+            }
         }
         for ty in 0..ny {
             for tx in 0..nx {
@@ -1041,6 +1078,9 @@ impl Book {
                             }
                         }
                     }
+                    if !clip.merges.is_empty() || merges.len() != self.sheets[sheet].merges.len() {
+                        self.structure_changed();
+                    }
                     self.sheets[sheet].merges = merges;
                 }
             }
@@ -1056,17 +1096,22 @@ impl Book {
                 dc: i64::from(c0) - i64::from(src.1),
                 to_sheet: to.as_deref(),
             };
-            for other in &mut self.sheets {
+            let mut rewritten = Vec::new();
+            for (si, other) in self.sheets.iter_mut().enumerate() {
                 let host = other.name.clone();
-                for (_, cell) in other.cells.values_mut() {
+                for (k, (_, cell)) in &mut other.cells {
                     if let Content::Formula(ast) = &cell.content {
                         let (g, changed) = adjust::for_move(ast, &host, &mv);
                         // v0 keeps the value until the recalculation
                         if changed {
                             cell.content = Content::Formula(Arc::new(g));
+                            rewritten.push((si, *k));
                         }
                     }
                 }
+            }
+            for (si, k) in rewritten {
+                self.touch(si, k);
             }
             // rule formulas pointing into the cut block follow it too
             self.adjust_rules(&|host, a| adjust::for_move(a, host, &mv));
@@ -1119,6 +1164,7 @@ impl Book {
 
     /// Sets the style of whole rows (`Axis::Rows`) or columns; `None` removes it.
     pub fn set_band_style(&mut self, sheet: usize, axis: Axis, i: u32, style: Option<Arc<Style>>) {
+        self.structure_changed();
         let sh = &mut self.sheets[sheet];
         let map = if axis == Axis::Rows { &mut sh.row_styles } else { &mut sh.col_styles };
         match style {
@@ -1203,6 +1249,7 @@ impl Book {
         }
         let src = if formula_text.starts_with('=') { formula_text.to_string() } else { format!("={formula_text}") };
         let ast = formula::parse(&src[1..]).map_err(|e| InputError(e.0))?;
+        self.structure_changed();
         self.names.insert(
             Self::name_key(name, scope),
             DefinedName { name: name.to_string(), ast: Arc::new(ast), sheet: scope.map(str::to_string) },
@@ -1212,6 +1259,7 @@ impl Book {
 
     /// Removes a defined name.
     pub fn delete_name(&mut self, name: &str, scope: Option<&str>) {
+        self.structure_changed();
         self.names.remove(&Self::name_key(name, scope));
     }
 
@@ -1234,7 +1282,7 @@ impl Book {
     /// pass: an array a stale spill area held back spills only in the next pass, and its readers go after it
     /// only in the one after. At most [`MAX_RESPILL`] more passes (v0 `Workbook.MAX_RESPILL`), so that a
     /// layout that keeps flipping still ends.
-    pub fn recalc(&self) {
+    fn full_recalc(&self) {
         for n in 0..=MAX_RESPILL {
             self.full_pass();
             let changed = self.sheets.iter().any(|sh| {
@@ -1253,6 +1301,7 @@ impl Book {
     }
 
     fn full_pass(&self) {
+        let mut n_formulas = 0;
         self.pass.set(self.pass.get() + 1);
         self.circular.borrow_mut().clear();
         // formulas in first-write order, sheet by sheet; per sheet, formula rows by column (columns in the
@@ -1263,6 +1312,7 @@ impl Book {
             let prev = std::mem::take(&mut *sh.spill.borrow_mut());
             *sh.prev_spill.borrow_mut() = Some(prev);
             let order = sh.formulas_in_order();
+            n_formulas += order.len();
             let mut idx = ColIndex::default();
             for &k in &order {
                 let (r, c) = rc(k);
@@ -1274,6 +1324,7 @@ impl Book {
             }
             by_col.push(idx);
         }
+        self.incr.full_pass_starts(n_formulas);
         // the previous pass's arrays: readers of their area go after their anchors
         let mut spill_rects: Vec<(usize, u64, Rect)> = Vec::new();
         for (s, sh) in self.sheets.iter().enumerate() {
@@ -1528,12 +1579,21 @@ impl Book {
                         .any(|&(r1, c1, r2, c2)| (r1..=r2).contains(&(r + i)) && (c1..=c2).contains(&(c + j)));
                     if occupied || other || merged {
                         blocked = true;
+                        if other {
+                            self.incr.spill_conflict.set(true);
+                        }
                         break 'scan;
                     }
                 }
             }
         }
         if blocked {
+            // remembered so that clearing what's in the way re-spills it (incremental recalculation)
+            if let Some((_, cell)) = sh.cells.get(&at) {
+                if let Content::Formula(ast) = &cell.content {
+                    self.incr.block(si, at, ast, r + rows - 1, c + cols - 1);
+                }
+            }
             return (Value::Err(ErrCode::Spill), None);
         }
         let cells: Vec<Value> = m

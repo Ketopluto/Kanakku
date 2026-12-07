@@ -43,14 +43,6 @@ fn rect(st: &Json) -> (u32, u32, u32, u32) {
     (q[0], q[1], q[2], q[3])
 }
 
-fn toggle(set: &mut rustc_hash::FxHashSet<u32>, i: u32, on: bool) {
-    if on {
-        set.insert(i);
-    } else {
-        set.remove(&i);
-    }
-}
-
 /// Applies a sheet-level step: sheets renamed, deleted and added back, moved; notes, borders, rules.
 fn apply_sheet(b: &mut Book, s: usize, st: &Json) {
     match text(&st["op"]) {
@@ -136,8 +128,11 @@ fn apply(b: &mut Book, st: &Json) {
         "delname" => b.delete_name(text(&st["n"]), st["scope"].as_str()),
         "style" => b.set_style(s, num(&st["r"]), num(&st["c"]), nf_style()),
         "bandstyle" => b.set_band_style(s, axis(), num(&st["i"]), nf_style()),
-        "hide" => toggle(&mut b.sheets[s].hidden_rows, num(&st["r"]), st["on"].as_bool().unwrap_or(false)),
-        "filter" => toggle(&mut b.sheets[s].filtered_rows, num(&st["r"]), st["on"].as_bool().unwrap_or(false)),
+        "hide" => {
+            let r = num(&st["r"]);
+            b.hide(s, Axis::Rows, r, r, st["on"].as_bool().unwrap_or(false));
+        }
+        "filter" => b.set_filtered(s, num(&st["r"]), st["on"].as_bool().unwrap_or(false)),
         "shift" => {
             let _ = b.shift(s, axis(), num(&st["at"]), st["count"].as_i64().unwrap_or(0));
         }
@@ -325,15 +320,42 @@ fn dump(b: &Book) -> String {
     )
 }
 
+/// `book_steps steps.json`: the window after each step. `book_steps steps.json --twin`: the same steps on two
+/// workbooks, one recalculated incrementally and one fully after every step; prints how many steps went
+/// incrementally and the first step whose window differs (exit status 1).
 fn main() {
     let file = std::env::args().nth(1).expect("steps.json");
+    let twin = std::env::args().nth(2).as_deref() == Some("--twin");
     let steps: Vec<Json> = serde_json::from_str(&std::fs::read_to_string(file).expect("read")).expect("json");
     let mut b = Book::new(2);
+    let mut full = Book::new(2);
     let mut out = Vec::with_capacity(steps.len());
-    for st in &steps {
+    let mut kinds: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for (i, st) in steps.iter().enumerate() {
         apply(&mut b, st);
         b.recalc();
-        out.push(dump(&b));
+        if twin {
+            *kinds.entry(format!("{:?}", b.last_recalc())).or_default() += 1;
+            apply(&mut full, st);
+            full.recalc_full();
+            let (x, y) = (dump(&b), dump(&full));
+            if x != y {
+                let fields = [
+                    "values", "circular", "held", "merges", "typed", "shown", "notes", "styles", "book", "cond",
+                    "valid",
+                ];
+                let diff: Vec<&str> =
+                    x.split('|').zip(y.split('|')).zip(fields).filter(|((p, q), _)| p != q).map(|(_, f)| f).collect();
+                println!("twin differs after step {i} ({:?}): {} {st}", b.last_recalc(), diff.join(","));
+                std::process::exit(1);
+            }
+        } else {
+            out.push(dump(&b));
+        }
     }
-    println!("{}", out.join("\n"));
+    if twin {
+        println!("twin ok: {kinds:?}");
+    } else {
+        println!("{}", out.join("\n"));
+    }
 }

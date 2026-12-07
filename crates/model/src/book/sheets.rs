@@ -89,6 +89,7 @@ impl Book {
     /// # Errors
     /// The name is taken or not allowed.
     pub fn add_sheet(&mut self, name: Option<&str>, index: Option<usize>) -> Result<usize, InputError> {
+        self.structure_changed();
         let name = name.map_or_else(|| self.next_sheet_name(), str::to_string);
         if self.sheet_by_name(&name).is_some() {
             return Err(InputError(format!("A sheet named \"{name}\" already exists.")));
@@ -105,6 +106,7 @@ impl Book {
     /// # Errors
     /// It is the only sheet.
     pub fn remove_sheet(&mut self, sheet: usize) -> Result<(), InputError> {
+        self.structure_changed();
         if self.sheets.len() <= 1 {
             return Err(InputError("A workbook must contain at least one visible sheet.".into()));
         }
@@ -145,6 +147,7 @@ impl Book {
     /// # Errors
     /// The name is taken by another sheet or not allowed.
     pub fn rename_sheet(&mut self, sheet: usize, name: &str) -> Result<(), InputError> {
+        self.structure_changed();
         let name = name.trim_matches(is_js_space).to_string();
         check_sheet_name(&name)?;
         if self.sheet_by_name(&name).is_some_and(|i| i != sheet) {
@@ -188,6 +191,7 @@ impl Book {
 
     /// Moves a sheet to another place in the tab order (v0 `moveSheet`).
     pub fn move_sheet(&mut self, from: usize, to: usize) {
+        self.structure_changed();
         if from == to || from >= self.sheets.len() || to >= self.sheets.len() {
             return;
         }
@@ -294,6 +298,7 @@ impl Book {
 
     /// Hides or shows rows or columns `from..=to` (v0 `Ops.hide`).
     pub fn hide(&mut self, sheet: usize, axis: Axis, from: u32, to: u32, hide: bool) {
+        self.structure_changed();
         let set = match axis {
             Axis::Rows => &mut self.sheets[sheet].hidden_rows,
             Axis::Cols => &mut self.sheets[sheet].hidden_cols,
@@ -307,8 +312,20 @@ impl Book {
         }
     }
 
+    /// Hides (or shows) a row as filtered out (an AutoFilter's choice); SUBTOTAL and AGGREGATE skip it.
+    pub fn set_filtered(&mut self, sheet: usize, row: u32, filtered: bool) {
+        self.structure_changed();
+        let set = &mut self.sheets[sheet].filtered_rows;
+        if filtered {
+            set.insert(row);
+        } else {
+            set.remove(&row);
+        }
+    }
+
     /// Sets column widths (v0 `Ops.setColWidth`: rounded, not below 0).
     pub fn set_col_width(&mut self, sheet: usize, cols: &[u32], w: f64) {
+        self.structure_changed();
         let w = numfmt::jsnum::js_round(w).max(0.0);
         for &c in cols {
             self.sheets[sheet].col_widths.insert(c, w);
@@ -317,6 +334,7 @@ impl Book {
 
     /// Sets row heights (v0 `Ops.setRowHeight`: rounded, not below 0).
     pub fn set_row_height(&mut self, sheet: usize, rows: &[u32], h: f64) {
+        self.structure_changed();
         let h = numfmt::jsnum::js_round(h).max(0.0);
         for &r in rows {
             self.sheets[sheet].row_heights.insert(r, h);
@@ -325,6 +343,7 @@ impl Book {
 
     /// Freezes the top `rows` rows and left `cols` columns (v0 `Ops.freeze`; 0, 0 unfreezes).
     pub fn freeze(&mut self, sheet: usize, rows: u32, cols: u32) {
+        self.structure_changed();
         self.sheets[sheet].freeze = (rows, cols);
     }
 }
