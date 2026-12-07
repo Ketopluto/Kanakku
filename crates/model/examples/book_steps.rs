@@ -52,7 +52,7 @@ fn apply_sheet(b: &mut Book, s: usize, st: &Json) {
             let _ = b.rename_sheet(s, text(&st["name"]));
         }
         "resheet" => {
-            let name = b.sheets[s].name.clone();
+            let name = b.sheets[s].name().to_string();
             if b.remove_sheet(s).is_ok() {
                 let _ = b.add_sheet(Some(&name), Some(s));
             }
@@ -257,7 +257,7 @@ fn dump(b: &Book) -> String {
         .sheets
         .iter()
         .map(|sh| {
-            let mut m: Vec<String> = sh.merges.iter().map(|m| format!("{} {} {} {}", m.0, m.1, m.2, m.3)).collect();
+            let mut m: Vec<String> = sh.merges().iter().map(|m| format!("{} {} {} {}", m.0, m.1, m.2, m.3)).collect();
             m.sort();
             m.join(";")
         })
@@ -300,7 +300,7 @@ fn dump(b: &Book) -> String {
     let sheet_names: Vec<String> = b
         .sheets
         .iter()
-        .map(|s| format!("{}[{}][{}]", s.name, ranges(&s.cond_formats), ranges(&s.validations)))
+        .map(|s| format!("{}[{}][{}]", s.name(), ranges(&s.cond_formats), ranges(&s.validations)))
         .collect();
     let (cond, valid) = rules_dump(b);
     let book = format!("{}:{}", sheet_names.join("/"), names.join(";"));

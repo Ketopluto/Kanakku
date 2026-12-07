@@ -152,3 +152,15 @@ T.suite('incremental recalc: an array blocked by another array spills once that 
   wb.tx('e', function () { wb.setInput(sh, 1, 0, '7'); });
   T.eq(sh.getValue(0, 1), 1, 'B1 spills'); T.eq(sh.getValue(2, 1), 3);
 });
+
+T.suite('a volatile name makes its readers volatile', function () {
+  // a name for INDIRECT(...) follows the cell it points to
+  const wb = T.wb({ C1: '2', B2: '7' });
+  const sh = wb.sheets[0];
+  wb.tx('n', function () { wb.defineName('N', '=INDIRECT("B"&C1)'); });
+  wb.tx('t', function () { wb.setInput(sh, 0, 3, '=N'); });
+  T.eq(sh.getValue(0, 3), 7, 'before');
+  wb.tx('t', function () { wb.setInput(sh, 1, 1, '8'); });
+  T.eq(sh.getValue(0, 3), 8, 'after the cell it points to changes');
+});
+

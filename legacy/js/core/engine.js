@@ -756,6 +756,24 @@
       cell._pass = this.pass;
     }
 
+    /** Whether a formula is volatile, through the names it uses too (a name for INDIRECT(...) is). */
+    isVolatile(ast, host) {
+      const self = this, seen = new Set();
+      let v = false;
+      const visit = function (a, h) {
+        F.walk(a, function (n) {
+          if (v) return;
+          if (n.t === 'fn' && OX.VOLATILE && OX.VOLATILE[n.name]) v = true;
+          else if (n.t === 'name') {
+            const def = self.lookupName(n.name, n.sheet ? self.getSheet(n.sheet) : h);
+            if (def && !seen.has(def)) { seen.add(def); visit(def.ast, def.sheet ? self.getSheet(def.sheet) : h); }
+          }
+        });
+      };
+      visit(ast, host);
+      return v;
+    }
+
     /** Static precedents of a formula: array of {sheet, r1,c1,r2,c2}. */
     precedents(sheet, cell, key) {
       if (cell._deps && cell._depsVer === this.namesVersion && cell._depsKey === key) return cell._deps;
@@ -815,7 +833,7 @@
     }
     _indexFormula(sh, k, cell, get, volatile) {
       const e = { sheet: sh, key: k, cell: cell };
-      if (F.isVolatile(cell.f)) volatile.push(e);
+      if (this.isVolatile(cell.f, sh)) volatile.push(e);
       const deps = this.precedents(sh, cell, k);
       for (let i = 0; i < deps.length; i++) {
         const d = deps[i];

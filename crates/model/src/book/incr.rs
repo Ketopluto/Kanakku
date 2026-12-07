@@ -179,18 +179,6 @@ impl Dirty {
     }
 }
 
-fn is_volatile(ast: &Node) -> bool {
-    let mut v = false;
-    walk(ast, &mut |n| {
-        if let Node::Fn(name, _) = n {
-            if calc::fns::is_volatile(name) {
-                v = true;
-            }
-        }
-    });
-    v
-}
-
 impl Book {
     /// How the last recalculation ran.
     #[must_use]
@@ -260,6 +248,42 @@ impl Book {
             .is_some_and(|(_, cell)| matches!(&cell.content, Content::Formula(a) if Arc::ptr_eq(a, &d.ast)))
     }
 
+    /// Whether a formula is volatile, through the names it uses too (a name for `INDIRECT(...)` is; v0
+    /// `isVolatile`).
+    fn is_volatile(&self, ast: &Node, host: Option<usize>, seen: &mut Vec<*const Node>) -> bool {
+        let mut v = false;
+        let mut names = Vec::new();
+        walk(ast, &mut |n| match n {
+            Node::Fn(name, _) if calc::fns::is_volatile(name) => v = true,
+            Node::Name(name, qual) => names.push((name.clone(), qual.clone())),
+            _ => {}
+        });
+        if v {
+            return true;
+        }
+        for (name, qual) in names {
+            let scope = match &qual {
+                Some(q) => self.sheet_by_name(q),
+                None => host,
+            };
+            let Some(def) = self.find_name(&name, scope) else { continue };
+            let ptr = Arc::as_ptr(&def.ast);
+            if seen.contains(&ptr) {
+                continue;
+            }
+            seen.push(ptr);
+            let h = match &def.sheet {
+                Some(sn) => self.sheet_by_name(sn),
+                None => host,
+            };
+            let ast = Arc::clone(&def.ast);
+            if self.is_volatile(&ast, h, seen) {
+                return true;
+            }
+        }
+        false
+    }
+
     fn build_index(&self) -> DepIndex {
         let mut idx = DepIndex::default();
         for s in 0..self.sheets.len() {
@@ -278,7 +302,7 @@ impl Book {
         }
         idx.indexed.insert((s, k), Arc::clone(ast));
         let e = Dep { sheet: s, key: k, ast: Arc::clone(ast) };
-        if is_volatile(ast) {
+        if self.is_volatile(ast, Some(s), &mut Vec::new()) {
             idx.volatile.push(e.clone());
         }
         for (ts, rect) in self.precedents(s, k) {
@@ -644,5 +668,20 @@ mod tests {
         set(&mut b, 0, "A1", "2");
         b.recalc();
         assert_eq!((b.last_recalc(), val(&b, 0, "D1")), (Recalc::Incremental, Value::Num(2.0)));
+    }
+
+    /// A name whose formula is volatile makes the formulas using it volatile.
+    #[test]
+    fn a_volatile_name_makes_its_readers_volatile() {
+        let mut b = Book::new(1);
+        set(&mut b, 0, "C1", "2");
+        set(&mut b, 0, "B2", "7");
+        b.define_name("N", "=INDIRECT(\"B\"&C1)", None).expect("name");
+        set(&mut b, 0, "D1", "=N");
+        b.recalc();
+        assert_eq!(val(&b, 0, "D1"), Value::Num(7.0));
+        set(&mut b, 0, "B2", "8");
+        b.recalc();
+        assert_eq!((b.last_recalc(), val(&b, 0, "D1")), (Recalc::Incremental, Value::Num(8.0)));
     }
 }

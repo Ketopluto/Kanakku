@@ -126,22 +126,22 @@ impl Default for Computed {
 /// A sheet.
 #[derive(Debug, Default)]
 pub struct Sheet {
-    /// Its name.
-    pub name: String,
+    /// Its name (renamed through [`Book::rename_sheet`], which rewrites references to it).
+    pub(crate) name: String,
     /// Cells by key, with the sequence number of their first write (v0 iterates cells in that order).
     cells: FxHashMap<u64, (u64, Cell)>,
     /// Rows hidden by hand.
-    pub hidden_rows: FxHashSet<u32>,
+    pub(crate) hidden_rows: FxHashSet<u32>,
     /// Rows hidden by a filter.
-    pub filtered_rows: FxHashSet<u32>,
+    pub(crate) filtered_rows: FxHashSet<u32>,
     /// Merged areas (a spill can't cover one).
-    pub merges: Vec<(u32, u32, u32, u32)>,
+    pub(crate) merges: Vec<(u32, u32, u32, u32)>,
     /// Column widths in pixels (CELL("width")).
     pub col_widths: FxHashMap<u32, f64>,
     /// Row heights in points.
     pub row_heights: FxHashMap<u32, f64>,
     /// Columns hidden by hand.
-    pub hidden_cols: FxHashSet<u32>,
+    pub(crate) hidden_cols: FxHashSet<u32>,
     /// Frozen rows and columns at the top left.
     pub freeze: (u32, u32),
     /// Conditional formats, in priority order.
@@ -149,9 +149,9 @@ pub struct Sheet {
     /// Data validations (the last one covering a cell applies).
     pub validations: Vec<RangeRule>,
     /// Styles of whole rows (a cell without its own style takes its row's, then its column's).
-    pub row_styles: BandStyles,
+    pub(crate) row_styles: BandStyles,
     /// Styles of whole columns.
-    pub col_styles: BandStyles,
+    pub(crate) col_styles: BandStyles,
     /// Calculated formula state by key.
     computed: RefCell<FxHashMap<u64, Computed>>,
     /// Spilled cells: key -> (anchor key, sequence of the write).
@@ -161,6 +161,30 @@ pub struct Sheet {
 }
 
 impl Sheet {
+    /// Its name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Its merged areas.
+    #[must_use]
+    pub fn merges(&self) -> &[(u32, u32, u32, u32)] {
+        &self.merges
+    }
+
+    /// Rows hidden by the user (not by a filter).
+    #[must_use]
+    pub fn hidden_rows(&self) -> &FxHashSet<u32> {
+        &self.hidden_rows
+    }
+
+    /// Rows a filter hides.
+    #[must_use]
+    pub fn filtered_rows(&self) -> &FxHashSet<u32> {
+        &self.filtered_rows
+    }
+
     fn new(name: &str) -> Self {
         Self { name: name.to_string(), ..Self::default() }
     }
@@ -287,7 +311,7 @@ pub struct Book {
     /// Cells reported in circular chains by the last calculation (`Sheet1!A1`).
     pub circular: RefCell<Vec<String>>,
     /// The local year (dates typed without one).
-    pub year: i32,
+    pub(crate) year: i32,
     /// Sequence for first writes and spills.
     seq: u64,
     /// The calculation pass.
