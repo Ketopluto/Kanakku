@@ -1147,6 +1147,18 @@
           if (res.changed) self._put(sh, k, Object.assign({}, cell, { f: res.ast, val: undefined, arr: undefined, _deps: null, _pass: undefined }));
         });
       });
+      // its own names go with it; other names' references to it become #REF! (as in Excel)
+      const names = this.names, lo = sheet.name.toLowerCase();
+      const before = new Map(names);
+      names.forEach(function (def, key) {
+        if (def.sheet && def.sheet.toLowerCase() === lo) { names.delete(key); return; }
+        const res = F.deleteSheetRefs(def.ast, sheet.name);
+        if (res.changed) names.set(key, Object.assign({}, def, { ast: res.ast }));
+      });
+      const after = new Map(names);
+      const setNames = function (m) { names.clear(); m.forEach(function (v, k) { names.set(k, v); }); self._namesVer = (self._namesVer || 0) + 1; };
+      this.recordOp(function () { setNames(before); }, function () { setNames(after); });
+      this._namesVer = (this._namesVer || 0) + 1;
       this.sheets.splice(idx, 1);
       const sheets = this.sheets;
       this.recordOp(function () { sheets.splice(idx, 0, sheet); }, function () { sheets.splice(sheets.indexOf(sheet), 1); });
@@ -1166,11 +1178,20 @@
           if (res.changed) self._put(sh, k, Object.assign({}, cell, { f: res.ast, _deps: null }));
         });
       });
-      this.names.forEach(function (def) {
+      // names: references renamed; names local to the sheet re-keyed under its new name (they were left under
+      // the old one, where lookups no longer found them)
+      const names = this.names, before = new Map(names), moved = [];
+      names.forEach(function (def, key) {
         const res = F.renameSheet(def.ast, old, newName);
-        if (res.changed) self.setProp(def, 'ast', res.ast);
-        if (def.sheet && def.sheet.toLowerCase() === old.toLowerCase()) self.setProp(def, 'sheet', newName);
+        const local = def.sheet && def.sheet.toLowerCase() === old.toLowerCase();
+        if (!res.changed && !local) return;
+        const nd = Object.assign({}, def, { ast: res.ast }, local ? { sheet: newName } : {});
+        if (local) { names.delete(key); moved.push(nd); } else names.set(key, nd);
       });
+      moved.forEach(function (nd) { names.set(newName.toLowerCase() + '!' + nd.name.toUpperCase(), nd); });
+      const after = new Map(names);
+      const setNames = function (m) { names.clear(); m.forEach(function (v, k) { names.set(k, v); }); self._namesVer = (self._namesVer || 0) + 1; };
+      this.recordOp(function () { setNames(before); }, function () { setNames(after); });
       this._namesVer = (this._namesVer || 0) + 1;
       this.setProp(sheet, 'name', newName);
       this.version++;

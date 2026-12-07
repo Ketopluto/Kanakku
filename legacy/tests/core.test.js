@@ -208,6 +208,31 @@ T.suite('engine: sheet rename/delete', function () {
   T.eq(T.val(wb, 'Calc!A1'), 10);
 });
 
+T.suite('engine: names follow sheet rename/delete', function () {
+  const wb = T.wb({ 'Data!A1': '5', 'Calc!A1': '7' }, ['Data', 'Calc']);
+  const data = wb.getSheet('Data');
+  wb.tx('n', function () {
+    wb.defineName('Local', '=Data!$A$1*2', 'Data'); wb.defineName('Other', '=Calc!$A$1');
+    wb.setInput(data, 1, 0, '=Local'); wb.setInput(data, 2, 0, '=Other');
+  });
+  T.eq(T.val(wb, 'Data!A2'), 10);
+  // a name local to a renamed sheet still works there
+  wb.tx('r', function () { wb.renameSheet(data, 'Numbers'); });
+  T.eq(T.val(wb, 'Numbers!A2'), 10, 'local name found after rename');
+  wb.undo();
+  T.eq(T.val(wb, 'Data!A2'), 10);
+  // deleting a sheet takes its local names; references to it in other names become #REF!
+  wb.tx('d', function () { wb.removeSheet(wb.getSheet('Calc')); });
+  T.eq(T.val(wb, 'Data!A3').code, '#REF!');
+  T.eq(OX.Formula.toString(wb.names.get('OTHER').ast), '#REF!');
+  wb.undo();
+  T.eq(T.val(wb, 'Data!A3'), 7);
+  wb.tx('d', function () { wb.removeSheet(data); wb.addSheet('Data'); });
+  T.eq(wb.names.has('data!LOCAL'), false, 'local name gone with its sheet');
+  wb.undo();
+  T.eq(wb.names.has('data!LOCAL'), true);
+});
+
 T.suite('formula transforms', function () {
   const tr = function (f, dr, dc) { return '=' + OX.Formula.toString(OX.Formula.translate(OX.Formula.parse(f), dr, dc)); };
   T.eq(tr('=A1+$B$1+B$2+$C3', 1, 1), '=B2+$B$1+C$2+$C4');

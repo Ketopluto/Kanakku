@@ -4,7 +4,7 @@
 cells, ranges, other sheets, spills (A1#), names, volatile INDIRECT/OFFSET, SUBTOTAL over hidden and filtered
 rows; number formats set before typing ('@' keeps text, an implied format applies only without one), merges
 (they block spills), row and column styles, style patches, clearing, Ctrl+Enter fills, fill series, copy and paste, sort, remove duplicates, text to
-columns, replace, rows, columns and cells inserted
+columns, replace, sheets renamed, deleted and moved, notes, borders, rows, columns and cells inserted
 and deleted, and several edits in one
 transaction.
 
@@ -149,7 +149,27 @@ for _ in range(N):
     if special < .03:
         k = .977   # copy and paste: 3% of the steps
     s = 0 if rnd.random() < .8 else 1
-    if .06 <= special < .08:
+    if .08 <= special < .095:
+        # sheets (renamed, deleted and added back, moved), notes, borders. Acyclic seeds keep the first sheet's
+        # names away from the second's (a reference by name would then read the other way) and don't move
+        kind = rnd.random()
+        if kind < .3:
+            if ACYCLIC: name = rnd.choice(["Sheet1", "Main"] if s == 0 else ["Sheet2", "Data", "My Sheet", "sheet2"])
+            else: name = rnd.choice(["Sheet1", "Sheet2", "Data", "Main", "My Sheet", " Pad ", "Bad:Name", "History", "'Q'"])
+            steps.append({"op": "rename", "s": s, "name": name})
+        elif kind < .4:
+            steps.append({"op": "resheet", "s": s})
+        elif kind < .45 and not ACYCLIC:
+            steps.append({"op": "movesheet", "s": s})
+        elif kind < .75:
+            steps.append({"op": "note", "s": s, "r": rnd.randrange(ROWS), "c": rnd.randrange(COLS), "note": rnd.choice(["hi", "x", "", None])})
+        else:
+            rect = small_rect()
+            if rnd.random() < .15: rect = [0, rect[1], 1048575, rect[3]]
+            steps.append({"op": "borders", "s": s, "rect": rect,
+                          "preset": rnd.choice(["none", "all", "outer", "thickOuter", "inner", "top", "bottom", "left", "right", "bottomDouble"]),
+                          "color": rnd.choice([None, "#ff0000"]), "line": rnd.choice([None, "dashed"])})
+    elif .06 <= special < .08:
         # range commands: sort, remove duplicates, text to columns, replace
         kind = rnd.random()
         r, c = rnd.randrange(ROWS - 1), rnd.randrange(COLS)

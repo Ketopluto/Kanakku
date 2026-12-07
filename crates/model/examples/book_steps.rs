@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use calc::Value;
-use model::book::{Axis, Book, Clear, ColorBy, Content, Direction, FindOptions, PasteMode, SortKey, Style};
+use model::book::{Axis, Book, Borders, Clear, ColorBy, Content, Direction, FindOptions, PasteMode, SortKey, Style};
 use serde_json::Value as Json;
 
 fn hex(b: &[u8]) -> String {
@@ -159,6 +159,22 @@ fn apply(b: &mut Book, st: &Json) {
             let ts = usize::try_from(st["ts"].as_u64().unwrap_or(0)).unwrap_or(0);
             let _ = b.paste(ts, (q[0], q[1], q[2], q[3]), &clip, mode);
         }
+        "rename" => {
+            let _ = b.rename_sheet(s, text(&st["name"]));
+        }
+        "resheet" => {
+            let name = b.sheets[s].name.clone();
+            if b.remove_sheet(s).is_ok() {
+                let _ = b.add_sheet(Some(&name), Some(s));
+            }
+        }
+        "movesheet" => b.move_sheet(s, 1 - s),
+        "note" => b.set_note(s, num(&st["r"]), num(&st["c"]), st["note"].as_str()),
+        "borders" => {
+            if let Some(p) = Borders::from_name(text(&st["preset"])) {
+                b.apply_borders(s, rect(st), p, st["color"].as_str(), st["line"].as_str());
+            }
+        }
         "merge" => b.merge(s, rect(st)),
         "unmerge" => b.unmerge(s, rect(st)),
         _ => {}
@@ -201,14 +217,35 @@ fn dump(b: &Book) -> String {
             }
         }
     }
+    // notes and the style in effect (keys sorted), each window cell; sheet names and defined names
+    let (mut notes, mut styles) = (Vec::new(), Vec::new());
+    for sheet in &b.sheets {
+        for r in 0..14 {
+            for c in 0..8 {
+                notes.push(hex(sheet.cell(r, c).and_then(|x| x.note.as_deref()).unwrap_or("").as_bytes()));
+                let st = sheet.style_at(r, c).map_or_else(String::new, |s| {
+                    let m: serde_json::Map<String, Json> = s.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                    Json::Object(m).to_string()
+                });
+                styles.push(hex(st.as_bytes()));
+            }
+        }
+    }
+    let mut names: Vec<String> = b.defined_names().map(|(k, d)| format!("{k}={}", d.ast)).collect();
+    names.sort();
+    let sheet_names: Vec<&str> = b.sheets.iter().map(|s| s.name.as_str()).collect();
+    let book = format!("{}:{}", sheet_names.join("/"), names.join(";"));
     format!(
-        "{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}",
         cells.join(","),
         b.circular.borrow().join(";"),
         held.join(","),
         merges.join("/"),
         typed.join(","),
-        shown.join(",")
+        shown.join(","),
+        notes.join(","),
+        styles.join(","),
+        hex(book.as_bytes())
     )
 }
 

@@ -37,15 +37,18 @@ mode = int(seed) % 4   # 0, 2: acyclic; 1: rare cycles; 3: cycles anywhere (gen_
 tolerated = extra = 0
 for i, (a, b) in enumerate(zip(js, rs)):
     if a == b: continue
-    va, ca, ha, ma, ta, sa = a.split("|"); vb, cb, hb, mb, tb, sb = b.split("|")
+    va, ca, ha, ma, ta, sa, na, ya, ba = a.split("|"); vb, cb, hb, mb, tb, sb, nb, yb, bb = b.split("|")
     # on cyclic seeds values may differ while a cycle stands (below); a step turning values into contents then
     # makes the contents differ too, and every later step with them: stop comparing there
     st = steps[i]
     reads_values = st["op"] in ("sort", "dedup", "t2c") or (st["op"] == "paste" and st["mode"] == "values")
-    if mode % 2 == 1 and reads_values and i > 0 and js[i - 1].split("|")[0] != rs[i - 1].split("|")[0] and (ha != hb or ta != tb):
+    if mode % 2 == 1 and reads_values and i > 0 and js[i - 1].split("|")[0] != rs[i - 1].split("|")[0] and (ha != hb or ta != tb or na != nb or ya != yb):
         print(f"seed {seed}: {i} steps compared; step {i} copied values that differ while a cycle stands (allowed; stopped)")
         sys.exit(0)
-    for what, x, y in (("typed text (getInput)", ta, tb), ("shown text", sa, sb) if va == vb else ("", "", "")):
+    if ba != bb:
+        print(f"seed {seed}: sheets or names differ after step {i}: {json.dumps(st)}\n  v0   {bytes.fromhex(ba).decode()}\n  rust {bytes.fromhex(bb).decode()}")
+        sys.exit(1)
+    for what, x, y in (("typed text (getInput)", ta, tb), ("notes", na, nb), ("styles", ya, yb), ("shown text", sa, sb) if va == vb else ("", "", "")):
         if x != y:
             print(f"seed {seed}: {what} differs after step {i}: {json.dumps(steps[i])}")
             for k, (p, q) in enumerate(zip(x.split(","), y.split(","))):

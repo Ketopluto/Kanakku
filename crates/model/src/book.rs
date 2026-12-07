@@ -25,7 +25,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value as Json;
 
 mod ops;
+mod sheets;
 pub use ops::{ColorBy, FindOptions, Hit, LookIn, SortKey};
+pub use sheets::Borders;
 
 /// Rows in a sheet.
 pub const MAX_ROWS: u32 = 1_048_576;
@@ -136,6 +138,8 @@ pub struct Sheet {
     pub row_heights: FxHashMap<u32, f64>,
     /// Columns hidden by hand.
     pub hidden_cols: FxHashSet<u32>,
+    /// Frozen rows and columns at the top left.
+    pub freeze: (u32, u32),
     /// Styles of whole rows (a cell without its own style takes its row's, then its column's).
     pub row_styles: BandStyles,
     /// Styles of whole columns.
@@ -286,6 +290,11 @@ impl Book {
             pass: Flag::new(0),
             spill_seq: Flag::new(0),
         }
+    }
+
+    /// The defined names, by key ("NAME", or "sheet!NAME" for a name local to a sheet).
+    pub fn defined_names(&self) -> impl Iterator<Item = (&str, &DefinedName)> {
+        self.names.iter().map(|(k, d)| (k.as_str(), d))
     }
 
     /// The index of a sheet by name (case-insensitive).

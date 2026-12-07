@@ -38,6 +38,11 @@ steps.forEach((st, i) => {
       const clip = OX.Ops.copy(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.cut);
       OX.Ops.paste(wb, wb.sheets[st.ts], { r1: st.target[0], c1: st.target[1], r2: st.target[2], c2: st.target[3] }, clip, st.mode);
     }
+    else if (st.op === 'rename') wb.tx('r', () => wb.renameSheet(wb.sheets[st.s], st.name));
+    else if (st.op === 'resheet') wb.tx('r', () => { const nm = wb.sheets[st.s].name; wb.removeSheet(wb.sheets[st.s]); wb.addSheet(nm, st.s); });
+    else if (st.op === 'movesheet') wb.tx('m', () => wb.moveSheet(wb.sheets[st.s], 1 - st.s));
+    else if (st.op === 'note') wb.tx('n', () => wb.setNote(wb.sheets[st.s], st.r, st.c, st.note));
+    else if (st.op === 'borders') OX.Ops.applyBorders(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.preset, st.color, st.line);
     else if (st.op === 'unmerge') OX.Ops.unmerge(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] });
     else if (st.op === 'name') wb.tx('n', () => wb.defineName(st.n, st.f, st.scope));
     else if (st.op === 'delname') wb.tx('d', () => wb.deleteName(st.n, st.scope));
@@ -53,6 +58,11 @@ steps.forEach((st, i) => {
   // each window cell as typed (getInput) and as shown (displayText)
   const typed = [], shown = [];
   wb.sheets.forEach(sh => { for (let r = 0; r < 14; r++) for (let c = 0; c < 8; c++) { typed.push(enc(sh.getInput(r, c))); shown.push(enc(OX.Ops.displayText(sh, r, c))); } });
-  out.push(cells.join(',') + '|' + wb.circular.join(';') + '|' + held.join(',') + '|' + merges + '|' + typed.join(',') + '|' + shown.join(','));
+  // notes and the style in effect (keys sorted), each window cell; sheet names and defined names
+  const canonJSON = x => x === null || typeof x !== 'object' ? JSON.stringify(x) : '{' + Object.keys(x).sort().map(k => JSON.stringify(k) + ':' + canonJSON(x[k])).join(',') + '}';
+  const notes = [], styles = [];
+  wb.sheets.forEach(sh => { for (let r = 0; r < 14; r++) for (let c = 0; c < 8; c++) { const x = sh.cells.get(r * 16384 + c); notes.push(enc(x && x.n ? x.n : '')); const st = sh.styleAt(r, c); styles.push(enc(st && Object.keys(st).length ? canonJSON(st) : '')); } });
+  const book = wb.sheets.map(sh => sh.name).join('/') + ':' + Array.from(wb.names.entries()).map(e => e[0] + '=' + OX.Formula.toString(e[1].ast)).sort().join(';');
+  out.push(cells.join(',') + '|' + wb.circular.join(';') + '|' + held.join(',') + '|' + merges + '|' + typed.join(',') + '|' + shown.join(',') + '|' + notes.join(',') + '|' + styles.join(',') + '|' + enc(book));
 });
 print(out.join('\n'));
