@@ -102,6 +102,10 @@ fn apply(b: &mut Book, st: &Json) {
         "fillinput" => {
             let _ = b.fill_input(s, rect(st), text(&st["t"]), num(&st["r0"]), num(&st["c0"]));
         }
+        "fill" => {
+            let q: Vec<u32> = st["target"].as_array().map_or(Vec::new(), |a| a.iter().map(num).collect());
+            b.fill(s, rect(st), (q[0], q[1], q[2], q[3]), st["copy"].as_bool().unwrap_or(false));
+        }
         "paste" => {
             let clip = b.copy(s, rect(st), st["cut"].as_bool().unwrap_or(false));
             let q: Vec<u32> = st["target"].as_array().map_or(Vec::new(), |a| a.iter().map(num).collect());

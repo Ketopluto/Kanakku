@@ -27,6 +27,10 @@ T.suite('ops: fill series', function () {
   const wb4 = T.wb({ A5: '10', A6: '20' });
   OX.Ops.fill(wb4, wb4.sheets[0], R('A5:A6'), R('A3:A6'));
   T.eq(T.val(wb4, 'A3'), -10);
+  // quarters continue from two or more cells, stepping by their difference
+  const wb5 = T.wb({ A1: 'Q1', A2: 'Q2', B1: 'q4', B2: 'Q2' });
+  OX.Ops.fill(wb5, wb5.sheets[0], R('A1:B2'), R('A1:B4'));
+  T.eq([T.val(wb5, 'A3'), T.val(wb5, 'A4'), T.val(wb5, 'B3'), T.val(wb5, 'B4')], ['Q3', 'Q4', 'q4', 'q2']);
 });
 
 T.suite('ops: copy/paste', function () {

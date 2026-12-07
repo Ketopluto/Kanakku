@@ -29,6 +29,7 @@ steps.forEach((st, i) => {
     else if (st.op === 'applystyle') OX.Ops.applyStyle(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.patch);
     else if (st.op === 'clear') OX.Ops.clear(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.what);
     else if (st.op === 'fillinput') OX.Ops.fillInput(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.t, st.r0, st.c0);
+    else if (st.op === 'fill') OX.Ops.fill(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, { r1: st.target[0], c1: st.target[1], r2: st.target[2], c2: st.target[3] }, st.copy);
     else if (st.op === 'paste') {
       const clip = OX.Ops.copy(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.cut);
       OX.Ops.paste(wb, wb.sheets[st.ts], { r1: st.target[0], c1: st.target[1], r2: st.target[2], c2: st.target[3] }, clip, st.mode);

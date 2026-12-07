@@ -50,9 +50,10 @@ type Place = (usize, u64);
 type Frame = (Place, Option<Vec<Place>>, usize);
 
 /// What a cell holds.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum Content {
     /// Nothing (the cell exists for its style or note).
+    #[default]
     Empty,
     /// A constant.
     Value(Value),
@@ -61,7 +62,7 @@ pub enum Content {
 }
 
 /// A stored cell.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Cell {
     /// Its value or formula.
     pub content: Content,
@@ -722,6 +723,107 @@ impl Book {
         if what == Clear::All {
             self.sheets[sheet].merges.retain(|m| !(m.0 >= r1 && m.2 <= r2 && m.1 >= c1 && m.3 <= c2));
         }
+    }
+
+    /// Fills from `src` into `target`, which contains it and extends it one way (v0 `Ops.fill`: the fill
+    /// handle, Ctrl+D, Ctrl+R). Each source row or column continues its series, or is copied (formulas
+    /// moved) when it has none or `copy_only` (Ctrl-drag).
+    pub fn fill(&mut self, sheet: usize, src: Rect, target: Rect, copy_only: bool) {
+        let (down, up) = (target.2 > src.2, target.0 < src.0);
+        let (right, left) = (target.3 > src.3, target.1 < src.1);
+        if down || up {
+            for c in src.1..=src.3 {
+                let cells: Vec<Option<Cell>> =
+                    (src.0..=src.2).map(|r| self.sheets[sheet].cell(r, c).cloned()).collect();
+                let series = crate::fill::Series::new(&cells, copy_only);
+                let n = i64::try_from(cells.len()).unwrap_or(1);
+                let write = |b: &mut Self, r: u32, k: i64| {
+                    let si = k.rem_euclid(n);
+                    let dr = i64::from(r) - (i64::from(src.0) + si);
+                    b.write_fill(
+                        sheet,
+                        r,
+                        c,
+                        series.as_ref(),
+                        k,
+                        cells[usize::try_from(si).unwrap_or(0)].as_ref(),
+                        dr,
+                        0,
+                    );
+                };
+                if down {
+                    for (k, r) in (src.2 + 1..=target.2).enumerate() {
+                        write(self, r, i64::try_from(k).unwrap_or(0));
+                    }
+                }
+                if up {
+                    for (k, r) in (target.0..src.0).rev().enumerate() {
+                        write(self, r, -1 - i64::try_from(k).unwrap_or(0));
+                    }
+                }
+            }
+        } else if right || left {
+            for r in src.0..=src.2 {
+                let cells: Vec<Option<Cell>> =
+                    (src.1..=src.3).map(|c| self.sheets[sheet].cell(r, c).cloned()).collect();
+                let series = crate::fill::Series::new(&cells, copy_only);
+                let n = i64::try_from(cells.len()).unwrap_or(1);
+                let write = |b: &mut Self, c: u32, k: i64| {
+                    let si = k.rem_euclid(n);
+                    let dc = i64::from(c) - (i64::from(src.1) + si);
+                    b.write_fill(
+                        sheet,
+                        r,
+                        c,
+                        series.as_ref(),
+                        k,
+                        cells[usize::try_from(si).unwrap_or(0)].as_ref(),
+                        0,
+                        dc,
+                    );
+                };
+                if right {
+                    for (k, c) in (src.3 + 1..=target.3).enumerate() {
+                        write(self, c, i64::try_from(k).unwrap_or(0));
+                    }
+                }
+                if left {
+                    for (k, c) in (target.1..src.1).rev().enumerate() {
+                        write(self, c, -1 - i64::try_from(k).unwrap_or(0));
+                    }
+                }
+            }
+        }
+    }
+
+    /// One filled cell (v0 `writeFill`): the series' next value with its style, or a copy of the source
+    /// cell (its formula moved; not its note).
+    #[allow(clippy::too_many_arguments)]
+    fn write_fill(
+        &mut self,
+        sheet: usize,
+        r: u32,
+        c: u32,
+        series: Option<&crate::fill::Series>,
+        k: i64,
+        src: Option<&Cell>,
+        dr: i64,
+        dc: i64,
+    ) {
+        let cell = if let Some(s) = series {
+            let (v, style) = s.at(k);
+            Some(Cell { content: Content::Value(v), style, ..Cell::default() })
+        } else {
+            src.and_then(|x| {
+                let content = match &x.content {
+                    Content::Formula(ast) => Content::Formula(Arc::new(ast.translate(dr, dc))),
+                    other => other.clone(),
+                };
+                let empty = matches!(content, Content::Empty) && x.style.is_none() && !x.quoted;
+                (!empty).then(|| Cell { content, style: x.style.clone(), quoted: x.quoted, ..Cell::default() })
+            })
+        };
+        self.put(sheet, r, c, cell);
     }
 
     /// Types the same input into every cell of a rectangle (v0 `Ops.fillInput`, Ctrl+Enter); a formula is

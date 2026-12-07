@@ -309,6 +309,7 @@
   const MONTHS_S = MONTHS_L.map(function (m) { return m.slice(0, 3); });
   const DAYS_L = OX.DAYS.map(function (d) { return d.toLowerCase(); });
   const DAYS_S = DAYS_L.map(function (d) { return d.slice(0, 3); });
+  const QUARTERS = ['q1', 'q2', 'q3', 'q4']; // one list, so cells' lists compare equal
 
   function matchCase(sample, word) {
     if (sample === sample.toUpperCase()) return word.toUpperCase();
@@ -323,7 +324,7 @@
     if ((i = DAYS_L.indexOf(l)) >= 0) return { list: DAYS_L, i: i };
     if ((i = DAYS_S.indexOf(l)) >= 0) return { list: DAYS_S, i: i };
     const q = /^q([1-4])$/i.exec(s);
-    if (q) return { list: ['q1', 'q2', 'q3', 'q4'], i: +q[1] - 1 };
+    if (q) return { list: QUARTERS, i: +q[1] - 1 };
     return null;
   }
 

@@ -3,7 +3,7 @@
 """Random edit sequences for the workbook differential test (run_book.sh): typed constants, formulas over
 cells, ranges, other sheets, spills (A1#), names, volatile INDIRECT/OFFSET, SUBTOTAL over hidden and filtered
 rows; number formats set before typing ('@' keeps text, an implied format applies only without one), merges
-(they block spills), row and column styles, style patches, clearing, Ctrl+Enter fills, copy and paste, rows, columns and cells inserted
+(they block spills), row and column styles, style patches, clearing, Ctrl+Enter fills, fill series, copy and paste, rows, columns and cells inserted
 and deleted, and several edits in one
 transaction.
 
@@ -61,7 +61,10 @@ def sheet2_cell(): return f"Sheet2!{col(rnd.randrange(COLS))}{rnd.randrange(ROWS
 
 
 CONSTS = ["1", "2", "3", "-4", "2.5", "0", "10", "100", "1e3", "5%", "1/2/2026", "12:30", "TRUE", "FALSE", "abc", "Abc", "x",
-          "", "", "'12", "#N/A", "#DIV/0!", " 3 ", "$1,234.50", "1,000", "=", "-0", "(5)"]
+          "", "", "'12", "#N/A", "#DIV/0!", " 3 ", "$1,234.50", "1,000", "=", "-0", "(5)",
+          # what fill series continue
+          "Jan", "MARCH", "may", "Mon", "friday", "Q2", "q4", "Item 1", "Item 3", "item 09", "x10", "2/29/2024",
+          "1/31/2024", "3/31/2024"]
 
 
 def expr(d=0):
@@ -141,10 +144,24 @@ def small_rect():
 steps = []
 for _ in range(N):
     k = rnd.random()
-    if rnd.random() < .03:
+    special = rnd.random()
+    if special < .03:
         k = .977   # copy and paste: 3% of the steps
     s = 0 if rnd.random() < .8 else 1
-    if k < .77:
+    if .03 <= special < .06:
+        # fill from a block into a larger one extending it one way (series, or copies); acyclic seeds don't
+        # fill up (absolute references would then point below)
+        src = small_rect()
+        dirs = ["down", "right", "left"] + ([] if ACYCLIC else ["up"])
+        d = rnd.choice(dirs)
+        r1, c1, r2, c2 = src
+        n = rnd.randint(1, 5)
+        if d == "down": tgt = [r1, c1, min(ROWS - 1, r2 + n), c2]
+        elif d == "up": tgt = [max(0, r1 - n), c1, r2, c2]
+        elif d == "right": tgt = [r1, c1, r2, min(COLS - 1, c2 + n)]
+        else: tgt = [r1, max(0, c1 - n), r2, c2]
+        steps.append({"op": "fill", "s": s, "rect": src, "target": tgt, "copy": rnd.random() < .15})
+    elif k < .77:
         e = cell_edit(s)
         if e: steps.append(e)
     elif k < .83:

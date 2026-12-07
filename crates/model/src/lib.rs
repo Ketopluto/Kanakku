@@ -11,6 +11,7 @@ pub mod colreplace;
 pub mod colshape;
 pub mod colstore;
 pub mod colview;
+pub mod fill;
 pub mod style;
 
 /// The crate's version, as built.
