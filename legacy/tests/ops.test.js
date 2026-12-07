@@ -158,3 +158,11 @@ T.suite('ops: current region has no size cap', function () {
   const lone = OX.Ops.currentRegion(sh, 30000, 5);
   T.eq([lone.r1, lone.c1, lone.r2, lone.c2], [30000, 5, 30000, 5]);
 });
+
+T.suite('ops: Paste Values over a spilled area pastes the shown values', function () {
+  const wb = T.wb({ A1: '=SEQUENCE(3)' });
+  const sh = wb.sheets[0];
+  const clip = OX.Ops.copy(wb, sh, { r1: 0, c1: 0, r2: 2, c2: 0 });
+  OX.Ops.paste(wb, sh, { r1: 0, c1: 2, r2: 0, c2: 2 }, clip, 'values');
+  T.eq([T.val(wb, 'C1'), T.val(wb, 'C2'), T.val(wb, 'C3')], [1, 2, 3]);
+});
