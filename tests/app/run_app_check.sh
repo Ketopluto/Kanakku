@@ -7,7 +7,7 @@
 # table opened from <file-to-open> (it refuses any other table). It must log DONE (or FAIL: ...) at the end.
 set -e
 FILE="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; CHECK="$2"; TIMEOUT="${3:-300}"
-APP=/Applications/Kanakku.app/Contents/MacOS/Kanakku
+APP="${KANAKKU_APP:-/Applications/Kanakku.app/Contents/MacOS/Kanakku}" # KANAKKU_APP: a freshly built binary instead
 PROFILE=$(mktemp -d -t kanakku-test); LOG="$PROFILE/app.log"
 PRELUDE="const EXPECTED = $(python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$FILE");
 $(cat "$(dirname "$0")/prelude.js")"

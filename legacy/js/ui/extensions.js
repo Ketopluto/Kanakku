@@ -363,6 +363,11 @@
     inp.click();
   }
   function fromUrl() {
+    // the desktop app never connects to the internet (its content security policy allows no other server)
+    if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
+      OX.Dialogs.alert('The desktop app doesn\'t connect to the internet, so it can\'t download plugins. Download the .js file yourself, check it, and use Install from File.');
+      return;
+    }
     const url = h('input', { type: 'url', placeholder: 'https://example.com/plugin.js', 'aria-label': 'Plugin URL', autofocus: true });
     OX.Dialogs.dialog({ title: 'Install Plugin from URL', width: 420, body: [h('label.field', h('span.field-label', 'Address of a .js file'), url), h('p.hint', 'The server must allow cross-origin requests (CORS).')],
       buttons: [{ label: 'Cancel' }, { label: 'Download', primary: true, action: function () {
