@@ -1179,27 +1179,25 @@ impl Book {
 
     // ----- calculation -----
 
-    /// Recalculates every formula (v0 `_fullRecalc`), then once more if the spill layout changed.
+    /// Recalculates every formula (v0 `_fullRecalc`), then again while the spill layout changes: cells
+    /// calculated before an array that moved were ordered by the old layout. It can take more than one more
+    /// pass: an array a stale spill area held back spills only in the next pass, and its readers go after it
+    /// only in the one after. At most [`MAX_RESPILL`] more passes (v0 `Workbook.MAX_RESPILL`), so that a
+    /// layout that keeps flipping still ends.
     pub fn recalc(&self) {
-        self.full_pass();
-        let changed = self.sheets.iter().any(|sh| {
-            let prev = sh.prev_spill.borrow();
-            let cur = sh.spill.borrow();
-            let prev = prev.as_ref().map_or(0, FxHashMap::len);
-            prev != cur.len()
-                || sh
-                    .prev_spill
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|p| p.iter().any(|(k, a)| cur.get(k).map(|x| x.0) != Some(a.0)))
-        });
-        for sh in &self.sheets {
-            *sh.prev_spill.borrow_mut() = None;
-        }
-        if changed {
+        for n in 0..=MAX_RESPILL {
             self.full_pass();
+            let changed = self.sheets.iter().any(|sh| {
+                let prev = sh.prev_spill.borrow();
+                let cur = sh.spill.borrow();
+                prev.as_ref().map_or(0, FxHashMap::len) != cur.len()
+                    || prev.as_ref().is_some_and(|p| p.iter().any(|(k, a)| cur.get(k).map(|x| x.0) != Some(a.0)))
+            });
             for sh in &self.sheets {
                 *sh.prev_spill.borrow_mut() = None;
+            }
+            if !changed || n == MAX_RESPILL {
+                break;
             }
         }
     }
@@ -1683,6 +1681,9 @@ impl Shift {
 
 /// Styles of whole rows or columns, in the order they were first set (v0 keeps a Map; whole-column
 /// formatting creates cells in this order).
+/// Extra full passes while the spill layout keeps changing (v0 `Workbook.MAX_RESPILL`).
+pub const MAX_RESPILL: u32 = 8;
+
 pub type BandStyles = indexmap::IndexMap<u32, Arc<Style>, rustc_hash::FxBuildHasher>;
 
 /// Band styles after a shift, in the same order.
@@ -1999,6 +2000,24 @@ mod tests {
         set(&mut b, 0, "B4", "=SEQUENCE(1,1)");
         b.recalc();
         assert_eq!((num(&b, 0, "D2"), num(&b, 0, "F4")), (Value::Num(1.0), Value::Num(9.0)));
+    }
+
+    #[test]
+    fn readers_wait_for_a_spill_that_settles_late() {
+        // C2's array held D2; C2 now reads D1, so D1 is calculated while D2 is still C2's (#SPILL!), and spills
+        // only in the next pass, where Sheet1!A10 (ordered by the old layout) has already read D2: a third pass
+        // orders it after D1
+        let mut b = Book::new(2);
+        set(&mut b, 1, "F5", "p");
+        set(&mut b, 1, "G5", "q");
+        set(&mut b, 1, "C2", "=OFFSET(E5,0,1,1,2)");
+        set(&mut b, 1, "D1", "=SEQUENCE(2,1)");
+        set(&mut b, 0, "A10", "=Sheet2!D2");
+        b.recalc();
+        assert_eq!((num(&b, 1, "D1"), num(&b, 0, "A10")), (Value::Err(ErrCode::Spill), Value::text("q")));
+        set(&mut b, 1, "C2", "=D1+0");
+        b.recalc();
+        assert_eq!((num(&b, 1, "D2"), num(&b, 0, "A10")), (Value::Num(2.0), Value::Num(2.0)));
     }
 
     #[test]

@@ -89,6 +89,24 @@ T.suite('incremental recalc: OFFSET reading a recalculated array', function () {
   T.eq(sh.getValue(1, 3), 10); T.eq(sh.getValue(0, 1), 10, 'B1 sees the new D2');
 });
 
+T.suite('readers wait for a spill that settles late', function () {
+  // Sheet2!C2's array held D2; C2 now reads D1, so D1 is calculated while D2 is still C2's (#SPILL!) and spills
+  // only in the next pass, where Sheet1!A10, ordered by the old layout, has already read D2: a third pass is
+  // needed (found by the Rust workbook differential, seed 740)
+  const wb = OX.Workbook.create(2), s1 = wb.sheets[0], s2 = wb.sheets[1];
+  const put = function (sh, ref, t) { wb.tx('e', function () { wb.setInput(sh, ref[0], ref[1], t); }); };
+  put(s2, [4, 5], 'p'); put(s2, [4, 6], 'q');
+  put(s2, [1, 2], '=OFFSET(E5,0,1,1,2)');
+  put(s2, [0, 3], '=SEQUENCE(2,1)');
+  put(s1, [9, 0], '=Sheet2!D2');
+  T.eq([s2.getValue(0, 3), s1.getValue(9, 0)], [OX.Err.SPILL, 'q']);
+  put(s2, [1, 2], '=D1+0');
+  T.eq([s2.getValue(1, 3), s1.getValue(9, 0)], [2, 2]);
+  // and from a full recalculation
+  wb._fullRecalc();
+  T.eq(s1.getValue(9, 0), 2);
+});
+
 T.suite('arrays competing for cells: the one already spilling keeps them', function () {
   const val = function (sh, r, c) { const v = sh.getValue(r, c); return v instanceof OX.FormulaError ? v.code : v; };
   let wb = OX.Workbook.create(1), sh = wb.sheets[0];

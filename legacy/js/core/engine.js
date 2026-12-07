@@ -1095,18 +1095,21 @@
         const f = order[i];
         if (f.cell._pass !== this.pass) this.calcCell(f.sheet, f.key, f.cell);
       }
-      // A spill layout change can affect cells calculated earlier in this pass: one more pass if so.
-      if (!this._respill) {
-        let changed = false;
-        this.sheets.forEach(function (sh) {
-          if (changed) return;
-          if (sh._prevSpill.size !== sh.spillMap.size) { changed = true; return; }
-          sh._prevSpill.forEach(function (a, k) { if (sh.spillMap.get(k) !== a) changed = true; });
-        });
-        this.sheets.forEach(function (sh) { sh._prevSpill = null; });
-        if (changed) { this._respill = true; try { this.recalc(); } finally { this._respill = false; } }
-      } else {
-        this.sheets.forEach(function (sh) { sh._prevSpill = null; });
+      // A spill layout change can affect cells calculated earlier in this pass (they were ordered by the old
+      // layout): pass again until the layout settles. It can take more than one: an array that a stale spill
+      // area held back spills only in the next pass, and its readers are ordered after it only in the one after.
+      // Capped, so that a layout that keeps flipping still ends (the Rust workbook uses the same cap).
+      let changed = false;
+      this.sheets.forEach(function (sh) {
+        if (changed) return;
+        if (sh._prevSpill.size !== sh.spillMap.size) { changed = true; return; }
+        sh._prevSpill.forEach(function (a, k) { if (sh.spillMap.get(k) !== a) changed = true; });
+      });
+      this.sheets.forEach(function (sh) { sh._prevSpill = null; });
+      const respills = this._respill || 0;
+      if (changed && respills < Workbook.MAX_RESPILL) {
+        this._respill = respills + 1;
+        try { this.recalc(); } finally { this._respill = respills; }
       }
       this.sheets.forEach(function (sh) { sh._extent = null; });
     }
@@ -1208,6 +1211,7 @@
     }
   }
   Workbook.UNDO_WEIGHT_LIMIT = 3000000; // retained cell records across the undo history
+  Workbook.MAX_RESPILL = 8; // extra full passes while the spill layout keeps changing
   OX.Workbook = Workbook;
 
   function validateSheetName(name) {
