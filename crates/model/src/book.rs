@@ -1418,6 +1418,19 @@ impl Book {
             || u64::from(c) + u64::from(cols) > u64::from(MAX_COLS);
         if !blocked {
             let sp = sh.spill.borrow();
+            let prev = sh.prev_spill.borrow();
+            let comp = sh.computed.borrow();
+            let pass = self.pass.get();
+            // the array spilling here before keeps the cell until it is calculated (an existing spill isn't
+            // displaced by a newcomer, whatever the calculation order; if it no longer reaches here, the
+            // changed spill map brings another pass)
+            let reserved = |kk: u64| {
+                prev.as_ref().and_then(|p| p.get(&kk)).is_some_and(|&(y, _)| {
+                    y != at
+                        && sh.cells.get(&y).is_some_and(|x| x.1.is_formula())
+                        && comp.get(&y).is_none_or(|x| x.pass != pass)
+                })
+            };
             'scan: for i in 0..rows {
                 for j in 0..cols {
                     if i == 0 && j == 0 {
@@ -1425,7 +1438,7 @@ impl Book {
                     }
                     let kk = key(r + i, c + j);
                     let occupied = sh.cells.get(&kk).is_some_and(|x| x.1.has_content());
-                    let other = sp.get(&kk).is_some_and(|x| x.0 != at);
+                    let other = sp.get(&kk).map_or_else(|| reserved(kk), |x| x.0 != at);
                     let merged = sh
                         .merges
                         .iter()
@@ -1930,6 +1943,27 @@ mod tests {
         b.unmerge(0, (0, 0, 0, 0));
         b.recalc();
         assert_eq!(num(&b, 0, "A2"), Value::Num(2.0));
+    }
+
+    #[test]
+    fn an_existing_spill_keeps_its_cells() {
+        // E1, older than both arrays, reads D2, so dependency order calculates D2's array before B4's; B4
+        // spilled first and keeps D4, whatever E1 later reads
+        let mut b = Book::new(1);
+        set(&mut b, 0, "E1", "=D2");
+        b.recalc();
+        set(&mut b, 0, "B4", "=SEQUENCE(2,3)");
+        b.recalc();
+        set(&mut b, 0, "D2", "=SEQUENCE(3,3)");
+        b.recalc();
+        assert_eq!((num(&b, 0, "B4"), num(&b, 0, "D2")), (Value::Num(1.0), Value::Err(ErrCode::Spill)));
+        set(&mut b, 0, "E1", "=1");
+        b.recalc();
+        assert_eq!((num(&b, 0, "B4"), num(&b, 0, "D2")), (Value::Num(1.0), Value::Err(ErrCode::Spill)));
+        // B4 shrinking frees D4
+        set(&mut b, 0, "B4", "=SEQUENCE(1,1)");
+        b.recalc();
+        assert_eq!((num(&b, 0, "D2"), num(&b, 0, "F4")), (Value::Num(1.0), Value::Num(9.0)));
     }
 
     #[test]

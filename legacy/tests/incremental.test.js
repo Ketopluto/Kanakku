@@ -89,16 +89,40 @@ T.suite('incremental recalc: OFFSET reading a recalculated array', function () {
   T.eq(sh.getValue(1, 3), 10); T.eq(sh.getValue(0, 1), 10, 'B1 sees the new D2');
 });
 
-T.suite('incremental recalc: arrays competing for cells agree with a full recalculation', function () {
-  const wb = OX.Workbook.create(1), sh = wb.sheets[0];
-  // A9 reads both arrays' areas, and column B's formulas come first (B5), so a full pass calculates the newer
-  // B2 before C1
+T.suite('arrays competing for cells: the one already spilling keeps them', function () {
+  const val = function (sh, r, c) { const v = sh.getValue(r, c); return v instanceof OX.FormulaError ? v.code : v; };
+  let wb = OX.Workbook.create(1), sh = wb.sheets[0];
+  // A9 reads both arrays' areas and column B's formulas come first (B5), so a full pass would calculate the
+  // newer B2 before C1; C1 (C1:C2) spilled first and keeps C2
   wb.tx('e', function () { wb.setInput(sh, 8, 0, '=COUNT(A1:D3)'); wb.setInput(sh, 4, 1, '=1'); wb.setInput(sh, 0, 2, '=SEQUENCE(2)'); });
   wb.tx('e', function () { wb.setInput(sh, 1, 1, '=SEQUENCE(1,2)'); });
-  const inc = [sh.getValue(0, 2), sh.getValue(1, 1)].map(function (v) { return v instanceof OX.FormulaError ? v.code : v; });
+  T.eq([val(sh, 0, 2), val(sh, 1, 2), val(sh, 1, 1)], [1, 2, '#SPILL!']);
   wb._fullRecalc();
-  const full = [sh.getValue(0, 2), sh.getValue(1, 1)].map(function (v) { return v instanceof OX.FormulaError ? v.code : v; });
-  T.eq(JSON.stringify(inc), JSON.stringify(full), 'same as after reopening');
+  T.eq([val(sh, 0, 2), val(sh, 1, 2), val(sh, 1, 1)], [1, 2, '#SPILL!'], 'a full recalculation agrees');
+  // unrelated edits that change the calculation order don't move the spill (found by the Rust workbook
+  // differential): E1, older than both arrays, reads D2, so a full pass calculates D2's array before B4's;
+  // then E1 reads nothing
+  wb = OX.Workbook.create(1); sh = wb.sheets[0];
+  wb.tx('e', function () { wb.setInput(sh, 0, 4, '=D2'); });
+  wb.tx('e', function () { wb.setInput(sh, 3, 1, '=SEQUENCE(2,3)'); });
+  wb.tx('e', function () { wb.setInput(sh, 1, 3, '=SEQUENCE(3,3)'); });
+  T.eq([val(sh, 3, 1), val(sh, 1, 3)], [1, '#SPILL!'], 'B4 spilled first');
+  wb.tx('e', function () { wb.setInput(sh, 0, 4, '=1'); });
+  wb._fullRecalc();
+  T.eq([val(sh, 3, 1), val(sh, 1, 3)], [1, '#SPILL!'], 'still B4');
+  // the older array shrinking frees the cells for the newer one
+  wb.tx('e', function () { wb.setInput(sh, 3, 1, '=SEQUENCE(1,1)'); });
+  T.eq([val(sh, 3, 1), val(sh, 1, 3), val(sh, 3, 5)], [1, 1, 9], 'D2 spills');
+  // neither array spilled there before: the order of a full pass decides, not whichever an edit reaches first
+  // (found by the Rust workbook differential). A2 (A2:B5) is blocked by B2; one edit clears B2 and adds B1
+  // (B1:B2)
+  wb = OX.Workbook.create(1); sh = wb.sheets[0];
+  wb.tx('e', function () { wb.setInput(sh, 1, 0, '=SEQUENCE(4,2)'); wb.setInput(sh, 1, 1, 'x'); });
+  T.eq(val(sh, 1, 0), '#SPILL!');
+  wb.tx('e', function () { wb.setInput(sh, 0, 1, '=SEQUENCE(2)'); wb.setInput(sh, 1, 1, ''); });
+  T.eq([val(sh, 1, 0), val(sh, 0, 1)], [1, '#SPILL!'], 'the older A2 spills');
+  wb._fullRecalc();
+  T.eq([val(sh, 1, 0), val(sh, 0, 1)], [1, '#SPILL!'], 'a full recalculation agrees');
 });
 
 T.suite('incremental recalc: an array blocked by another array spills once that one goes', function () {

@@ -723,7 +723,15 @@
           const kk = (r + i) * 16384 + c + j;
           const oc = sheet.cells.get(kk);
           const otherSpill = sheet.spillMap.has(kk) && sheet.spillMap.get(kk) !== k;
-          if (cellHasContent(oc) || otherSpill || sheet.mergeAt(r + i, c + j)) { blocked = true; if (otherSpill) this._spillConflict = true; break; }
+          // the array spilling here before keeps the cell until it is calculated (an existing spill isn't
+          // displaced by a newcomer, whatever the calculation order; if it no longer reaches here, the
+          // changed spill map brings another pass)
+          let reserved = false;
+          if (!otherSpill && sheet._prevSpill) {
+            const y = sheet._prevSpill.get(kk);
+            if (y !== undefined && y !== k) { const yc = sheet.cells.get(y); reserved = !!(yc && yc.f && yc._pass !== this.pass); }
+          }
+          if (cellHasContent(oc) || otherSpill || reserved || sheet.mergeAt(r + i, c + j)) { blocked = true; if (otherSpill || reserved) this._spillConflict = true; break; }
         }
         if (blocked) {
           cell.val = OX.Err.SPILL;
@@ -975,9 +983,17 @@
         const was = shapes.get(e.sheet.id + ':' + e.key) || null;
         if (now !== was) reshaped = true;
       });
-      // two arrays competing for cells: which spills depends on the order of a full pass, so take one (an
-      // incremental pass would favour the array already there, and reopening the file would disagree)
-      if (reshaped || this.circular.length || this._spillConflict) { this._fullRecalc(); }
+      // arrays competing for cells that none of them spilled into before: the order of a full pass decides,
+      // so take one (the incremental order would favour whichever came first in it)
+      if (reshaped || this.circular.length || this._spillConflict) {
+        // the full pass keeps the spills from before this edit (an array already spilling keeps its cells),
+        // not those this pass laid out: drop the recalculated arrays' entries and restore what they released
+        this.sheets.forEach(function (sh) {
+          sh.spillMap.forEach(function (a, kk) { const ac = sh.cells.get(a); if (ac && dirty.has(ac)) sh.spillMap.delete(kk); });
+        });
+        released.forEach(function (rel, sh) { rel.forEach(function (a, kk) { sh.spillMap.set(kk, a); }); });
+        this._fullRecalc();
+      }
       return true;
     }
 
