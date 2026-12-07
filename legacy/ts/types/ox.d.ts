@@ -11,7 +11,7 @@ declare namespace OX {
   type Value = number | string | boolean | null | FormulaError | unknown[][];
 
   interface Cell { f?: unknown; n?: string | null; v?: Value }
-  interface Style { nf?: string; wrap?: boolean }
+  interface Style { nf?: string; wrap?: boolean; sz?: number; rot?: number }
 
   /** A precedent of a formula (engine `precedents`). */
   interface Dep { sheetName: string | null; host: Sheet; r1: number; c1: number; r2: number; c2: number }
@@ -36,7 +36,23 @@ declare namespace OX {
     spillAnchor(r: number, c: number): Pos | null;
     isRowHidden(r: number): boolean;
     styleAt(r: number, c: number): Style | null;
+    /** The style a cell is drawn with (its own, its row's or column's, table styles, ...). */
+    displayStyle(r: number, c: number): Style | null;
+    mergeAt(r: number, c: number): Rect | null;
+    colWidth(c: number): number;
+    rowHeights: Map<number, number>;
+    /** Rows whose height follows their content (wrapped text) rather than being set by hand. */
+    autoRows: Set<number>;
+    colWidths: Map<number, number>;
+    defaultRowHeight: number;
+    /** 'table' for a data table. */
+    kind?: string;
   }
+
+  /** One cell change recorded by a transaction. */
+  interface TxCell { sheet: Sheet; key: number }
+  interface TxOp { undo: () => void; redo: () => void; weight: number; seq: number }
+  interface Tx { label: string; cells: Map<number, TxCell>; ops: TxOp[] }
 
   interface Name { name: string; sheet: string | null; ast?: unknown }
 
@@ -52,7 +68,18 @@ declare namespace OX {
     canRedo(): boolean;
     /** Evaluates a formula (text without '=' or AST) as if in cell (r, c) of `sheet`, without spilling. */
     evaluateFormula(src: string, sheet: Sheet, r: number, c: number): Value;
+    setMapValue<K, V>(map: Map<K, V>, k: K, v: V | null | undefined): void;
+    setSetMember<K>(set: Set<K>, k: K, on: boolean): void;
+    undoStack: Tx[];
+    /** The open transaction, if any. */
+    _tx: Tx | null;
   }
+  const Workbook: { prototype: Workbook };
+
+  /** What a 'change' event carries. */
+  interface ChangeEvent { label?: string; tx?: Tx }
+  const events: { on(name: 'init', fn: (app: App) => void): void; on(name: string, fn: (evt: ChangeEvent) => void): void };
+  function fontCss(st: Style | null, zoom: number): string;
 
   interface Grid {
     sel: Selection;
@@ -62,6 +89,13 @@ declare namespace OX {
     requestRender(): void;
     visibleRowCount(): number;
     resize(): void;
+    /** Text of a value as the cell shows it. */
+    displayFor(r: number, c: number, v: Value, st: Style | null): { text: string };
+    /** A text broken into the lines a wrapped cell `maxW` pixels wide shows. */
+    wrapLines(text: string, font: string, maxW: number): string[];
+    /** Forces the row and column geometry to be worked out again. */
+    axisKey: string | null;
+    updateSpacer(): void;
   }
 
   interface Editor {

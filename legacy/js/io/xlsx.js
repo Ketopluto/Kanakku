@@ -873,7 +873,7 @@
       let rx = '<row r="' + (r + 1) + '"';
       const rs = sheet.rowStyles.get(r);
       if (rs) rx += ' s="' + st.xf(rs, false) + '" customFormat="1"';
-      if (sheet.rowHeights.has(r)) rx += ' ht="' + pxToPt(sheet.rowHeights.get(r)) + '" customHeight="1"';
+      if (sheet.rowHeights.has(r)) rx += ' ht="' + pxToPt(sheet.rowHeights.get(r)) + '"' + (sheet.autoRows && sheet.autoRows.has(r) ? '' : ' customHeight="1"');
       if (sheet.hiddenRows.has(r) || (sheet.filterHidden && sheet.filterHidden.has(r))) rx += ' hidden="1"';
       const ks = byRow.get(r);
       if (!ks) { parts.push(rx + '/>'); return; }
@@ -1472,7 +1472,10 @@
       if (r < 0 || r >= OX.MAX_ROWS) return;
       if (at(row, 'ht') !== undefined) {
         const px = ptToPx(parseFloat(at(row, 'ht')));
-        if (truthy(at(row, 'customHeight'), false) || px !== sheet.defaultRowHeight) sheet.rowHeights.set(r, px);
+        const custom = truthy(at(row, 'customHeight'), false);
+        if (custom || px !== sheet.defaultRowHeight) sheet.rowHeights.set(r, px);
+        // a height Excel worked out from the content (no customHeight) keeps following it
+        if (!custom && px !== sheet.defaultRowHeight) sheet.autoRows.add(r);
       }
       if (truthy(at(row, 'hidden'), false)) hiddenRowList.push(r);
       let rowStyle = null;

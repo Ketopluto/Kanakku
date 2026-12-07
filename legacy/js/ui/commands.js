@@ -147,7 +147,7 @@
           wb._put(sh, k, c);
         });
         ['colWidths', 'rowHeights', 'colStyles', 'rowStyles'].forEach(function (p) { sh[p] = new Map(src[p]); });
-        sh.hiddenRows = new Set(src.hiddenRows); sh.hiddenCols = new Set(src.hiddenCols);
+        sh.autoRows = new Set(src.autoRows); sh.hiddenRows = new Set(src.hiddenRows); sh.hiddenCols = new Set(src.hiddenCols);
         sh.merges = OX.deepClone(src.merges); sh.condFormats = OX.deepClone(src.condFormats); sh.validations = OX.deepClone(src.validations);
         sh.freezeRows = src.freezeRows; sh.freezeCols = src.freezeCols; sh.defaultColWidth = src.defaultColWidth; sh.defaultRowHeight = src.defaultRowHeight;
         sh.charts = OX.deepClone(src.charts).map(function (c) { c.id = 'c' + Math.random().toString(36).slice(2); return c; });

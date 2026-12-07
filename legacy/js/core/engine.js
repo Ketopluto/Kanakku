@@ -54,6 +54,7 @@
       this.cells = new Map();
       this.colWidths = new Map();
       this.rowHeights = new Map();
+      this.autoRows = new Set(); // rows whose height follows their content (wrapped text), not set by hand
       this.hiddenRows = new Set();
       this.hiddenCols = new Set();
       this.filterHidden = new Set();

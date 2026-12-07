@@ -470,7 +470,7 @@
   // ---------- Structure: insert/delete rows/cols ----------
   function snapshotSheet(sh) {
     return {
-      cells: new Map(sh.cells), colWidths: new Map(sh.colWidths), rowHeights: new Map(sh.rowHeights),
+      cells: new Map(sh.cells), colWidths: new Map(sh.colWidths), rowHeights: new Map(sh.rowHeights), autoRows: new Set(sh.autoRows),
       hiddenRows: new Set(sh.hiddenRows), hiddenCols: new Set(sh.hiddenCols), filterHidden: new Set(sh.filterHidden),
       colStyles: new Map(sh.colStyles), rowStyles: new Map(sh.rowStyles), merges: OX.deepClone(sh.merges),
       condFormats: OX.deepClone(sh.condFormats), validations: OX.deepClone(sh.validations), autoFilter: OX.deepClone(sh.autoFilter),
@@ -478,7 +478,7 @@
     };
   }
   function restoreSheet(sh, s) {
-    sh.cells = new Map(s.cells); sh.colWidths = new Map(s.colWidths); sh.rowHeights = new Map(s.rowHeights);
+    sh.cells = new Map(s.cells); sh.colWidths = new Map(s.colWidths); sh.rowHeights = new Map(s.rowHeights); sh.autoRows = new Set(s.autoRows || []);
     sh.hiddenRows = new Set(s.hiddenRows); sh.hiddenCols = new Set(s.hiddenCols); sh.filterHidden = new Set(s.filterHidden);
     sh.colStyles = new Map(s.colStyles); sh.rowStyles = new Map(s.rowStyles); sh.merges = OX.deepClone(s.merges);
     sh.condFormats = OX.deepClone(s.condFormats); sh.validations = OX.deepClone(s.validations); sh.autoFilter = OX.deepClone(s.autoFilter);
@@ -581,7 +581,7 @@
         }
       });
     }
-    const bandMaps = isRow ? ['rowHeights', 'hiddenRows', 'filterHidden', 'rowStyles'] : ['colWidths', 'hiddenCols', 'colStyles'];
+    const bandMaps = isRow ? ['rowHeights', 'autoRows', 'hiddenRows', 'filterHidden', 'rowStyles'] : ['colWidths', 'hiddenCols', 'colStyles'];
     bandMaps.forEach(function (name) {
       const m = sheet[name], isSet = m instanceof Set;
       if (collect && del) m.forEach(function (v, k) { const idx = isSet ? v : k; if (idx >= at && idx < at + del) collect.maps.push([name, idx, isSet ? true : v]); });
