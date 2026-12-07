@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Differential-testing helper: replays edit steps (tests/differential/gen_book.py) in the Rust workbook and
+//! prints the window's values after each, in the canonical form of tests/differential/js_book.js.
+use calc::Value;
+use model::book::Book;
+
+fn hex(b: &[u8]) -> String {
+    use std::fmt::Write as _;
+    b.iter().fold(String::new(), |mut s, x| {
+        let _ = write!(s, "{x:02x}");
+        s
+    })
+}
+
+fn canon(v: &Value) -> String {
+    match v {
+        Value::Blank | Value::Missing => "B".into(),
+        Value::Num(x) => format!("N{:016x}", x.to_bits()),
+        Value::Text(s) => format!("S{}", hex(s.as_bytes())),
+        Value::Bool(b) => if *b { "T" } else { "F" }.into(),
+        Value::Err(e) => format!("E{}", e.text()),
+        _ => "?".into(),
+    }
+}
+
+fn main() {
+    let path = std::env::args().nth(1).expect("steps.json");
+    let steps: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("read")).expect("json");
+    let mut b = Book::new(2);
+    let u = |v: &serde_json::Value| u32::try_from(v.as_u64().unwrap_or(0)).unwrap_or(0);
+    let mut out = Vec::with_capacity(steps.len());
+    for st in &steps {
+        let s = usize::try_from(st["s"].as_u64().unwrap_or(0)).unwrap_or(0);
+        match st["op"].as_str().unwrap_or("") {
+            "set" => {
+                let _ = b.set_input(s, u(&st["r"]), u(&st["c"]), st["t"].as_str().unwrap_or(""));
+            }
+            "name" => {
+                let _ =
+                    b.define_name(st["n"].as_str().unwrap_or(""), st["f"].as_str().unwrap_or(""), st["scope"].as_str());
+            }
+            "delname" => b.delete_name(st["n"].as_str().unwrap_or(""), st["scope"].as_str()),
+            "hide" => {
+                let r = u(&st["r"]);
+                if st["on"].as_bool().unwrap_or(false) {
+                    b.sheets[s].hidden_rows.insert(r);
+                } else {
+                    b.sheets[s].hidden_rows.remove(&r);
+                }
+            }
+            _ => {}
+        }
+        b.recalc();
+        let mut cells = Vec::with_capacity(2 * 14 * 8);
+        for sh in 0..2 {
+            for r in 0..14 {
+                for c in 0..8 {
+                    cells.push(canon(&b.value(sh, r, c)));
+                }
+            }
+        }
+        out.push(format!("{}|{}", cells.join(","), b.circular.borrow().join(";")));
+    }
+    println!("{}", out.join("\n"));
+}

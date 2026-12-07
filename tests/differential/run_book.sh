@@ -1,0 +1,57 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Workbook differential test: random edit sequences replayed in the v0 engine (JavaScriptCore) and the Rust
+# workbook (crates/model/src/book.rs); every value of a 2-sheet window and the circular-reference list must
+# match after every step (odd seeds, which build circular chains: except while either reports one).
+# Usage: tests/differential/run_book.sh <steps> <seed>...
+set -e
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; T="$ROOT/tests/differential"; D=$(mktemp -d)
+JSC=/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc
+cd "$ROOT/legacy"
+CORE="js/core/util.js js/core/dates.js js/core/numfmt.js js/core/parser.js js/core/engine.js js/core/functions/base.js"
+for f in js/core/functions/*.js; do case "$f" in */base.js) ;; *) CORE="$CORE $f";; esac; done
+for f in js/core/*.js; do case " $CORE " in *" $f "*) ;; *) CORE="$CORE $f";; esac; done
+cd "$ROOT"; cargo build -q --release -p model --example book_steps
+N=$1; shift
+FAIL=0
+for seed in "$@"; do
+  python3 "$T/gen_book.py" "$N" "$seed" > "$D/steps.json"
+  (cd legacy && $JSC $CORE "$T/js_book.js" -- "$D/steps.json" > "$D/js.out" 2> "$D/js.progress") \
+    || { echo "seed $seed: v0 engine failed at: $(tail -1 "$D/js.progress")"; exit 1; }
+  target/release/examples/book_steps "$D/steps.json" > "$D/rs.out"
+  python3 - "$D" "$seed" <<'PY' || FAIL=1
+import json, sys
+d, seed = sys.argv[1], sys.argv[2]
+js = open(d + "/js.out").read().strip("\n").split("\n"); rs = open(d + "/rs.out").read().strip("\n").split("\n")
+steps = json.load(open(d + "/steps.json"))
+def addr(i):
+    s, rest = divmod(i, 14 * 8); r, c = divmod(rest, 8)
+    return f"Sheet{s + 1}!{'ABCDEFGH'[c]}{r + 1}"
+def show(x):
+    if x.startswith("S"): return repr(bytes.fromhex(x[1:]).decode())
+    if x.startswith("N"):
+        import struct; return repr(struct.unpack(">d", bytes.fromhex(x[1:]))[0])
+    return x
+lenient = int(seed) % 2 == 1
+tolerated = 0
+for i, (a, b) in enumerate(zip(js, rs)):
+    if a == b: continue
+    va, ca = a.split("|"); vb, cb = b.split("|")
+    if lenient and (ca or cb):
+        # inside circular chains the reading order decides values; and v0's SUM stops at the first error, so
+        # it can miss a self-reference later in the range that Rust (reading the whole range, like Excel's
+        # static check) reports (see gen_book.py)
+        tolerated += 1
+        continue
+    print(f"seed {seed}: first difference after step {i}: {json.dumps(steps[i])}")
+    for k, (x, y) in enumerate(zip(va.split(","), vb.split(","))):
+        if x != y: print(f"  {addr(k)}: v0 {show(x)}  rust {show(y)}")
+    if ca != cb: print(f"  circular: v0 [{ca}]  rust [{cb}]")
+    # the steps that built the differing cells
+    sys.exit(1)
+if len(js) != len(rs): print(f"seed {seed}: {len(js)} vs {len(rs)} lines"); sys.exit(1)
+print(f"seed {seed}: {len(js) - tolerated} of {len(js)} steps identical" + (f"; {tolerated} differ while a circular reference stands (allowed)" if tolerated else ""))
+PY
+  if [ $FAIL = 1 ]; then echo "steps kept in $D/steps.json"; exit 1; fi
+done
+rm -rf "$D"

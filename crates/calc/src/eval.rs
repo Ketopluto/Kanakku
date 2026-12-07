@@ -23,7 +23,7 @@ pub const MAX_LAMBDA_DEPTH: u32 = 1000;
 pub const MAX_ARRAY_CELLS: usize = 5_000_000;
 
 /// Where values come from.
-pub trait Host: Sync {
+pub trait Host {
     /// The (calculated) value of a cell; [`Value::Blank`] when empty.
     fn cell_value(&self, sheet: usize, r: u32, c: u32) -> Value;
     /// A sheet by name (case-insensitive).

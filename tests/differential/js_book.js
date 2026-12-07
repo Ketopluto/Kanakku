@@ -1,0 +1,30 @@
+// usage: jsc <core files> js_book.js -- steps.json
+// Replays edit steps in the v0 engine; after each prints the window's values (2 sheets x 14 rows x 8 columns)
+// and the circular-reference list, in the canonical form of book_steps.rs.
+const steps = JSON.parse(readFile(arguments[0]));
+const wb = OX.Workbook.create(2);
+const f64 = new Float64Array(1), u8 = new Uint8Array(f64.buffer);
+const hex = v => { f64[0] = v; let s = ''; for (let i = 7; i >= 0; i--) s += (u8[i] < 16 ? '0' : '') + u8[i].toString(16); return s; };
+const enc = s => { const b = unescape(encodeURIComponent(s)); let h = ''; for (let i = 0; i < b.length; i++) { const c = b.charCodeAt(i); h += (c < 16 ? '0' : '') + c.toString(16); } return h; };
+function canon(v) {
+  if (v === null || v === undefined) return 'B';
+  if (typeof v === 'number') return 'N' + hex(v);
+  if (typeof v === 'string') return 'S' + enc(v);
+  if (typeof v === 'boolean') return v ? 'T' : 'F';
+  if (v instanceof OX.FormulaError) return 'E' + v.code;
+  return '?';
+}
+const out = [];
+steps.forEach((st, i) => {
+  printErr(i + ' ' + JSON.stringify(st));
+  try {
+    if (st.op === 'set') wb.tx('t', () => wb.setInput(wb.sheets[st.s], st.r, st.c, st.t));
+    else if (st.op === 'name') wb.tx('n', () => wb.defineName(st.n, st.f, st.scope));
+    else if (st.op === 'delname') wb.tx('d', () => wb.deleteName(st.n, st.scope));
+    else if (st.op === 'hide') wb.tx('h', () => wb.setSetMember(wb.sheets[st.s].hiddenRows, st.r, st.on));
+  } catch (e) { /* refused, as the Rust side */ }
+  const cells = [];
+  wb.sheets.forEach(sh => { for (let r = 0; r < 14; r++) for (let c = 0; c < 8; c++) cells.push(canon(sh.getValue(r, c))); });
+  out.push(cells.join(',') + '|' + wb.circular.join(';'));
+});
+print(out.join('\n'));

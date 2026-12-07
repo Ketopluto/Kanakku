@@ -1,0 +1,981 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! The workbook model for normal sheets: cells, defined names and recalculation in dependency order, with
+//! dynamic-array spills and circular-reference detection.
+//!
+//! A port of the v0 engine's `Workbook`/`Sheet` (legacy/js/core/engine.js), checked against it by replaying
+//! random edit sequences in both and comparing every value after each step (tests/differential/run_book.sh).
+//! The behaviour follows v0 exactly, including the order formulas are calculated in (cells in the order they
+//! were first written), which decides which cell of a circular chain reads 0 and which of two overlapping
+//! arrays spills.
+//!
+//! Formula values are computed on demand during a pass (a formula reading another formula calculates it
+//! first), so the computed state lives in cells (`RefCell`s): the workbook is the evaluator's [`Host`].
+
+use std::cell::{Cell as Flag, RefCell};
+use std::collections::hash_map::Entry;
+use std::sync::Arc;
+
+use calc::{CellStyle, Ctx, ErrCode, Host, Matrix, Value};
+use formula::Node;
+use numfmt::input::Input;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Rows in a sheet.
+pub const MAX_ROWS: u32 = 1_048_576;
+/// Columns in a sheet.
+pub const MAX_COLS: u32 = 16_384;
+
+/// A cell's position as one number (as v0: `row * 16384 + column`).
+#[must_use]
+pub const fn key(r: u32, c: u32) -> u64 {
+    (r as u64) * (MAX_COLS as u64) + c as u64
+}
+
+/// The row and column of a key.
+#[must_use]
+#[allow(clippy::cast_possible_truncation)] // keys are below 2^34 by construction
+pub const fn rc(k: u64) -> (u32, u32) {
+    ((k / MAX_COLS as u64) as u32, (k % MAX_COLS as u64) as u32)
+}
+
+/// A rectangle: first row, first column, last row, last column.
+pub type Rect = (u32, u32, u32, u32);
+/// A formula's place: sheet index and cell key.
+type Place = (usize, u64);
+/// A depth-first stack frame: the formula, its precedents (once listed), the next one to visit.
+type Frame = (Place, Option<Vec<Place>>, usize);
+
+/// What a cell holds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Content {
+    /// Nothing (the cell exists for its style or note).
+    Empty,
+    /// A constant.
+    Value(Value),
+    /// A formula.
+    Formula(Arc<Node>),
+}
+
+/// A stored cell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cell {
+    /// Its value or formula.
+    pub content: Content,
+    /// The style facts the engine needs (number format, alignment, lock).
+    pub style: Option<Arc<CellStyle>>,
+    /// Text typed with a leading apostrophe.
+    pub quoted: bool,
+    /// A note.
+    pub note: Option<Arc<str>>,
+}
+
+impl Cell {
+    /// v0 `cellHasContent`: a formula or a non-blank value.
+    #[must_use]
+    pub fn has_content(&self) -> bool {
+        match &self.content {
+            Content::Formula(_) => true,
+            Content::Value(v) => !matches!(v, Value::Blank),
+            Content::Empty => false,
+        }
+    }
+    fn is_formula(&self) -> bool {
+        matches!(self.content, Content::Formula(_))
+    }
+    /// Nothing worth keeping: v0 deletes such cells.
+    fn is_empty(&self) -> bool {
+        !self.has_content() && self.style.is_none() && self.note.is_none()
+    }
+}
+
+/// A formula's calculated state.
+#[derive(Debug, Clone)]
+struct Computed {
+    val: Value,
+    /// The array it spills (when it does).
+    arr: Option<Arc<Matrix>>,
+    /// The pass it was last calculated in.
+    pass: u64,
+    /// Being calculated (a read now is circular).
+    busy: bool,
+}
+
+impl Default for Computed {
+    fn default() -> Self {
+        Self { val: Value::Blank, arr: None, pass: 0, busy: false }
+    }
+}
+
+/// A sheet.
+#[derive(Debug, Default)]
+pub struct Sheet {
+    /// Its name.
+    pub name: String,
+    /// Cells by key, with the sequence number of their first write (v0 iterates cells in that order).
+    cells: FxHashMap<u64, (u64, Cell)>,
+    /// Rows hidden by hand.
+    pub hidden_rows: FxHashSet<u32>,
+    /// Rows hidden by a filter.
+    pub filtered_rows: FxHashSet<u32>,
+    /// Merged areas (a spill can't cover one).
+    pub merges: Vec<(u32, u32, u32, u32)>,
+    /// Column widths in pixels (CELL("width")).
+    pub col_widths: FxHashMap<u32, f64>,
+    /// Calculated formula state by key.
+    computed: RefCell<FxHashMap<u64, Computed>>,
+    /// Spilled cells: key -> (anchor key, sequence of the write).
+    spill: RefCell<FxHashMap<u64, (u64, u64)>>,
+    /// The previous pass's spills, while a full pass runs.
+    prev_spill: RefCell<Option<FxHashMap<u64, (u64, u64)>>>,
+}
+
+impl Sheet {
+    fn new(name: &str) -> Self {
+        Self { name: name.to_string(), ..Self::default() }
+    }
+
+    /// The stored cell at (r, c).
+    #[must_use]
+    pub fn cell(&self, r: u32, c: u32) -> Option<&Cell> {
+        self.cells.get(&key(r, c)).map(|x| &x.1)
+    }
+
+    /// Number of stored cells.
+    #[must_use]
+    pub fn cell_count(&self) -> usize {
+        self.cells.len()
+    }
+
+    /// The anchor of the array spilling into (r, c), when one does (not the anchor itself).
+    #[must_use]
+    pub fn spill_anchor(&self, r: u32, c: u32) -> Option<(u32, u32)> {
+        self.spill.borrow().get(&key(r, c)).map(|x| rc(x.0))
+    }
+
+    /// v0 `usedExtent`: the last row and column holding content or a spilled value (`None` when empty).
+    #[must_use]
+    pub fn used_extent(&self) -> Option<(u32, u32)> {
+        let mut out: Option<(u32, u32)> = None;
+        let mut see = |k: u64| {
+            let (r, c) = rc(k);
+            out = Some(out.map_or((r, c), |(r2, c2)| (r2.max(r), c2.max(c))));
+        };
+        for (k, (_, cell)) in &self.cells {
+            if cell.has_content() {
+                see(*k);
+            }
+        }
+        for k in self.spill.borrow().keys() {
+            see(*k);
+        }
+        out
+    }
+
+    /// The formula cells in first-write order.
+    fn formulas_in_order(&self) -> Vec<u64> {
+        let mut v: Vec<(u64, u64)> =
+            self.cells.iter().filter(|(_, (_, c))| c.is_formula()).map(|(k, (seq, _))| (*seq, *k)).collect();
+        v.sort_unstable();
+        v.into_iter().map(|x| x.1).collect()
+    }
+}
+
+/// A defined name.
+#[derive(Debug, Clone)]
+pub struct DefinedName {
+    /// The name as written.
+    pub name: String,
+    /// Its formula.
+    pub ast: Arc<Node>,
+    /// The sheet it is local to (`None`: the workbook).
+    pub sheet: Option<String>,
+}
+
+/// Why an input was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputError(pub String);
+
+/// A workbook.
+#[derive(Debug)]
+pub struct Book {
+    /// Its sheets, in tab order.
+    pub sheets: Vec<Sheet>,
+    /// Defined names by key (`NAME` or `sheet!NAME`, upper case; sheet names lower case).
+    names: FxHashMap<String, DefinedName>,
+    /// Cells reported in circular chains by the last calculation (`Sheet1!A1`).
+    pub circular: RefCell<Vec<String>>,
+    /// The local year (dates typed without one).
+    pub year: i32,
+    /// Sequence for first writes and spills.
+    seq: u64,
+    /// The calculation pass.
+    pass: Flag<u64>,
+    spill_seq: Flag<u64>,
+}
+
+impl Default for Book {
+    fn default() -> Self {
+        Self::new(1)
+    }
+}
+
+impl Book {
+    /// A workbook with `n` empty sheets named Sheet1, Sheet2, ...
+    #[must_use]
+    pub fn new(n: usize) -> Self {
+        Self {
+            sheets: (1..=n.max(1)).map(|i| Sheet::new(&format!("Sheet{i}"))).collect(),
+            names: FxHashMap::default(),
+            circular: RefCell::new(Vec::new()),
+            year: this_year(),
+            seq: 0,
+            pass: Flag::new(0),
+            spill_seq: Flag::new(0),
+        }
+    }
+
+    /// The index of a sheet by name (case-insensitive).
+    #[must_use]
+    pub fn sheet_by_name(&self, name: &str) -> Option<usize> {
+        self.sheets.iter().position(|s| s.name.to_lowercase() == name.to_lowercase())
+    }
+
+    // ----- cells -----
+
+    /// Replaces the cell at (r, c); `None` (or a cell with nothing in it) deletes it.
+    pub fn put(&mut self, sheet: usize, r: u32, c: u32, cell: Option<Cell>) {
+        let k = key(r, c);
+        let sh = &mut self.sheets[sheet];
+        match cell.filter(|c| !c.is_empty()) {
+            None => {
+                sh.cells.remove(&k);
+            }
+            Some(cell) => match sh.cells.entry(k) {
+                Entry::Occupied(mut e) => e.get_mut().1 = cell,
+                Entry::Vacant(e) => {
+                    self.seq += 1;
+                    e.insert((self.seq, cell));
+                }
+            },
+        }
+        sh.computed.borrow_mut().remove(&k);
+    }
+
+    /// What the user typed into (r, c) (v0 `setInput`): a formula, a number (the format the text implies
+    /// becomes the cell's number format when it has none), text, a logical or an error. The cell keeps its
+    /// style and note. Recalculate afterwards.
+    ///
+    /// # Errors
+    /// A formula that doesn't parse; nothing changes.
+    pub fn set_input(&mut self, sheet: usize, r: u32, c: u32, text: &str) -> Result<(), InputError> {
+        let old = self.sheets[sheet].cell(r, c).cloned();
+        let style = old.as_ref().and_then(|o| o.style.clone());
+        let note = old.as_ref().and_then(|o| o.note.clone());
+        let input = numfmt::parse_input(text, self.year);
+        let mut cell = Cell { content: Content::Empty, style: style.clone(), quoted: false, note };
+        match input {
+            Input::Formula(src) => {
+                let ast = formula::parse(src).map_err(|e| InputError(e.0))?;
+                cell.content = Content::Formula(Arc::new(ast));
+            }
+            _ if style.as_ref().and_then(|s| s.nf.as_deref()) == Some("@") && !text.is_empty() => {
+                cell.content = Content::Value(Value::text(text));
+            }
+            Input::Empty => {}
+            Input::Number(v, fmt) => {
+                cell.content = Content::Value(Value::Num(v));
+                if let Some(f) = fmt {
+                    if style.as_ref().and_then(|s| s.nf.as_ref()).is_none() {
+                        let mut st = style.as_deref().cloned().unwrap_or_default();
+                        st.nf = Some(f.into_owned());
+                        cell.style = Some(Arc::new(st));
+                    }
+                }
+            }
+            Input::Text { value, apostrophe } => {
+                cell.content = Content::Value(Value::text(value));
+                cell.quoted = apostrophe;
+            }
+            Input::Bool(b) => cell.content = Content::Value(Value::Bool(b)),
+            Input::Error(i) => {
+                let name = numfmt::input::ERRORS.get(usize::from(i)).copied().unwrap_or("#VALUE!");
+                cell.content = Content::Value(Value::Err(ErrCode::from_text(name).unwrap_or(ErrCode::Value)));
+            }
+        }
+        self.put(sheet, r, c, Some(cell));
+        Ok(())
+    }
+
+    /// Sets the style facts of a cell, keeping its content.
+    pub fn set_style(&mut self, sheet: usize, r: u32, c: u32, style: Option<CellStyle>) {
+        let mut cell = self.sheets[sheet].cell(r, c).cloned().unwrap_or(Cell {
+            content: Content::Empty,
+            style: None,
+            quoted: false,
+            note: None,
+        });
+        cell.style = style.filter(|s| *s != CellStyle::default()).map(Arc::new);
+        let k = key(r, c);
+        let comp = self.sheets[sheet].computed.borrow().get(&k).cloned();
+        self.put(sheet, r, c, Some(cell));
+        // a style change doesn't invalidate the value
+        if let Some(comp) = comp {
+            self.sheets[sheet].computed.borrow_mut().insert(k, comp);
+        }
+    }
+
+    /// The calculated value of (r, c) (v0 `getValue`): a formula's result, a constant, a spilled value, or
+    /// blank.
+    #[must_use]
+    pub fn value(&self, sheet: usize, r: u32, c: u32) -> Value {
+        let sh = &self.sheets[sheet];
+        let k = key(r, c);
+        if let Some((_, cell)) = sh.cells.get(&k) {
+            match &cell.content {
+                Content::Formula(_) => return sh.computed.borrow().get(&k).map_or(Value::Blank, |x| x.val.clone()),
+                Content::Value(v) if !matches!(v, Value::Blank) => return v.clone(),
+                _ => {}
+            }
+        }
+        let Some((a, _)) = sh.spill.borrow().get(&k).copied() else { return Value::Blank };
+        let (ar, ac) = rc(a);
+        sh.computed
+            .borrow()
+            .get(&a)
+            .and_then(|x| x.arr.as_ref().map(|m| m.get((r - ar) as usize, (c - ac) as usize).clone()))
+            .unwrap_or(Value::Blank)
+    }
+
+    // ----- names -----
+
+    fn name_key(name: &str, scope: Option<&str>) -> String {
+        match scope {
+            Some(s) => format!("{}!{}", s.to_lowercase(), name.to_uppercase()),
+            None => name.to_uppercase(),
+        }
+    }
+
+    /// Defines (or redefines) a name (v0 `defineName`). Recalculate afterwards.
+    ///
+    /// # Errors
+    /// An invalid name, or a formula that doesn't parse.
+    pub fn define_name(&mut self, name: &str, formula_text: &str, scope: Option<&str>) -> Result<(), InputError> {
+        let up = name.to_uppercase();
+        let valid_chars = {
+            let mut ch = name.chars();
+            ch.next().is_some_and(|f| f.is_ascii_alphabetic() || f == '_' || f == '\\')
+                && ch.all(|x| x.is_ascii_alphanumeric() || x == '_' || x == '.')
+        };
+        // R1C1-style (v0: /^R\d*C\d*$/i)
+        let r1c1 = up.strip_prefix('R').is_some_and(|rest| {
+            let after = rest.trim_start_matches(|x: char| x.is_ascii_digit());
+            after.strip_prefix('C').is_some_and(|cols| cols.bytes().all(|x| x.is_ascii_digit()))
+        });
+        if !valid_chars || formula::refs::parse_range(name).is_some() || up == "TRUE" || up == "FALSE" || r1c1 {
+            return Err(InputError(format!("Invalid name: {name}")));
+        }
+        let src = if formula_text.starts_with('=') { formula_text.to_string() } else { format!("={formula_text}") };
+        let ast = formula::parse(&src[1..]).map_err(|e| InputError(e.0))?;
+        self.names.insert(
+            Self::name_key(name, scope),
+            DefinedName { name: name.to_string(), ast: Arc::new(ast), sheet: scope.map(str::to_string) },
+        );
+        Ok(())
+    }
+
+    /// Removes a defined name.
+    pub fn delete_name(&mut self, name: &str, scope: Option<&str>) {
+        self.names.remove(&Self::name_key(name, scope));
+    }
+
+    /// v0 `lookupName`: the sheet's own name first, then the workbook's.
+    #[must_use]
+    pub fn find_name(&self, name: &str, sheet: Option<usize>) -> Option<&DefinedName> {
+        let up = name.to_uppercase();
+        if let Some(s) = sheet {
+            if let Some(d) = self.names.get(&format!("{}!{up}", self.sheets[s].name.to_lowercase())) {
+                return Some(d);
+            }
+        }
+        self.names.get(&up)
+    }
+
+    // ----- calculation -----
+
+    /// Recalculates every formula (v0 `_fullRecalc`), then once more if the spill layout changed.
+    pub fn recalc(&self) {
+        self.full_pass();
+        let changed = self.sheets.iter().any(|sh| {
+            let prev = sh.prev_spill.borrow();
+            let cur = sh.spill.borrow();
+            let prev = prev.as_ref().map_or(0, FxHashMap::len);
+            prev != cur.len()
+                || sh
+                    .prev_spill
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|p| p.iter().any(|(k, a)| cur.get(k).map(|x| x.0) != Some(a.0)))
+        });
+        for sh in &self.sheets {
+            *sh.prev_spill.borrow_mut() = None;
+        }
+        if changed {
+            self.full_pass();
+            for sh in &self.sheets {
+                *sh.prev_spill.borrow_mut() = None;
+            }
+        }
+    }
+
+    fn full_pass(&self) {
+        self.pass.set(self.pass.get() + 1);
+        self.circular.borrow_mut().clear();
+        // formulas in first-write order, sheet by sheet; per sheet, formula rows by column (columns in the
+        // order v0's Map met them)
+        let mut formulas: Vec<(usize, u64)> = Vec::new();
+        let mut by_col: Vec<ColIndex> = Vec::with_capacity(self.sheets.len());
+        for (s, sh) in self.sheets.iter().enumerate() {
+            let prev = std::mem::take(&mut *sh.spill.borrow_mut());
+            *sh.prev_spill.borrow_mut() = Some(prev);
+            let order = sh.formulas_in_order();
+            let mut idx = ColIndex::default();
+            for &k in &order {
+                let (r, c) = rc(k);
+                idx.push(c, r);
+                formulas.push((s, k));
+            }
+            for (_, rows) in &mut idx.cols {
+                rows.sort_unstable();
+            }
+            by_col.push(idx);
+        }
+        // the previous pass's arrays: readers of their area go after their anchors
+        let mut spill_rects: Vec<(usize, u64, Rect)> = Vec::new();
+        for (s, sh) in self.sheets.iter().enumerate() {
+            let prev = sh.prev_spill.borrow();
+            let Some(prev) = prev.as_ref() else { continue };
+            let mut anchors: Vec<(u64, u64)> = Vec::new();
+            let mut seen = FxHashMap::default();
+            for (a, seq) in prev.values() {
+                let e = seen.entry(*a).or_insert(*seq);
+                if *seq < *e {
+                    *e = *seq;
+                }
+            }
+            anchors.extend(seen.into_iter().map(|(a, seq)| (seq, a)));
+            anchors.sort_unstable();
+            let comp = sh.computed.borrow();
+            for (_, a) in anchors {
+                let Some((_, cell)) = sh.cells.get(&a) else { continue };
+                if !cell.is_formula() {
+                    continue;
+                }
+                let Some(m) = comp.get(&a).and_then(|x| x.arr.clone()) else { continue };
+                let (r, c) = rc(a);
+                spill_rects.push((s, a, (r, c, r + dim(m.rows) - 1, c + dim(m.cols) - 1)));
+            }
+        }
+        // depth-first topological order over precedents
+        let mut state: FxHashMap<(usize, u64), u8> = FxHashMap::default();
+        let mut order: Vec<(usize, u64)> = Vec::with_capacity(formulas.len());
+        for &f0 in &formulas {
+            if state.contains_key(&f0) {
+                continue;
+            }
+            state.insert(f0, 1);
+            let mut stack: Vec<Frame> = vec![(f0, None, 0)];
+            while let Some(top) = stack.last_mut() {
+                if top.1.is_none() {
+                    top.1 = Some(self.precedent_formulas(top.0, &by_col, &spill_rects));
+                }
+                let deps = top.1.as_ref().map_or(&[][..], Vec::as_slice);
+                if top.2 < deps.len() {
+                    let d = deps[top.2];
+                    top.2 += 1;
+                    if let Entry::Vacant(e) = state.entry(d) {
+                        e.insert(1);
+                        stack.push((d, None, 0));
+                    }
+                } else {
+                    let f = top.0;
+                    state.insert(f, 2);
+                    order.push(f);
+                    stack.pop();
+                }
+            }
+        }
+        let pass = self.pass.get();
+        for (s, k) in order {
+            let sh = &self.sheets[s];
+            let done = sh.computed.borrow().get(&k).is_some_and(|x| x.pass == pass);
+            if !done && sh.cells.get(&k).is_some_and(|x| x.1.is_formula()) {
+                self.calc_cell(s, k);
+            }
+        }
+    }
+
+    /// The formulas (and previous arrays) a formula's references cover, in v0's order.
+    fn precedent_formulas(
+        &self,
+        f: (usize, u64),
+        by_col: &[ColIndex],
+        spill_rects: &[(usize, u64, Rect)],
+    ) -> Vec<(usize, u64)> {
+        let mut out = Vec::new();
+        for d in self.precedents(f.0, f.1) {
+            let s = d.0;
+            let (r1, c1, r2, c2) = d.1;
+            let idx = &by_col[s];
+            if !idx.cols.is_empty() {
+                if (c2 - c1 + 1) as usize > idx.cols.len() {
+                    for (c, rows) in &idx.cols {
+                        if *c >= c1 && *c <= c2 {
+                            collect_rows(s, rows, *c, r1, r2, &mut out);
+                        }
+                    }
+                } else {
+                    for c in c1..=c2 {
+                        if let Some(&i) = idx.at.get(&c) {
+                            collect_rows(s, &idx.cols[i].1, c, r1, r2, &mut out);
+                        }
+                    }
+                }
+            }
+            for &(ss, a, (sr1, sc1, sr2, sc2)) in spill_rects {
+                if ss == s && sr1 <= r2 && sr2 >= r1 && sc1 <= c2 && sc2 >= c1 {
+                    out.push((ss, a));
+                }
+            }
+        }
+        out
+    }
+
+    /// The ranges a formula refers to, through defined names too (v0 `precedents`): (sheet, rect).
+    #[must_use]
+    pub fn precedents(&self, sheet: usize, k: u64) -> Vec<(usize, Rect)> {
+        let Some((_, cell)) = self.sheets[sheet].cells.get(&k) else { return Vec::new() };
+        let Content::Formula(ast) = &cell.content else { return Vec::new() };
+        let mut out = Vec::new();
+        let mut seen: FxHashSet<*const Node> = FxHashSet::default();
+        self.visit_refs(ast, Some(sheet), &mut seen, &mut out);
+        out
+    }
+
+    fn visit_refs(
+        &self,
+        n: &Node,
+        host: Option<usize>,
+        seen: &mut FxHashSet<*const Node>,
+        out: &mut Vec<(usize, Rect)>,
+    ) {
+        walk(n, &mut |x| match x {
+            Node::Ref(r) => {
+                let s = match &r.sheet {
+                    Some(name) => self.sheet_by_name(name),
+                    None => host,
+                };
+                if let Some(s) = s {
+                    let u = |v: i64| u32::try_from(v).unwrap_or(0);
+                    out.push((s, (u(r.r1), u(r.c1), u(r.r2), u(r.c2))));
+                }
+            }
+            Node::Name(name, qual) => {
+                let scope = match qual {
+                    Some(q) => self.sheet_by_name(q),
+                    None => host,
+                };
+                if let Some(def) = self.find_name(name, scope) {
+                    let ptr = Arc::as_ptr(&def.ast);
+                    if seen.insert(ptr) {
+                        let h = match &def.sheet {
+                            Some(sn) => self.sheet_by_name(sn),
+                            None => host,
+                        };
+                        let ast = Arc::clone(&def.ast);
+                        self.visit_refs(&ast, h, seen, out);
+                    }
+                }
+            }
+            _ => {}
+        });
+    }
+
+    /// Makes sure a formula is calculated in this pass (v0 `ensureCalc`); a formula met while it is being
+    /// calculated is circular.
+    fn ensure_calc(&self, si: usize, at: u64) {
+        let sh = &self.sheets[si];
+        let (done, busy) =
+            sh.computed.borrow().get(&at).map_or((false, false), |x| (x.pass == self.pass.get(), x.busy));
+        if done {
+            return;
+        }
+        if busy {
+            let (r, c) = rc(at);
+            let a = format!("{}!{}{}", sh.name, formula::refs::col_to_name(c), r + 1);
+            let mut circ = self.circular.borrow_mut();
+            if !circ.contains(&a) {
+                circ.push(a);
+            }
+            return;
+        }
+        self.calc_cell(si, at);
+    }
+
+    /// Calculates one formula and lays out its spill (v0 `calcCell`).
+    fn calc_cell(&self, si: usize, at: u64) {
+        let sh = &self.sheets[si];
+        let Some(ast) = sh.cells.get(&at).and_then(|(_, c)| match &c.content {
+            Content::Formula(a) => Some(Arc::clone(a)),
+            _ => None,
+        }) else {
+            return;
+        };
+        let (r, c) = rc(at);
+        // while it calculates, a circular reader sees 0 (deterministic, like Excel's 0 for a new circular formula)
+        let old_arr = {
+            let mut comp = sh.computed.borrow_mut();
+            let e = comp.entry(at).or_default();
+            e.busy = true;
+            e.val = Value::Num(0.0);
+            e.arr.clone()
+        };
+        let ctx = Ctx::new(self, si, r, c);
+        let v = ctx.finalize(ctx.eval(&ast));
+        // release this anchor's previous spill (re-evaluation in the same pass)
+        if let Some(m) = old_arr {
+            let mut sp = sh.spill.borrow_mut();
+            for i in 0..dim(m.rows) {
+                for j in 0..dim(m.cols) {
+                    if i > 0 || j > 0 {
+                        let kk = key(r + i, c + j);
+                        if sp.get(&kk).is_some_and(|x| x.0 == at) {
+                            sp.remove(&kk);
+                        }
+                    }
+                }
+            }
+        }
+        let (val, arr) = match v {
+            Value::Arr(m) => self.lay_out_spill(si, at, &m),
+            other => (other, None),
+        };
+        let mut comp = sh.computed.borrow_mut();
+        let e = comp.entry(at).or_default();
+        e.val = val;
+        e.arr = arr;
+        e.busy = false;
+        e.pass = self.pass.get();
+    }
+
+    /// Spills an array from its anchor, or gives `#SPILL!` when a cell, another array or a merge is in the way.
+    fn lay_out_spill(&self, si: usize, at: u64, m: &Matrix) -> (Value, Option<Arc<Matrix>>) {
+        let sh = &self.sheets[si];
+        let (r, c) = rc(at);
+        let (rows, cols) = (dim(m.rows), dim(m.cols));
+        let mut blocked = u64::from(r) + u64::from(rows) > u64::from(MAX_ROWS)
+            || u64::from(c) + u64::from(cols) > u64::from(MAX_COLS);
+        if !blocked {
+            let sp = sh.spill.borrow();
+            'scan: for i in 0..rows {
+                for j in 0..cols {
+                    if i == 0 && j == 0 {
+                        continue;
+                    }
+                    let kk = key(r + i, c + j);
+                    let occupied = sh.cells.get(&kk).is_some_and(|x| x.1.has_content());
+                    let other = sp.get(&kk).is_some_and(|x| x.0 != at);
+                    let merged = sh
+                        .merges
+                        .iter()
+                        .any(|&(r1, c1, r2, c2)| (r1..=r2).contains(&(r + i)) && (c1..=c2).contains(&(c + j)));
+                    if occupied || other || merged {
+                        blocked = true;
+                        break 'scan;
+                    }
+                }
+            }
+        }
+        if blocked {
+            return (Value::Err(ErrCode::Spill), None);
+        }
+        let cells: Vec<Value> = m
+            .cells
+            .iter()
+            .map(|x| match x {
+                Value::Blank | Value::Missing => Value::Num(0.0),
+                Value::Num(v) if !v.is_finite() => Value::Err(ErrCode::Num),
+                Value::Ref(_) => Value::Err(ErrCode::Value),
+                other => other.clone(),
+            })
+            .collect();
+        let mut sp = sh.spill.borrow_mut();
+        for i in 0..rows {
+            for j in 0..cols {
+                if i > 0 || j > 0 {
+                    let seq = self.spill_seq.get() + 1;
+                    self.spill_seq.set(seq);
+                    sp.insert(key(r + i, c + j), (at, seq));
+                }
+            }
+        }
+        let first = cells.first().cloned().unwrap_or(Value::Blank);
+        (first, Some(Arc::new(Matrix { rows: m.rows, cols: m.cols, cells })))
+    }
+
+    /// A spilled value during calculation (v0 `spillValue`): the anchor may not have been calculated yet in
+    /// this pass.
+    fn spill_value(&self, si: usize, at: u64, r: u32, c: u32) -> Value {
+        let sh = &self.sheets[si];
+        let mut a = sh.spill.borrow().get(&at).map(|x| x.0);
+        if a.is_none() {
+            let pa = sh.prev_spill.borrow().as_ref().and_then(|p| p.get(&at).map(|x| x.0));
+            if let Some(pa) = pa {
+                let pending = sh.cells.get(&pa).is_some_and(|x| x.1.is_formula())
+                    && sh.computed.borrow().get(&pa).is_none_or(|x| x.pass != self.pass.get());
+                if pending {
+                    self.ensure_calc(si, pa);
+                    a = sh.spill.borrow().get(&at).map(|x| x.0);
+                }
+            }
+        }
+        let Some(a) = a else { return Value::Blank };
+        let (ar, ac) = rc(a);
+        sh.computed
+            .borrow()
+            .get(&a)
+            .and_then(|x| x.arr.as_ref().map(|m| m.get((r - ar) as usize, (c - ac) as usize).clone()))
+            .unwrap_or(Value::Blank)
+    }
+
+    /// Evaluates a formula as if in cell (r, c), without spilling (v0 `evaluateFormula`: F9 on part of a
+    /// formula, Function Arguments).
+    #[must_use]
+    pub fn evaluate(&self, src: &str, sheet: usize, r: u32, c: u32) -> Value {
+        calc::evaluate(self, src, sheet, r, c)
+    }
+}
+
+/// The current year (UTC), for dates typed without one.
+fn this_year() -> i32 {
+    let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400);
+    // civil-from-days (H. Hinnant), year only
+    let z = i64::try_from(days).unwrap_or(0) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let year = yoe + era * 400 + i64::from(mp >= 10);
+    i32::try_from(year).unwrap_or(2026)
+}
+
+fn dim(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// Formula rows by column for one sheet, columns in first-seen order.
+#[derive(Default)]
+struct ColIndex {
+    cols: Vec<(u32, Vec<u32>)>,
+    at: FxHashMap<u32, usize>,
+}
+
+impl ColIndex {
+    fn push(&mut self, c: u32, r: u32) {
+        let i = *self.at.entry(c).or_insert_with(|| {
+            self.cols.push((c, Vec::new()));
+            self.cols.len() - 1
+        });
+        self.cols[i].1.push(r);
+    }
+}
+
+fn collect_rows(s: usize, rows: &[u32], c: u32, r1: u32, r2: u32, out: &mut Vec<(usize, u64)>) {
+    let lo = rows.partition_point(|&x| x < r1);
+    for &r in rows[lo..].iter().take_while(|&&r| r <= r2) {
+        out.push((s, key(r, c)));
+    }
+}
+
+/// Visits every node of a formula (v0 `walk`).
+fn walk(n: &Node, f: &mut dyn FnMut(&Node)) {
+    f(n);
+    match n {
+        Node::Fn(_, args) => args.iter().for_each(|a| walk(a, f)),
+        Node::Bin(_, a, b) => {
+            walk(a, f);
+            walk(b, f);
+        }
+        Node::Un(_, a) | Node::Pct(a) | Node::Paren(a) => walk(a, f),
+        Node::Arr(rows) => rows.iter().flatten().for_each(|a| walk(a, f)),
+        _ => {}
+    }
+}
+
+fn uses_subtotal(n: &Node) -> bool {
+    let mut found = false;
+    walk(n, &mut |x| {
+        if let Node::Fn(name, _) = x {
+            if name == "SUBTOTAL" || name == "AGGREGATE" {
+                found = true;
+            }
+        }
+    });
+    found
+}
+
+impl Host for Book {
+    fn cell_value(&self, sheet: usize, r: u32, c: u32) -> Value {
+        let Some(sh) = self.sheets.get(sheet) else { return Value::Blank };
+        let k = key(r, c);
+        if let Some((_, cell)) = sh.cells.get(&k) {
+            match &cell.content {
+                Content::Formula(_) => {
+                    self.ensure_calc(sheet, k);
+                    return sh.computed.borrow().get(&k).map_or(Value::Blank, |x| x.val.clone());
+                }
+                Content::Value(v) if !matches!(v, Value::Blank) => return v.clone(),
+                _ => {}
+            }
+        }
+        self.spill_value(sheet, k, r, c)
+    }
+    fn sheet_index(&self, name: &str) -> Option<usize> {
+        self.sheet_by_name(name)
+    }
+    fn used_extent(&self, sheet: usize) -> (u32, u32) {
+        self.sheets.get(sheet).and_then(Sheet::used_extent).unwrap_or((0, 0))
+    }
+    fn lookup_name(&self, name: &str, sheet: usize) -> Option<(Arc<Node>, usize)> {
+        let d = self.find_name(name, Some(sheet))?;
+        let host = d.sheet.as_deref().and_then(|s| self.sheet_by_name(s)).unwrap_or(sheet);
+        Some((Arc::clone(&d.ast), host))
+    }
+    fn current_year(&self) -> i32 {
+        self.year
+    }
+    fn cell_formula(&self, sheet: usize, r: u32, c: u32) -> Option<Arc<Node>> {
+        match &self.sheets.get(sheet)?.cell(r, c)?.content {
+            Content::Formula(a) => Some(Arc::clone(a)),
+            _ => None,
+        }
+    }
+    fn sheet_name(&self, sheet: usize) -> String {
+        self.sheets.get(sheet).map(|s| s.name.clone()).unwrap_or_default()
+    }
+    fn sheet_count(&self) -> usize {
+        self.sheets.len()
+    }
+    fn cell_style(&self, sheet: usize, r: u32, c: u32) -> CellStyle {
+        self.sheets.get(sheet).and_then(|s| s.cell(r, c)).and_then(|c| c.style.as_deref().cloned()).unwrap_or_default()
+    }
+    fn col_width(&self, sheet: usize, c: u32) -> Option<f64> {
+        self.sheets.get(sheet)?.col_widths.get(&c).copied()
+    }
+    fn spill_extent(&self, sheet: usize, r: u32, c: u32) -> Option<(u32, u32)> {
+        let sh = self.sheets.get(sheet)?;
+        let k = key(r, c);
+        if !sh.cells.get(&k).is_some_and(|x| x.1.is_formula()) {
+            return None;
+        }
+        self.ensure_calc(sheet, k);
+        let comp = sh.computed.borrow();
+        let m = comp.get(&k)?.arr.as_ref()?;
+        Some((dim(m.rows), dim(m.cols)))
+    }
+    fn row_hidden(&self, sheet: usize, r: u32) -> bool {
+        self.sheets.get(sheet).is_some_and(|s| s.hidden_rows.contains(&r) || s.filtered_rows.contains(&r))
+    }
+    fn row_filtered(&self, sheet: usize, r: u32) -> bool {
+        self.sheets.get(sheet).is_some_and(|s| s.filtered_rows.contains(&r))
+    }
+    fn has_subtotal(&self, sheet: usize, r: u32, c: u32) -> bool {
+        self.cell_formula(sheet, r, c).is_some_and(|a| uses_subtotal(&a))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn num(book: &Book, sheet: usize, addr: &str) -> Value {
+        let (row, col) = formula::refs::parse_addr(addr).expect("address");
+        book.value(sheet, row, col)
+    }
+    fn set(book: &mut Book, sheet: usize, addr: &str, text: &str) {
+        let (row, col) = formula::refs::parse_addr(addr).expect("address");
+        book.set_input(sheet, row, col, text).expect("input");
+    }
+
+    #[test]
+    fn calculates_in_dependency_order() {
+        let mut b = Book::new(1);
+        set(&mut b, 0, "A3", "=A2*2");
+        set(&mut b, 0, "A2", "=A1+1");
+        set(&mut b, 0, "A1", "5");
+        b.recalc();
+        assert_eq!(num(&b, 0, "A3"), Value::Num(12.0));
+        set(&mut b, 0, "A1", "10");
+        b.recalc();
+        assert_eq!(num(&b, 0, "A3"), Value::Num(22.0));
+    }
+
+    #[test]
+    fn spills_and_blocks() {
+        let mut b = Book::new(1);
+        set(&mut b, 0, "A1", "=SEQUENCE(3)");
+        set(&mut b, 0, "B1", "=SUM(A1#)");
+        b.recalc();
+        assert_eq!(num(&b, 0, "A3"), Value::Num(3.0));
+        assert_eq!(num(&b, 0, "B1"), Value::Num(6.0));
+        assert_eq!(b.sheets[0].spill_anchor(2, 0), Some((0, 0)));
+        set(&mut b, 0, "A2", "x");
+        b.recalc();
+        assert_eq!(num(&b, 0, "A1"), Value::Err(ErrCode::Spill));
+        assert_eq!(num(&b, 0, "B1"), Value::Err(ErrCode::Ref));
+    }
+
+    #[test]
+    fn reports_circular_references() {
+        let mut b = Book::new(1);
+        set(&mut b, 0, "A1", "=B1+1");
+        set(&mut b, 0, "B1", "=A1+1");
+        b.recalc();
+        // as v0: B1 is calculated first (A1 depends on it), reads A1, which meets B1 mid-calculation (0)
+        assert_eq!(*b.circular.borrow(), vec!["Sheet1!B1".to_string()]);
+        assert_eq!(num(&b, 0, "A1"), Value::Num(1.0));
+        assert_eq!(num(&b, 0, "B1"), Value::Num(2.0));
+    }
+
+    #[test]
+    fn names_and_other_sheets() {
+        let mut b = Book::new(2);
+        set(&mut b, 1, "B2", "7");
+        b.define_name("Rate", "=Sheet2!$B$2", None).expect("name");
+        set(&mut b, 0, "A1", "=Rate*Sheet2!B2");
+        b.recalc();
+        assert_eq!(num(&b, 0, "A1"), Value::Num(49.0));
+        assert!(b.define_name("A1", "=1", None).is_err());
+        assert!(b.define_name("R1C1", "=1", None).is_err());
+        assert!(b.define_name("RC", "=1", None).is_err());
+        assert!(b.define_name("R", "=1", None).is_ok(), "as v0");
+        assert!((2026..2200).contains(&this_year()));
+    }
+
+    #[test]
+    fn typed_input() {
+        let mut b = Book::new(1);
+        set(&mut b, 0, "A1", "5%");
+        set(&mut b, 0, "A2", "'007");
+        set(&mut b, 0, "A3", "TRUE");
+        b.recalc();
+        assert_eq!(num(&b, 0, "A1"), Value::Num(0.05));
+        assert_eq!(
+            b.sheets[0].cell(0, 0).and_then(|c| c.style.as_ref()).and_then(|s| s.nf.clone()).as_deref(),
+            Some("0%")
+        );
+        assert_eq!(num(&b, 0, "A2"), Value::text("007"));
+        assert_eq!(num(&b, 0, "A3"), Value::Bool(true));
+        assert!(b.set_input(0, 5, 0, "=SUM(").is_err());
+    }
+}

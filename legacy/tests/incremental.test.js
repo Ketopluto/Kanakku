@@ -60,3 +60,21 @@ T.suite('incremental recalc is used and fast', function () {
   print('    incremental edit on 100k-cell sheet: first ' + first + 'ms (builds index), then ' + second + 'ms');
   T.ok(second < 150, 'incremental edit fast (' + second + 'ms)');
 });
+
+T.suite('incremental recalc: spills (found by the Rust workbook differential)', function () {
+  // clearing the cell that blocks an array lets it spill again
+  let wb = OX.Workbook.create(1), sh = wb.sheets[0];
+  wb.tx('e', function () { wb.setInput(sh, 0, 0, '=SEQUENCE(3)'); });
+  wb.tx('e', function () { wb.setInput(sh, 1, 0, 'x'); });
+  T.eq(sh.getValue(0, 0).code, '#SPILL!');
+  wb.tx('e', function () { wb.setInput(sh, 1, 0, ''); });
+  T.eq(sh.getValue(0, 0), 1, 'anchor spills again'); T.eq(sh.getValue(2, 0), 3);
+  // a reader of a recalculated array's area goes after the array, even when the edit reaches it first
+  wb = OX.Workbook.create(1); sh = wb.sheets[0];
+  wb.tx('e', function () {
+    wb.setInput(sh, 0, 0, '=SEQUENCE(2)+D1'); wb.setInput(sh, 4, 2, '=SUM(A2,D5)');
+  });
+  T.eq(sh.getValue(4, 2), 2);
+  wb.tx('e', function () { wb.setInput(sh, 4, 3, '1'); wb.setInput(sh, 0, 3, '10'); });
+  T.eq(sh.getValue(1, 0), 12); T.eq(sh.getValue(4, 2), 13, 'C5 reads the new A2');
+});

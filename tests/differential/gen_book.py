@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Random edit sequences for the workbook differential test (run_book.sh): typed constants, formulas over
+cells, ranges, other sheets, spills (A1#), names, volatile INDIRECT/OFFSET, SUBTOTAL over hidden rows.
+
+Even seeds build no circular references: a formula refers only to rows above it on its sheet (Sheet1 may
+also read Sheet2, never the reverse; names read Sheet2's first rows and only Sheet1 uses them), so every value
+must match. Seeds 3 mod 4 refer anywhere, so circular chains appear and mostly stay; inside one, which cell
+reads the unfinished 0 depends on the order a function reads its range, which isn't part of the contract.
+Seeds 1 mod 4 are acyclic but one formula in 25 refers anywhere, so chains come and go and the steps between
+them are compared exactly.
+Usage: gen_book.py <steps> <seed>  (JSON list on stdout)"""
+import json, random, sys
+
+N, SEED = int(sys.argv[1]), int(sys.argv[2])
+rnd = random.Random(SEED)
+ROWS, COLS = 14, 8
+ACYCLIC = SEED % 4 != 3
+RARE_FREE = SEED % 4 == 1   # the odd formula refers anywhere
+LIM = {"rows": ROWS, "sheet2": True, "names": True}   # rows a formula may read, other sheet, names
+
+
+def row(): return rnd.randrange(LIM["rows"])
+
+
+def col(c): return "ABCDEFGH"[c]
+def cell(): return f"{col(rnd.randrange(COLS))}{row() + 1}"
+def absc(rows=ROWS): return f"${col(rnd.randrange(COLS))}${rnd.randrange(rows) + 1}"
+
+
+def rng():
+    c1, c2 = sorted([rnd.randrange(COLS), rnd.randrange(COLS)])
+    r1, r2 = sorted([row(), row()])
+    return f"{col(c1)}{r1 + 1}:{col(c2)}{r2 + 1}"
+
+
+def colrng():
+    c = col(rnd.randrange(COLS))
+    r1, r2 = sorted([row(), row()])
+    return f"{c}{r1 + 1}:{c}{r2 + 1}"
+
+
+def sh():
+    if ACYCLIC:
+        # Sheet2 is read whole by Sheet1 formulas (its own formulas read only rows above them)
+        return ""
+    return rnd.choice(["", "", "", "Sheet2!", "'Sheet2'!", "Sheet1!"])
+
+
+def rng_any():
+    c1, c2 = sorted([rnd.randrange(COLS), rnd.randrange(COLS)])
+    r1, r2 = sorted([rnd.randrange(ROWS), rnd.randrange(ROWS)])
+    return f"{col(c1)}{r1 + 1}:{col(c2)}{r2 + 1}"
+
+
+def sheet2_cell(): return f"Sheet2!{col(rnd.randrange(COLS))}{rnd.randrange(ROWS) + 1}"
+
+
+CONSTS = ["1", "2", "3", "-4", "2.5", "0", "10", "100", "1e3", "5%", "1/2/2026", "12:30", "TRUE", "FALSE", "abc", "Abc", "x",
+          "", "", "'12", "#N/A", "#DIV/0!", " 3 ", "$1,234.50", "1,000", "=", "-0", "(5)"]
+
+
+def expr(d=0):
+    k = rnd.randrange(40 if d < 2 else 12)
+    if k < 4: return cell()
+    if k < 6: return sheet2_cell() if ACYCLIC and LIM["sheet2"] else (cell() if ACYCLIC else sh() + cell())
+    if k < 8: return str(rnd.choice([1, 2, 3, 0.5, -1, 10]))
+    if k < 9: return rnd.choice(['"a"', '"b"', '""', "TRUE"])
+    if k < 10:
+        if not LIM["names"]: return cell()
+        return "Rate" if rnd.random() < .5 else "Local"
+    if k < 12: return f"{cell()}#"
+    if k == 12: return f"SUM({sh()}{rng()})"
+    if k == 13: return f"AVERAGE({rng()})"
+    if k == 14: return f"IF({expr(d + 1)}>{expr(d + 1)},{expr(d + 1)},{expr(d + 1)})"
+    if k == 15: return f"({expr(d + 1)}{rnd.choice('+-*/&^')}{expr(d + 1)})"
+    if k == 16: return f"COUNTA({rng()})"
+    if k == 17: return f"SEQUENCE({rnd.randint(1, 4)},{rnd.randint(1, 3)})"
+    if k == 18: return f"SORT({colrng()})"
+    if k == 19: return f"UNIQUE({colrng()})"
+    if k == 20: return f"FILTER({colrng()},{colrng()}>{rnd.randint(0, 5)})"
+    if k == 21: return f"TRANSPOSE({rng()})"
+    if k == 22: return f'INDIRECT("{cell()}")'
+    if k == 23:
+        if ACYCLIC and LIM["rows"] < 7: return cell()
+        base = f"{col(rnd.randrange(COLS))}{rnd.randrange(LIM['rows'] - 6 if ACYCLIC else ROWS) + 1}"
+        return f"OFFSET({base},{rnd.randint(0, 2)},{rnd.randint(0, 2)},{rnd.randint(1, 3)},{rnd.randint(1, 2)})"
+    if k == 24: return f"SUBTOTAL({rnd.choice([9, 109, 3, 103])},{colrng()})"
+    if k == 25: return f"VLOOKUP({expr(d + 1)},{rng()},{rnd.randint(1, 2)},FALSE)"
+    if k == 26: return f"INDEX({rng()},{rnd.randint(1, 3)},{rnd.randint(1, 2)})"
+    if k == 27: return f"MATCH({expr(d + 1)},{colrng()},0)"
+    if k == 28: return f"LET(x,{expr(d + 1)},x*2)"
+    if k == 29: return f'CELL("address",{cell()})'
+    if k == 30: return rnd.choice(["ROW()", "COLUMN()", f"ROWS({rng()})"])
+    if k == 31: return f'TEXT({expr(d + 1)},"0.00")'
+    if k == 32: return f"SUMPRODUCT({colrng()},{colrng()})"
+    if k == 33: return f'COUNTIF({rng()},">1")'
+    if k == 34: return f"ISFORMULA({cell()})"
+    if k == 35: return f"MAX(Sheet2!{rng_any()})" if ACYCLIC and LIM["sheet2"] else f"MAX({sh()}{rng()})"
+    if k == 36: return f"SUM({cell()}:{cell()})"
+    if k == 37: return f"XLOOKUP({expr(d + 1)},{colrng()},{colrng()})"
+    if k == 38:
+        if ACYCLIC: return f"SUM({sheet2_cell()}:{col(rnd.randrange(COLS))}{rnd.randrange(ROWS) + 1})" if LIM["sheet2"] else cell()
+        return f"SUM({col(rnd.randrange(COLS))}:{col(rnd.randrange(COLS))})"
+    return f"N({cell()})"
+
+
+steps = []
+for _ in range(N):
+    k = rnd.random()
+    s = 0 if rnd.random() < .8 else 1
+    if k < .55:
+        steps.append({"op": "set", "s": s, "r": rnd.randrange(ROWS), "c": rnd.randrange(COLS), "t": rnd.choice(CONSTS)})
+    elif k < .92:
+        r = rnd.randrange(ROWS)
+        free = RARE_FREE and rnd.random() < .04
+        if free:
+            ACYCLIC = False
+            steps.append({"op": "set", "s": s, "r": r, "c": rnd.randrange(COLS), "t": "=" + expr()})
+            ACYCLIC = True
+            continue
+        if ACYCLIC:
+            if r == 0:
+                continue
+            LIM.update(rows=r, sheet2=(s == 0), names=(s == 0))
+        steps.append({"op": "set", "s": s, "r": r, "c": rnd.randrange(COLS), "t": "=" + expr()})
+        LIM.update(rows=ROWS, sheet2=True, names=True)
+    elif k < .96:
+        scope = rnd.choice([None, None, "Sheet1", "Sheet2"])
+        name = "Local" if scope else rnd.choice(["Rate", "Local"])
+        if ACYCLIC:
+            # names read Sheet2's first three rows (Sheet2 formulas don't use names)
+            body = rnd.choice(["Sheet2!" + absc(3), str(rnd.randint(1, 9)), f"SUM(Sheet2!A1:C3)", "Sheet2!" + absc(3) + "*2"])
+        else:
+            body = rnd.choice([absc(), "Sheet2!" + absc(), str(rnd.randint(1, 9)), f"SUM({rng()})", "Rate*2", rng()])
+        steps.append({"op": "name", "n": name, "f": "=" + body, "scope": scope})
+    elif k < .975:
+        steps.append({"op": "delname", "n": rnd.choice(["Rate", "Local"]), "scope": rnd.choice([None, "Sheet1"])})
+    else:
+        steps.append({"op": "hide", "s": 0, "r": rnd.randrange(ROWS), "on": rnd.random() < .6})
+print(json.dumps(steps))

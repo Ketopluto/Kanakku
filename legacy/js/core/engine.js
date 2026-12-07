@@ -724,7 +724,12 @@
           const oc = sheet.cells.get(kk);
           if (cellHasContent(oc) || (sheet.spillMap.has(kk) && sheet.spillMap.get(kk) !== k) || sheet.mergeAt(r + i, c + j)) { blocked = true; break; }
         }
-        if (blocked) { cell.val = OX.Err.SPILL; }
+        if (blocked) {
+          cell.val = OX.Err.SPILL;
+          // remembered so that clearing a blocking cell re-spills it (see _incremental)
+          if (!this._blocked) this._blocked = new Map();
+          this._blocked.set(cell, { sheet: sheet, key: k, r2: r + R - 1, c2: c + C - 1 });
+        }
         else {
           for (let i = 0; i < R; i++) for (let j = 0; j < C; j++) {
             if (v[i][j] === null || v[i][j] === undefined || v[i][j] === MISSING) v[i][j] = 0;
@@ -865,6 +870,13 @@
         // a cell edited inside someone's spill area changes that anchor's result (#SPILL!)
         const anc = sh.spillMap.get(rec.key);
         if (anc !== undefined) { const ac = sh.cells.get(anc); if (ac && ac.f) add({ sheet: sh, key: anc, cell: ac }); }
+        // an array blocked (#SPILL!) by a cell in this area: clearing or changing that cell may let it spill
+        if (self._blocked) self._blocked.forEach(function (b, bc) {
+          if (b.sheet.cells.get(b.key) !== bc || bc.val !== OX.Err.SPILL) { self._blocked.delete(bc); return; }
+          if (b.sheet !== sh) return;
+          const ar = Math.floor(b.key / 16384), ac2 = b.key % 16384;
+          if (r >= ar && r <= b.r2 && c >= ac2 && c <= b.c2 && rec.key !== b.key) add({ sheet: sh, key: b.key, cell: bc });
+        });
       });
       if (bad) return false;
       D.volatile.forEach(function (e) { if (e.sheet.cells.get(e.key) === e.cell) add(e); });
@@ -894,11 +906,24 @@
         const c = e.key % 16384; let a = m.get(c); if (!a) m.set(c, a = []); a.push(Math.floor(e.key / 16384));
       });
       byCol.forEach(function (m) { m.forEach(function (a) { a.sort(function (x, y) { return x - y; }); }); });
+      // dirty anchors' released spill areas: a reader of one goes after the anchor (as in _fullRecalc)
+      const dirtyRects = [];
+      oldSpill.forEach(function (o) {
+        const ce = o.sheet.cells.get(o.key);
+        if (ce && dirty.has(ce)) {
+          const r = Math.floor(o.key / 16384), c = o.key % 16384;
+          dirtyRects.push({ sheet: o.sheet, e: dirty.get(ce), r1: r, c1: c, r2: r + o.rows - 1, c2: c + o.cols - 1 });
+        }
+      });
       const pre = function (e) {
         const deps = self.precedents(e.sheet, e.cell, e.key), out = [];
         for (let i = 0; i < deps.length; i++) {
           const d = deps[i];
           const sh = d.sheetName ? self.getSheet(d.sheetName) : d.host;
+          for (let j = 0; j < dirtyRects.length; j++) {
+            const x = dirtyRects[j];
+            if (x.sheet === sh && x.r1 <= d.r2 && x.r2 >= d.r1 && x.c1 <= d.c2 && x.c2 >= d.c1) out.push(x.e);
+          }
           const m = sh && byCol.get(sh);
           if (!m) continue;
           m.forEach(function (rows, c) {
@@ -942,6 +967,7 @@
 
     _fullRecalc() {
       this._depIndex = null;
+      this._blocked = null;
       this._needsCalc = false;
       this.pass++;
       this._lastFullPass = this.pass;
