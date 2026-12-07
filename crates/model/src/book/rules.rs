@@ -456,7 +456,12 @@ impl CondEval<'_> {
         let rules = &self.book.sheets[self.sheet].cond_formats;
         let mut res: Option<CondResult> = None;
         for (i, rule) in rules.iter().enumerate() {
-            let Some(area) = rule.covers(r, c) else { continue };
+            if rule.covers(r, c).is_none() {
+                continue;
+            }
+            // a rule's formulas are relative to the top-left cell of its first area, whichever area holds the
+            // cell (as Excel stores them, and as files and the dialog give them)
+            let area = rule.ranges[0];
             let Some(out) = self.test(i, rule, r, c, area) else { continue };
             let acc = res.get_or_insert_with(CondResult::default);
             if acc.style.is_none() {
@@ -745,6 +750,21 @@ mod tests {
         let clip = b.copy(0, (0, 4, 0, 4), true);
         b.paste(0, (4, 6, 4, 6), &clip, PasteMode::All).expect("paste");
         assert_eq!(b.sheets[0].cond_formats[2].rule["f1"], json!("=G5=1"));
+    }
+
+    #[test]
+    fn a_rule_over_several_areas_reads_relative_to_its_first_area() {
+        let mut b = Book::new(1);
+        for (r, c, t) in [(0, 0, "9"), (1, 0, "1"), (0, 2, "1"), (1, 2, "9")] {
+            b.set_input(0, r, c, t).expect("set");
+        }
+        b.recalc();
+        let areas = json!([{ "r1": 0, "c1": 0, "r2": 2, "c2": 0 }, { "r1": 0, "c1": 2, "r2": 2, "c2": 2 }]);
+        b.sheets[0].cond_formats = vec![RangeRule::from_json(
+            &json!({ "type": "expression", "f1": "=A1>5", "style": { "b": true }, "ranges": areas }),
+        )];
+        let ev = b.cond_eval(0);
+        assert_eq!([(0, 0), (1, 0), (0, 2), (1, 2)].map(|(r, c)| ev.at(r, c).is_some()), [true, false, false, true]);
     }
 
     #[test]

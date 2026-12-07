@@ -203,6 +203,16 @@ T.suite('ops: rules follow inserted and deleted cells, and cut cells', function 
   T.eq(s1.condFormats[2].f1, '=G5=1');
 });
 
+T.suite('ops: a rule over several areas reads relative to its first area', function () {
+  // =A1>5 on A1:A3 and C1:C3: C2 reads C2 (two columns right of the first area's corner), not A2
+  const wb = T.wb({ A1: '9', A2: '1', C1: '1', C2: '9' });
+  const sh = wb.sheets[0];
+  sh.condFormats.push({ ranges: [R('A1:A3'), R('C1:C3')], type: 'expression', f1: '=A1>5', style: { b: true } });
+  wb.version++;
+  const cf = OX.Ops.condFormatEvaluator(wb, sh);
+  T.eq([!!cf(0, 0), !!cf(1, 0), !!cf(0, 2), !!cf(1, 2)], [true, false, false, true]);
+});
+
 T.suite('ops: find/replace', function () {
   const wb = T.wb({ A1: 'hello world', A2: 'Hello', B1: '=1+1' });
   const sh = wb.sheets[0];

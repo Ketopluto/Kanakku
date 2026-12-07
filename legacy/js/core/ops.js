@@ -992,9 +992,10 @@
       let res = null;
       for (let i = 0; i < rules.length; i++) {
         const pr = rules[i];
-        const rr = pr.rule.ranges.find(function (g) { return r >= g.r1 && r <= g.r2 && c >= g.c1 && c <= g.c2; });
-        if (!rr) continue;
-        const out = pr.test(r, c, rr);
+        if (!pr.rule.ranges.some(function (g) { return r >= g.r1 && r <= g.r2 && c >= g.c1 && c <= g.c2; })) continue;
+        // a rule's formulas are relative to the top-left cell of its first area, whichever area holds the cell
+        // (as Excel stores them, and as files and the dialog give them)
+        const out = pr.test(r, c, pr.rule.ranges[0]);
         if (!out) continue;
         res = res || {};
         if (out.style && !res.style) res.style = out.style;
@@ -1032,7 +1033,7 @@
       try {
         let ast = rule['_ast_' + src];
         if (!ast) { ast = F.parse('=' + String(src).replace(/^=/, '')); rule['_ast_' + src] = ast; Object.defineProperty(rule, '_ast_' + src, { enumerable: false, value: ast }); }
-        // relative refs are relative to the top-left cell of the range
+        // relative refs are relative to the top-left cell of the rule's first area
         const shifted = F.translate(ast, r - rr.r1, c - rr.c1);
         const v = wb.evaluateFormula(shifted, sheet, r, c);
         return Array.isArray(v) ? v[0][0] : v;
