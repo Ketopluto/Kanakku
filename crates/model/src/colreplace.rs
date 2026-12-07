@@ -59,7 +59,7 @@ fn input_text(bc: &BlockCol, i: usize) -> String {
 
 /// `s.replace(re, () => repl)` with a global JavaScript regex: every match, left to right; after an empty
 /// match the search moves on one character.
-fn js_replace_all(re: &Regex, s: &str, repl: &str) -> String {
+pub(crate) fn js_replace_all(re: &Regex, s: &str, repl: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let (mut last, mut pos) = (0, 0);
     while pos <= s.len() {

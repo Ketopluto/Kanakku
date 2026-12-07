@@ -3,7 +3,8 @@
 """Random edit sequences for the workbook differential test (run_book.sh): typed constants, formulas over
 cells, ranges, other sheets, spills (A1#), names, volatile INDIRECT/OFFSET, SUBTOTAL over hidden and filtered
 rows; number formats set before typing ('@' keeps text, an implied format applies only without one), merges
-(they block spills), row and column styles, style patches, clearing, Ctrl+Enter fills, fill series, copy and paste, rows, columns and cells inserted
+(they block spills), row and column styles, style patches, clearing, Ctrl+Enter fills, fill series, copy and paste, sort, remove duplicates, text to
+columns, replace, rows, columns and cells inserted
 and deleted, and several edits in one
 transaction.
 
@@ -148,7 +149,30 @@ for _ in range(N):
     if special < .03:
         k = .977   # copy and paste: 3% of the steps
     s = 0 if rnd.random() < .8 else 1
-    if .03 <= special < .06:
+    if .06 <= special < .08:
+        # range commands: sort, remove duplicates, text to columns, replace
+        kind = rnd.random()
+        r, c = rnd.randrange(ROWS - 1), rnd.randrange(COLS)
+        rect = [r, c, min(ROWS - 1, r + rnd.randint(1, 5)), min(COLS - 1, c + rnd.randint(0, 3))]
+        if kind < .35:
+            keys = []
+            for _ in range(rnd.randint(1, 2)):
+                k = {"col": rnd.randint(rect[1], rect[3]), "asc": rnd.random() < .6}
+                if rnd.random() < .15: k.update(by=rnd.choice(["fill", "font"]), color=rnd.choice(["#FF0000", "#00F"]))
+                keys.append(k)
+            steps.append({"op": "sort", "s": s, "rect": rect, "keys": keys, "header": rnd.random() < .3})
+        elif kind < .55:
+            cols = sorted(rnd.sample(range(rect[1], rect[3] + 1), rnd.randint(1, rect[3] - rect[1] + 1)))
+            steps.append({"op": "dedup", "s": s, "rect": rect, "cols": cols, "header": rnd.random() < .3})
+        elif kind < .7:
+            steps.append({"op": "t2c", "s": s, "rect": rect, "d": rnd.choice([",", " ", "/", "-", ":"])})
+        else:
+            # acyclic seeds don't replace digits (references would move to other rows)
+            qs = ["a", "A", "Item", "x", "*m", "?b", "SUM", "B", "Q", "e"] + ([] if ACYCLIC else ["1", "2", "A1", "1*", "?"])
+            rs = ["x", "Box", "", "C", "q", "TRUE"] + ([] if ACYCLIC else ["2", "B2", "=1"])
+            opts = {"matchCase": rnd.random() < .3, "wholeCell": rnd.random() < .2, "allSheets": rnd.random() < .3}
+            steps.append({"op": "replace", "s": s, "q": rnd.choice(qs), "repl": rnd.choice(rs), "opts": opts})
+    elif .03 <= special < .06:
         # fill from a block into a larger one extending it one way (series, or copies); acyclic seeds don't
         # fill up (absolute references would then point below)
         src = small_rect()
@@ -200,7 +224,8 @@ for _ in range(N):
         kind = rnd.random()
         if kind < .25: rect = [0, rect[1], 1048575, rect[3]]
         elif kind < .5: rect = [rect[0], 0, rect[2], 16383]
-        patch = rnd.choice([{"nf": "@"}, {"nf": "0.00"}, {"nf": None}, {"b": True}, {"nf": "0%", "b": True}, {"b": None}])
+        patch = rnd.choice([{"nf": "@"}, {"nf": "0.00"}, {"nf": None}, {"b": True}, {"nf": "0%", "b": True}, {"b": None},
+                            {"fill": "#ff0000"}, {"color": "#00f"}, {"nf": "m/d/yyyy"}, {"nf": "h:mm"}])
         steps.append({"op": "applystyle", "s": s, "rect": rect, "patch": patch})
     elif k < .972:
         rect = small_rect()

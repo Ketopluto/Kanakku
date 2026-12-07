@@ -37,7 +37,13 @@ mode = int(seed) % 4   # 0, 2: acyclic; 1: rare cycles; 3: cycles anywhere (gen_
 tolerated = extra = 0
 for i, (a, b) in enumerate(zip(js, rs)):
     if a == b: continue
-    va, ca, ha, ma = a.split("|"); vb, cb, hb, mb = b.split("|")
+    va, ca, ha, ma, ta, sa = a.split("|"); vb, cb, hb, mb, tb, sb = b.split("|")
+    for what, x, y in (("typed text (getInput)", ta, tb), ("shown text", sa, sb) if va == vb else ("", "", "")):
+        if x != y:
+            print(f"seed {seed}: {what} differs after step {i}: {json.dumps(steps[i])}")
+            for k, (p, q) in enumerate(zip(x.split(","), y.split(","))):
+                if p != q: print(f"  {addr(k)}: v0 {bytes.fromhex(p).decode()!r}  rust {bytes.fromhex(q).decode()!r}")
+            sys.exit(1)
     if ma != mb:
         print(f"seed {seed}: merges differ after step {i}: {json.dumps(steps[i])}\n  v0   {ma}\n  rust {mb}")
         sys.exit(1)

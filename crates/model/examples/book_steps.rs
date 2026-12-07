@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use calc::Value;
-use model::book::{Axis, Book, Clear, Content, Direction, PasteMode, Style};
+use model::book::{Axis, Book, Clear, ColorBy, Content, Direction, FindOptions, PasteMode, SortKey, Style};
 use serde_json::Value as Json;
 
 fn hex(b: &[u8]) -> String {
@@ -45,6 +45,45 @@ fn toggle(set: &mut rustc_hash::FxHashSet<u32>, i: u32, on: bool) {
         set.insert(i);
     } else {
         set.remove(&i);
+    }
+}
+
+/// Applies a range command: sort, remove duplicates, text to columns, replace.
+fn apply_range(b: &mut Book, s: usize, st: &Json) {
+    match text(&st["op"]) {
+        "sort" => {
+            let keys: Vec<SortKey> = st["keys"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .map(|k| SortKey {
+                    col: num(&k["col"]),
+                    asc: k["asc"].as_bool().unwrap_or(true),
+                    color: k["by"].as_str().map(|by| {
+                        (if by == "font" { ColorBy::Font } else { ColorBy::Fill }, text(&k["color"]).to_string())
+                    }),
+                })
+                .collect();
+            b.sort(s, rect(st), &keys, st["header"].as_bool().unwrap_or(false));
+        }
+        "dedup" => {
+            let cols: Vec<u32> = st["cols"].as_array().map_or(Vec::new(), |a| a.iter().map(num).collect());
+            b.remove_duplicates(s, rect(st), &cols, st["header"].as_bool().unwrap_or(false));
+        }
+        "t2c" => b.text_to_columns(s, rect(st), text(&st["d"])),
+        "replace" => {
+            let o = &st["opts"];
+            let flag = |n: &str| o[n].as_bool().unwrap_or(false);
+            let opts = FindOptions {
+                match_case: flag("matchCase"),
+                whole_cell: flag("wholeCell"),
+                all_sheets: flag("allSheets"),
+                by_columns: flag("byColumns"),
+                ..FindOptions::default()
+            };
+            b.replace_all(s, text(&st["q"]), text(&st["repl"]), &opts);
+        }
+        _ => {}
     }
 }
 
@@ -102,6 +141,7 @@ fn apply(b: &mut Book, st: &Json) {
         "fillinput" => {
             let _ = b.fill_input(s, rect(st), text(&st["t"]), num(&st["r0"]), num(&st["c0"]));
         }
+        "sort" | "dedup" | "t2c" | "replace" => apply_range(b, s, st),
         "fill" => {
             let q: Vec<u32> = st["target"].as_array().map_or(Vec::new(), |a| a.iter().map(num).collect());
             b.fill(s, rect(st), (q[0], q[1], q[2], q[3]), st["copy"].as_bool().unwrap_or(false));
@@ -151,7 +191,25 @@ fn dump(b: &Book) -> String {
             m.join(";")
         })
         .collect();
-    format!("{}|{}|{}|{}", cells.join(","), b.circular.borrow().join(";"), held.join(","), merges.join("/"))
+    // each window cell as typed and as shown
+    let (mut typed, mut shown) = (Vec::new(), Vec::new());
+    for si in 0..b.sheets.len() {
+        for r in 0..14 {
+            for c in 0..8 {
+                typed.push(hex(b.input(si, r, c).as_bytes()));
+                shown.push(hex(b.display_text(si, r, c).as_bytes()));
+            }
+        }
+    }
+    format!(
+        "{}|{}|{}|{}|{}|{}",
+        cells.join(","),
+        b.circular.borrow().join(";"),
+        held.join(","),
+        merges.join("/"),
+        typed.join(","),
+        shown.join(",")
+    )
 }
 
 fn main() {

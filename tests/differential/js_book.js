@@ -29,6 +29,10 @@ steps.forEach((st, i) => {
     else if (st.op === 'applystyle') OX.Ops.applyStyle(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.patch);
     else if (st.op === 'clear') OX.Ops.clear(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.what);
     else if (st.op === 'fillinput') OX.Ops.fillInput(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.t, st.r0, st.c0);
+    else if (st.op === 'sort') OX.Ops.sort(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.keys, st.header);
+    else if (st.op === 'dedup') OX.Ops.removeDuplicates(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.cols, st.header);
+    else if (st.op === 't2c') OX.Ops.textToColumns(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[1] }, st.d);
+    else if (st.op === 'replace') OX.Ops.replaceAll(wb, wb.sheets[st.s], st.q, st.repl, st.opts);
     else if (st.op === 'fill') OX.Ops.fill(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, { r1: st.target[0], c1: st.target[1], r2: st.target[2], c2: st.target[3] }, st.copy);
     else if (st.op === 'paste') {
       const clip = OX.Ops.copy(wb, wb.sheets[st.s], { r1: st.rect[0], c1: st.rect[1], r2: st.rect[2], c2: st.rect[3] }, st.cut);
@@ -46,6 +50,9 @@ steps.forEach((st, i) => {
   wb.sheets.forEach(sh => { for (let r = 0; r < 14; r++) for (let c = 0; c < 8; c++) { const x = sh.cells.get(r * 16384 + c); held.push(!x ? 'B' : x.f ? 'F' + enc(OX.Formula.toString(x.f)) : canon(x.v === undefined ? null : x.v)); } });
   // merges, sorted (they block spills)
   const merges = wb.sheets.map(sh => sh.merges.map(m => [m.r1, m.c1, m.r2, m.c2].join(' ')).sort().join(';')).join('/');
-  out.push(cells.join(',') + '|' + wb.circular.join(';') + '|' + held.join(',') + '|' + merges);
+  // each window cell as typed (getInput) and as shown (displayText)
+  const typed = [], shown = [];
+  wb.sheets.forEach(sh => { for (let r = 0; r < 14; r++) for (let c = 0; c < 8; c++) { typed.push(enc(sh.getInput(r, c))); shown.push(enc(OX.Ops.displayText(sh, r, c))); } });
+  out.push(cells.join(',') + '|' + wb.circular.join(';') + '|' + held.join(',') + '|' + merges + '|' + typed.join(',') + '|' + shown.join(','));
 });
 print(out.join('\n'));

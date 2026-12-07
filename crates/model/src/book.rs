@@ -24,6 +24,9 @@ use numfmt::input::Input;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value as Json;
 
+mod ops;
+pub use ops::{ColorBy, FindOptions, Hit, LookIn, SortKey};
+
 /// Rows in a sheet.
 pub const MAX_ROWS: u32 = 1_048_576;
 /// Columns in a sheet.
