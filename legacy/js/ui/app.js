@@ -263,7 +263,8 @@
           out.push('Sum: ' + fmt(OX.round15(sum)));
         } else out.push('Count: ' + count);
       }
-      this.statusStats.textContent = out.join('    ');
+      const size = OX.selectionSize ? OX.selectionSize(this) : '';
+      this.statusStats.textContent = (size ? [size] : []).concat(out).join('    ');
       if (this.selModeText && (!this.editor || !this.editor.active)) { this.setStatus(this.selModeText); return; }
       if (!this.editor || !this.editor.active) this.setStatus(this.wb.circular.length ? 'Circular References: ' + this.wb.circular[0] : (wb.calcMode === 'manual' && this._needsCalc ? 'Calculate' : 'Ready'));
       void self;

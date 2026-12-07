@@ -25,6 +25,10 @@ declare namespace OX {
     filterHidden: Set<number>;
     freezeRows: number;
     freezeCols: number;
+    /** Rows in the sheet (data tables: the header and data rows). */
+    maxRows: number;
+    /** Data tables: the number of columns. */
+    ncols: number;
     getCell(r: number, c: number): Cell | undefined;
     getValue(r: number, c: number): Value;
     getInput(r: number, c: number): string;
@@ -114,6 +118,10 @@ declare namespace OX {
   interface DialogHandle { close(): void; box: HTMLElement; body: HTMLElement }
 
   const isMac: boolean;
+  const MAX_COLS: number;
+  /** Rows of the active sheet (data tables have their own count). */
+  function ROWS(): number;
+  function selectionSize(app: App): string;
   let app: App;
   function addr(r: number, c: number): string;
   function numToString(n: number): string;

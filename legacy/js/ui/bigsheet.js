@@ -326,19 +326,21 @@
   BigUI.status = function (app) {
     const sh = app.sheet, seq = ++statusSeq;
     const r = app.range;
-    if (r.r1 === r.r2 && r.c1 === r.c2) { app.statusStats.textContent = ''; return; }
+    const size = OX.selectionSize ? OX.selectionSize(app) : '';
+    const pre = size ? size + '    ' : '';
+    if (r.r1 === r.r2 && r.c1 === r.c2) { app.statusStats.textContent = size; return; }
     const r1 = Math.max(1, r.r1) - 1, r2 = Math.min(r.r2, sh.maxRows - 1) - 1;
-    if (r2 < r1) { app.statusStats.textContent = ''; return; }
+    if (r2 < r1) { app.statusStats.textContent = size; return; }
     const cols = []; for (let c = r.c1; c <= Math.min(r.c2, sh.ncols - 1); c++) cols.push(c);
-    app.statusStats.textContent = 'Calculating…';
+    app.statusStats.textContent = pre + 'Calculating…';
     Promise.all(cols.map(function (c) { return sh.t.aggregate(c, r1, r2); })).then(function (res) {
       if (seq !== statusSeq) return;
       let sum = 0, count = 0, num = 0, min = Infinity, max = -Infinity;
       res.forEach(function (a) { sum += a.sum; count += a.count; num += a.numCount; if (a.numCount) { min = Math.min(min, a.min); max = Math.max(max, a.max); } });
       const nf = (sh.styleAt(Math.max(1, r.r1), r.c1) || {}).nf;
       const f = function (x) { return OX.NumFmt.format(x, nf).text; };
-      app.statusStats.textContent = num ? ['Average: ' + f(sum / num), 'Count: ' + count.toLocaleString(), 'Numerical Count: ' + num.toLocaleString(), 'Min: ' + f(min), 'Max: ' + f(max), 'Sum: ' + f(OX.round15(sum))].join('    ') : 'Count: ' + count.toLocaleString();
-    }).catch(function () { if (seq === statusSeq) app.statusStats.textContent = ''; });
+      app.statusStats.textContent = pre + (num ? ['Average: ' + f(sum / num), 'Count: ' + count.toLocaleString(), 'Numerical Count: ' + num.toLocaleString(), 'Min: ' + f(min), 'Max: ' + f(max), 'Sum: ' + f(OX.round15(sum))].join('    ') : 'Count: ' + count.toLocaleString());
+    }).catch(function () { if (seq === statusSeq) app.statusStats.textContent = size; });
   };
 
   // ----- sorting / filtering -----
