@@ -333,14 +333,18 @@
               { label: 'Clear All', action: c('clearAll') }, { label: 'Clear Formats', action: c('clearFormats') },
               { label: 'Clear Contents', action: c('clearContents') }, { label: 'Clear Notes', action: c('clearNotes') }]; } }
           ] },
-          { big: true, icon: 'sortAsc', label: 'Sort & Filter', menu: function () { return [
+          { big: true, icon: 'sortAsc', label: 'Sort', menu: function () { return [
             { label: 'Sort A to Z', icon: 'sortAsc', action: c('sortAsc') }, { label: 'Sort Z to A', icon: 'sortDesc', action: c('sortDesc') },
-            { label: 'Custom Sort…', action: c('customSort') }, { sep: true },
-            { label: 'Filter', icon: 'filter', checked: !!app.sheet.autoFilter, action: c('filter') }, { label: 'Clear', action: c('clearFilter'), disabled: !app.sheet.autoFilter },
-            { label: 'Reapply', action: c('reapplyFilter'), disabled: !app.sheet.autoFilter }]; } },
+            { label: 'Custom Sort…', action: c('customSort') }]; } },
           { big: true, icon: 'find', label: 'Find & Select', menu: function () { return [
             { label: 'Find…', shortcut: mod + 'F', action: c('find') }, { label: 'Replace…', shortcut: OX.isMac ? '⌃H' : 'Ctrl+H', action: c('replace') },
             { label: 'Go To…', shortcut: OX.isMac ? '⌘G' : 'Ctrl+G', action: c('goto') }, { label: 'Go To Special…', action: c('gotoSpecial') }]; } }
+        ] },
+        // its own group, a toggle: one click turns filtering on for the data around the selection, the next off
+        { label: 'Filter', items: [
+          { big: true, icon: 'filter', label: 'Filter', cmd: 'filter', title: 'Filter (' + (OX.isMac ? '⇧⌘F' : 'Ctrl+Shift+L') + '): turn filter buttons on or off',
+            active: function () { return !!app.sheet.autoFilter; } },
+          { stack: [{ label: 'Clear', cmd: 'clearFilter' }, { label: 'Reapply', cmd: 'reapplyFilter' }] }
         ] }
       ] },
       { id: 'insert', label: 'Insert', groups: [
