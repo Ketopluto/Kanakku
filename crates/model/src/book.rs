@@ -455,6 +455,11 @@ impl Book {
         }
         self.sheets[sheet].shift_bands(&sh);
         self.adjust_other_refs(sheet, &sh, &name);
+        // rule formulas follow the cells, on every sheet
+        self.adjust_rules(&|host, ast| {
+            let a = adjust::for_structure(ast, &name, host, sh.axis, sh.at, sh.count);
+            (a.ast, a.changed)
+        });
         Ok(())
     }
 
@@ -507,6 +512,19 @@ impl Book {
                     unstyled: false,
                 };
                 self.put(sheet, r, c, Some(cell));
+            }
+        }
+    }
+
+    /// Rewrites the formulas of every sheet's conditional formats and validations with `f(host sheet, ast)`.
+    pub(crate) fn adjust_rules(&mut self, f: &dyn Fn(&str, &formula::Node) -> (formula::Node, bool)) {
+        for sh in &mut self.sheets {
+            let host = sh.name.clone();
+            for x in &mut sh.cond_formats {
+                x.adjust_formulas(false, &|a| f(&host, a));
+            }
+            for x in &mut sh.validations {
+                x.adjust_formulas(true, &|a| f(&host, a));
             }
         }
     }
@@ -612,31 +630,61 @@ impl Book {
         };
         let name = self.sheets[sheet].name.clone();
         let deleting = matches!(dir, Direction::Up | Direction::Left);
+        let mv = adjust::Move { sheet: &name, rect: block, dr, dc, to_sheet: None };
+        let fix = |ast: &Node, host: &str| -> (Node, bool) {
+            let mut f = ast.clone();
+            let mut changed = false;
+            if deleting {
+                let hit = Flag::new(false);
+                f = f.map(&|n| {
+                    let Node::Ref(x) = n else { return None };
+                    let same = x.sheet.as_deref().unwrap_or(host).to_lowercase() == name.to_lowercase();
+                    (same && x.r1 >= r1 && x.r2 <= r2 && x.c1 >= c1 && x.c2 <= c2).then(|| {
+                        hit.set(true);
+                        Node::RefErr(x.sheet.clone())
+                    })
+                });
+                changed = hit.get();
+            }
+            let (g, moved) = adjust::for_move(&f, host, &mv);
+            (g, moved || changed)
+        };
         for other in &mut self.sheets {
             let host = other.name.clone();
             for (_, cell) in other.cells.values_mut() {
                 let Content::Formula(ast) = &cell.content else { continue };
-                let mut changed = false;
-                let mut f = (**ast).clone();
-                if deleting {
-                    let hit = Flag::new(false);
-                    f = f.map(&|n| {
-                        let Node::Ref(x) = n else { return None };
-                        let same = x.sheet.as_deref().unwrap_or(&host).to_lowercase() == name.to_lowercase();
-                        (same && x.r1 >= r1 && x.r2 <= r2 && x.c1 >= c1 && x.c2 <= c2).then(|| {
-                            hit.set(true);
-                            Node::RefErr(x.sheet.clone())
-                        })
-                    });
-                    changed = hit.get();
-                }
-                let mv = adjust::Move { sheet: &name, rect: block, dr, dc, to_sheet: None };
-                let (g, moved) = adjust::for_move(&f, &host, &mv);
+                let (g, changed) = fix(ast, &host);
                 // v0 keeps the value and array of a rewritten formula until the recalculation
-                if moved || changed {
+                if changed {
                     cell.content = Content::Formula(Arc::new(g));
                 }
             }
+        }
+        // rule formulas follow the cells too; rule areas in the shifted cells move with them
+        self.adjust_rules(&|host, a| fix(a, host));
+        self.move_rule_areas(sheet, (r1, c1, r2, c2), dir);
+    }
+
+    /// Rule areas in cells inserted or deleted by [`Book::shift_cells`] move with them (see `move_area`).
+    fn move_rule_areas(&mut self, sheet: usize, rect: (i64, i64, i64, i64), dir: Direction) {
+        let (r1, c1, r2, c2) = rect;
+        let (height, width) = (r2 - r1 + 1, c2 - c1 + 1);
+        let (axis, at, count) = match dir {
+            Direction::Down => (Axis::Rows, r1, height),
+            Direction::Up => (Axis::Rows, r1, -height),
+            Direction::Right => (Axis::Cols, c1, width),
+            Direction::Left => (Axis::Cols, c1, -width),
+        };
+        let band = if axis == Axis::Rows { (c1, c2) } else { (r1, r2) };
+        let sh = &mut self.sheets[sheet];
+        for list in [&mut sh.cond_formats, &mut sh.validations] {
+            *list = std::mem::take(list)
+                .into_iter()
+                .filter_map(|mut x| {
+                    x.ranges = x.ranges.iter().flat_map(|&g| move_area(g, axis, at, count, band)).collect();
+                    (!x.ranges.is_empty()).then_some(x)
+                })
+                .collect();
         }
     }
 
@@ -1020,6 +1068,8 @@ impl Book {
                     }
                 }
             }
+            // rule formulas pointing into the cut block follow it too
+            self.adjust_rules(&|host, a| adjust::for_move(a, host, &mv));
         }
         Ok((r0, c0, r0 + bh * ny - 1, c0 + bw * nx - 1))
     }
@@ -1679,11 +1729,11 @@ impl Shift {
     }
 }
 
-/// Styles of whole rows or columns, in the order they were first set (v0 keeps a Map; whole-column
-/// formatting creates cells in this order).
 /// Extra full passes while the spill layout keeps changing (v0 `Workbook.MAX_RESPILL`).
 pub const MAX_RESPILL: u32 = 8;
 
+/// Styles of whole rows or columns, in the order they were first set (v0 keeps a Map; whole-column
+/// formatting creates cells in this order).
 pub type BandStyles = indexmap::IndexMap<u32, Arc<Style>, rustc_hash::FxBuildHasher>;
 
 /// Band styles after a shift, in the same order.
@@ -1701,6 +1751,41 @@ fn shift_map<V: Clone>(m: &FxHashMap<u32, V>, moved: &dyn Fn(i64) -> Option<i64>
 }
 
 /// A rectangle after rows or columns are inserted or deleted (v0 `shiftRect`); `None` when deleted.
+/// An area after cells were inserted or deleted in a band of columns (rows shifting, `axis` rows) or of
+/// rows: the part inside the band shifts as rows or columns would; an area across the band's edge splits,
+/// the parts outside it staying (v0 `moveArea` in `Ops.shiftCells`).
+fn move_area(g: Rect, axis: Axis, at: i64, count: i64, band: (i64, i64)) -> Vec<Rect> {
+    let rows = axis == Axis::Rows;
+    // the area's extent across the band
+    let (a1, a2) = if rows { (i64::from(g.1), i64::from(g.3)) } else { (i64::from(g.0), i64::from(g.2)) };
+    let (lo, hi) = (a1.max(band.0), a2.min(band.1));
+    if lo > hi {
+        return vec![g];
+    }
+    let part = |x: i64, y: i64| {
+        let (x, y) = (u32::try_from(x).unwrap_or(0), u32::try_from(y).unwrap_or(0));
+        if rows {
+            (g.0, x, g.2, y)
+        } else {
+            (x, g.1, y, g.3)
+        }
+    };
+    let mid = part(lo, hi);
+    let moved = shift_rect(mid, axis, at, count);
+    if moved == Some(mid) {
+        return vec![g];
+    }
+    let mut out = Vec::new();
+    if a1 < lo {
+        out.push(part(a1, lo - 1));
+    }
+    out.extend(moved);
+    if a2 > hi {
+        out.push(part(hi + 1, a2));
+    }
+    out
+}
+
 fn shift_rect(rect: Rect, axis: Axis, at: i64, count: i64) -> Option<Rect> {
     let rows = axis == Axis::Rows;
     let max = i64::from(if rows { MAX_ROWS } else { MAX_COLS });

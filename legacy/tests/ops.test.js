@@ -148,6 +148,61 @@ T.suite('ops: conditional formatting & validation', function () {
   T.eq([ic(0, 0).icon, ic(1, 0).icon, ic(2, 0).icon], [0, 1, 2]);
 });
 
+T.suite('ops: rule formulas follow inserts, deletes and sheet renames', function () {
+  const wb = T.wb({ A1: '1' }, ['Sheet1', 'Sheet2']);
+  const s1 = wb.sheets[0], s2 = wb.sheets[1];
+  wb.tx('rules', function () {
+    wb.setProp(s1, 'condFormats', [{ ranges: [R('A1:A10')], type: 'expression', f1: '=A1>2', style: { b: true } },
+      { ranges: [R('B1:B3')], type: 'cellIs', op: 'between', f1: 4, f2: 'Sheet2!$B$2', style: { i: true } }]);
+    wb.setProp(s1, 'validations', [{ ranges: [R('C1:C5')], type: 'list', f1: 'A1,B2' },
+      { ranges: [R('D1:D5')], type: 'whole', op: 'greaterThan', f1: '=Sheet2!B1' }]);
+  });
+  const f = function (list, i, k) { return list[i][k]; };
+  // a row inserted above: the rule's area and its formula move together (still "this cell > 2")
+  OX.Ops.insertRows(wb, s1, 0, 1);
+  T.eq([s1.condFormats[0].ranges[0].r1, f(s1.condFormats, 0, 'f1')], [1, '=A2>2']);
+  T.eq(f(s1.condFormats, 1, 'f1'), 4, 'a number stays a number');
+  T.eq(f(s1.validations, 0, 'f1'), 'A1,B2', 'a literal list is not a formula');
+  // rows deleted on another sheet: references there follow (or become #REF!), and undo restores them
+  OX.Ops.deleteRows(wb, s2, 0, 1);
+  T.eq([f(s1.condFormats, 1, 'f2'), f(s1.validations, 1, 'f1')], ['Sheet2!$B$1', '=Sheet2!#REF!']);
+  wb.undo();
+  T.eq([f(s1.condFormats, 1, 'f2'), f(s1.validations, 1, 'f1')], ['Sheet2!$B$2', '=Sheet2!B1']);
+  // renaming and deleting the sheet
+  wb.tx('rename', function () { wb.renameSheet(s2, 'Data'); });
+  T.eq(f(s1.validations, 1, 'f1'), '=Data!B1');
+  wb.undo();
+  T.eq(f(s1.validations, 1, 'f1'), '=Sheet2!B1');
+  wb.tx('delete', function () { wb.removeSheet(s2); });
+  T.eq(f(s1.validations, 1, 'f1'), '=#REF!');
+  wb.undo();
+  T.eq(f(s1.validations, 1, 'f1'), '=Sheet2!B1');
+});
+
+T.suite('ops: rules follow inserted and deleted cells, and cut cells', function () {
+  const wb = T.wb({ B4: '7', E1: '1' }, ['Sheet1', 'Sheet2']);
+  const s1 = wb.sheets[0], s2 = wb.sheets[1];
+  const areas = function (x) { return x.ranges.map(function (g) { return OX.rangeAddr(g.r1, g.c1, g.r2, g.c2); }).join(' '); };
+  wb.tx('rules', function () {
+    wb.setProp(s1, 'condFormats', [{ ranges: [R('A1:C5')], type: 'expression', f1: '=B4>0', style: { b: true } },
+      { ranges: [R('A1:A3')], type: 'blanks', style: { i: true } }, { ranges: [R('E1:E2')], type: 'expression', f1: '=E1=1', style: { b: true } }]);
+    wb.setProp(s2, 'validations', [{ ranges: [R('A1')], type: 'custom', f1: '=Sheet1!B4>0' }]);
+  });
+  // cells inserted in B2:B3, shifting down: column B of the area moves down two rows and stretches; A and C stay
+  OX.Ops.shiftCells(wb, s1, R('B2:B3'), 'down');
+  T.eq([areas(s1.condFormats[0]), s1.condFormats[0].f1, s2.validations[0].f1], ['A1:A5 B1:B7 C1:C5', '=B6>0', '=Sheet1!B6>0']);
+  wb.undo();
+  T.eq([areas(s1.condFormats[0]), s1.condFormats[0].f1, s2.validations[0].f1], ['A1:C5', '=B4>0', '=Sheet1!B4>0']);
+  // cells deleted in A1:A2, shifting up: what was A3 is A1
+  OX.Ops.shiftCells(wb, s1, R('A1:A2'), 'up');
+  T.eq(areas(s1.condFormats[1]), 'A1');
+  wb.undo();
+  // a cut cell takes the references of rule formulas with it
+  const clip = OX.Ops.copy(wb, s1, R('E1'), true);
+  OX.Ops.paste(wb, s1, R('G5'), clip);
+  T.eq(s1.condFormats[2].f1, '=G5=1');
+});
+
 T.suite('ops: find/replace', function () {
   const wb = T.wb({ A1: 'hello world', A2: 'Hello', B1: '=1+1' });
   const sh = wb.sheets[0];

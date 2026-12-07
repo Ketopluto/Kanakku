@@ -532,6 +532,33 @@
     return { ast: out, changed: changed };
   }
 
+  // A list validation's source that is its literal choices ("a,b,c", or anything quoted), not a formula
+  // (Ops.validationList reads it so).
+  function isListLiteral(src) {
+    src = String(src || '').trim();
+    return /^".*"$/.test(src) || (!/^=/.test(src) && !OX.parseRange(src.replace(/\$/g, '')) && src.indexOf('!') < 0);
+  }
+
+  // A conditional format's or a validation's formulas (f1, f2: text with or without '=') rewritten by
+  // fn(ast) -> {ast, changed}: the rule itself when none changes; otherwise a copy, each changed formula
+  // written back in the same form (a list validation's literal choices are left alone).
+  function adjustRule(rule, isValidation, fn) {
+    let out = rule;
+    ['f1', 'f2'].forEach(function (k) {
+      const v = rule[k];
+      if (v === null || v === undefined || v === '') return;
+      if (isValidation && k === 'f1' && rule.type === 'list' && isListLiteral(v)) return;
+      const text = String(v), eq = text.charAt(0) === '=';
+      let ast;
+      try { ast = parse('=' + (eq ? text.slice(1) : text)); } catch (e) { return; }
+      const res = fn(ast);
+      if (!res.changed) return;
+      if (out === rule) out = Object.assign({}, rule);
+      out[k] = (eq ? '=' : '') + toString(res.ast);
+    });
+    return out;
+  }
+
   function isVolatile(ast) {
     let v = false;
     walk(ast, function (n) { if (n.t === 'fn' && OX.VOLATILE && OX.VOLATILE[n.name]) v = true; });
@@ -541,6 +568,6 @@
   OX.Formula = {
     tokenize: tokenize, parse: parse, toString: toString, walk: walk, map: map, translate: translate,
     adjustForStructure: adjustForStructure, adjustForMove: adjustForMove, renameSheet: renameSheet,
-    deleteSheetRefs: deleteSheetRefs, isVolatile: isVolatile, refToString: refToString, srefToString: srefToString
+    deleteSheetRefs: deleteSheetRefs, isVolatile: isVolatile, adjustRule: adjustRule, isListLiteral: isListLiteral, refToString: refToString, srefToString: srefToString
   };
 })(globalThis.OX = globalThis.OX || {});

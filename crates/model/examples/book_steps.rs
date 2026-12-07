@@ -295,7 +295,10 @@ fn dump(b: &Book) -> String {
     names.sort();
     let ranges = |rs: &[RangeRule]| {
         rs.iter()
-            .map(|x| x.ranges.iter().map(|g| format!("{} {} {} {}", g.0, g.1, g.2, g.3)).collect::<Vec<_>>().join(","))
+            .map(|x| {
+                let areas: Vec<String> = x.ranges.iter().map(|g| format!("{} {} {} {}", g.0, g.1, g.2, g.3)).collect();
+                format!("{} {}", areas.join(","), x.rule)
+            })
             .collect::<Vec<_>>()
             .join(";")
     };

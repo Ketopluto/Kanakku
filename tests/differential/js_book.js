@@ -63,7 +63,7 @@ steps.forEach((st, i) => {
   const typed = [], shown = [];
   wb.sheets.forEach(sh => { for (let r = 0; r < 14; r++) for (let c = 0; c < 8; c++) { typed.push(enc(sh.getInput(r, c))); shown.push(enc(OX.Ops.displayText(sh, r, c))); } });
   // notes and the style in effect (keys sorted), each window cell; sheet names and defined names
-  const canonJSON = x => x === null || typeof x !== 'object' ? JSON.stringify(x) : '{' + Object.keys(x).sort().map(k => JSON.stringify(k) + ':' + canonJSON(x[k])).join(',') + '}';
+  const canonJSON = x => x === null || typeof x !== 'object' ? JSON.stringify(x) : Array.isArray(x) ? '[' + x.map(canonJSON).join(',') + ']' : '{' + Object.keys(x).sort().map(k => JSON.stringify(k) + ':' + canonJSON(x[k])).join(',') + '}';
   const notes = [], styles = [];
   wb.sheets.forEach(sh => { for (let r = 0; r < 14; r++) for (let c = 0; c < 8; c++) { const x = sh.cells.get(r * 16384 + c); notes.push(enc(x && x.n ? x.n : '')); const st = sh.styleAt(r, c); styles.push(enc(st && Object.keys(st).length ? canonJSON(st) : '')); } });
   // conditional formatting and validation of each window cell (validation: the verdict on sample inputs and
@@ -79,7 +79,8 @@ steps.forEach((st, i) => {
       valid.push(enc(!rule ? '' : SAMPLES.map(t => { const m = OX.Ops.validate(wb, sh, r, c, t); return m === null ? 'ok' : m; }).join(';') + (rule.type === 'list' ? '|' + OX.Ops.validationList(wb, sh, rule, r, c).join(';') : '')));
     }
   });
-  const ranges = rs => rs.map(x => x.ranges.map(g => [g.r1, g.c1, g.r2, g.c2].join(' ')).join(',')).join(';');
+  // each rule's areas and the rest of it (its formulas as rewritten by inserts, deletes and renames)
+  const ranges = rs => rs.map(x => { const rest = Object.assign({}, x); delete rest.ranges; return x.ranges.map(g => [g.r1, g.c1, g.r2, g.c2].join(' ')).join(',') + ' ' + canonJSON(rest); }).join(';');
   const book = wb.sheets.map(sh => sh.name + '[' + ranges(sh.condFormats) + '][' + ranges(sh.validations) + ']').join('/') + ':' + Array.from(wb.names.entries()).map(e => e[0] + '=' + OX.Formula.toString(e[1].ast)).sort().join(';');
   out.push(cells.join(',') + '|' + wb.circular.join(';') + '|' + held.join(',') + '|' + merges + '|' + typed.join(',') + '|' + shown.join(',') + '|' + notes.join(',') + '|' + styles.join(',') + '|' + enc(book) + '|' + cond.join(',') + '|' + valid.join(','));
 });

@@ -240,6 +240,10 @@
             if (res.changed) wb._put(hs, k, Object.assign({}, cell, { f: res.ast, _deps: null, _pass: undefined }));
           });
         });
+        // rule formulas pointing into the cut block follow it too
+        wb.sheets.forEach(function (hs) {
+          wb._adjustRules(hs, function (ast) { return F.adjustForMove(ast, Object.assign({ hostSheet: hs.name }, spec)); });
+        });
       }
     });
     return { r1: R, c1: C, r2: R + bh * ny - 1, c2: C + bw * nx - 1 };
@@ -594,6 +598,12 @@
     };
     sheet.condFormats = shiftRanges(sheet.condFormats);
     sheet.validations = shiftRanges(sheet.validations);
+    // rule formulas follow the cells, on every sheet (a reference into deleted rows or columns becomes #REF!)
+    wb.sheets.forEach(function (hs) {
+      const fn = function (ast) { return F.adjustForStructure(ast, spec(hs.name)); };
+      hs.condFormats = hs.condFormats.map(function (x) { return F.adjustRule(x, false, fn); });
+      hs.validations = hs.validations.map(function (x) { return F.adjustRule(x, true, fn); });
+    });
     if (sheet.autoFilter) {
       const nr = shiftRect(sheet.autoFilter, axis, at, count);
       sheet.autoFilter = nr ? Object.assign({}, sheet.autoFilter, nr) : null;
@@ -626,6 +636,8 @@
       merges: OX.deepClone(sheet.merges), condFormats: OX.deepClone(sheet.condFormats), validations: OX.deepClone(sheet.validations),
       autoFilter: OX.deepClone(sheet.autoFilter), charts: OX.deepClone(sheet.charts), freezeRows: sheet.freezeRows, freezeCols: sheet.freezeCols,
       tables: OX.deepClone(sheet.tables || []),
+      // every sheet's rules: their formulas may point here
+      rules: wb.sheets.map(function (sh) { return { sheet: sh, cf: OX.deepClone(sh.condFormats), dv: OX.deepClone(sh.validations) }; }),
       names: new Map(Array.from(wb.names.entries()).map(function (e) { return [e[0], Object.assign({}, e[1])]; }))
     };
   }
@@ -633,6 +645,7 @@
     sheet.merges = OX.deepClone(st.merges); sheet.condFormats = OX.deepClone(st.condFormats); sheet.validations = OX.deepClone(st.validations);
     sheet.autoFilter = OX.deepClone(st.autoFilter); sheet.charts = OX.deepClone(st.charts); sheet.freezeRows = st.freezeRows; sheet.freezeCols = st.freezeCols;
     sheet.tables = OX.deepClone(st.tables || []);
+    st.rules.forEach(function (x) { x.sheet.condFormats = OX.deepClone(x.cf); x.sheet.validations = OX.deepClone(x.dv); });
     wb.names = new Map(Array.from(st.names.entries()).map(function (e) { return [e[0], Object.assign({}, e[1])]; }));
     wb._namesVer = (wb._namesVer || 0) + 1;
   }
@@ -703,22 +716,55 @@
       else if (dir === 'right') spec = { r1: rect.r1, c1: rect.c1, r2: rect.r2, c2: OX.MAX_COLS - 1 - w, dr: 0, dc: w };
       else if (dir === 'up') spec = { r1: rect.r2 + 1, c1: rect.c1, r2: OX.MAX_ROWS - 1, c2: rect.c2, dr: -h, dc: 0 };
       else spec = { r1: rect.r1, c1: rect.c2 + 1, r2: rect.r2, c2: OX.MAX_COLS - 1, dr: 0, dc: -w };
+      const fix = function (ast, host) {
+        let changed = false;
+        if (dir === 'up' || dir === 'left') {
+          // references entirely inside deleted block -> #REF!
+          ast = F.map(ast, function (n) {
+            if (n.t !== 'ref') return undefined;
+            const t = n.sheet || host;
+            if (t.toLowerCase() !== sheet.name.toLowerCase()) return undefined;
+            if (n.r1 >= rect.r1 && n.r2 <= rect.r2 && n.c1 >= rect.c1 && n.c2 <= rect.c2) { changed = true; return { t: 'referr', sheet: n.sheet }; }
+            return undefined;
+          });
+        }
+        const res = F.adjustForMove(ast, Object.assign({ sheet: sheet.name, hostSheet: host }, spec));
+        return { ast: res.ast, changed: res.changed || changed };
+      };
       wb.sheets.forEach(function (hs) {
         hs.cells.forEach(function (cell, k) {
           if (!cell.f) return;
-          let ast = cell.f, changed = false;
-          if (dir === 'up' || dir === 'left') {
-            // references entirely inside deleted block -> #REF!
-            ast = F.map(ast, function (n) {
-              if (n.t !== 'ref') return undefined;
-              const t = n.sheet || hs.name;
-              if (t.toLowerCase() !== sheet.name.toLowerCase()) return undefined;
-              if (n.r1 >= rect.r1 && n.r2 <= rect.r2 && n.c1 >= rect.c1 && n.c2 <= rect.c2) { changed = true; return { t: 'referr', sheet: n.sheet }; }
-              return undefined;
-            });
-          }
-          const res = F.adjustForMove(ast, Object.assign({ sheet: sheet.name, hostSheet: hs.name }, spec));
-          if (res.changed || changed) hs.cells.set(k, Object.assign({}, cell, { f: res.ast, _deps: null, _pass: undefined }));
+          const res = fix(cell.f, hs.name);
+          if (res.changed) hs.cells.set(k, Object.assign({}, cell, { f: res.ast, _deps: null, _pass: undefined }));
+        });
+      });
+      // rule formulas follow the cells too; rule areas in the shifted cells move with them: the part of an
+      // area inside the shifted columns (or rows) shifts as rows (or columns) would, and an area across the
+      // edge of the shifted block splits
+      const vert = dir === 'down' || dir === 'up';
+      const cnt = dir === 'down' ? h : dir === 'right' ? w : dir === 'up' ? -h : -w;
+      const moveArea = function (g) {
+        const a1 = vert ? 'c1' : 'r1', a2 = vert ? 'c2' : 'r2';
+        const lo = Math.max(g[a1], vert ? rect.c1 : rect.r1), hi = Math.min(g[a2], vert ? rect.c2 : rect.r2);
+        if (lo > hi) return [g];
+        const part = function (x, y) { const p = { r1: g.r1, c1: g.c1, r2: g.r2, c2: g.c2 }; p[a1] = x; p[a2] = y; return p; };
+        const mid = part(lo, hi);
+        const moved = shiftRect(mid, vert ? 'row' : 'col', vert ? rect.r1 : rect.c1, cnt);
+        if (moved && moved.r1 === mid.r1 && moved.c1 === mid.c1 && moved.r2 === mid.r2 && moved.c2 === mid.c2) return [g];
+        const out = [];
+        if (g[a1] < lo) out.push(part(g[a1], lo - 1));
+        if (moved) out.push(moved);
+        if (g[a2] > hi) out.push(part(hi + 1, g[a2]));
+        return out;
+      };
+      wb.sheets.forEach(function (hs) {
+        ['condFormats', 'validations'].forEach(function (prop) {
+          hs[prop] = hs[prop].map(function (x) {
+            const y = F.adjustRule(x, prop === 'validations', function (ast) { return fix(ast, hs.name); });
+            if (hs !== sheet) return y;
+            const ranges = [].concat.apply([], y.ranges.map(moveArea));
+            return ranges.length ? Object.assign({}, y, { ranges: ranges }) : null;
+          }).filter(Boolean);
         });
       });
       if (tablePlan) tablePlan(wb);

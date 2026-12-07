@@ -135,6 +135,7 @@ impl Book {
             }
         }
         self.sheets.remove(sheet);
+        self.adjust_rules(&|_, a| adjust::delete_sheet_refs(a, &gone));
         Ok(())
     }
 
@@ -161,6 +162,7 @@ impl Book {
                 }
             }
         }
+        self.adjust_rules(&|_, a| adjust::rename_sheet(a, &old, &name));
         let lo = old.to_lowercase();
         let names = std::mem::take(&mut self.names);
         let mut moved = Vec::new();

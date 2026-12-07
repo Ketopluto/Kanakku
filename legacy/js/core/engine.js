@@ -1162,10 +1162,20 @@
       const setNames = function (m) { names.clear(); m.forEach(function (v, k) { names.set(k, v); }); self._namesVer = (self._namesVer || 0) + 1; };
       this.recordOp(function () { setNames(before); }, function () { setNames(after); });
       this._namesVer = (this._namesVer || 0) + 1;
+      this.sheets.forEach(function (sh) { if (sh !== sheet) self._adjustRules(sh, function (ast) { return F.deleteSheetRefs(ast, sheet.name); }); });
       this.sheets.splice(idx, 1);
       const sheets = this.sheets;
       this.recordOp(function () { sheets.splice(idx, 0, sheet); }, function () { sheets.splice(sheets.indexOf(sheet), 1); });
       this.version++;
+    }
+    /** Rewrites the formulas of a sheet's conditional formats and validations (undoably). */
+    _adjustRules(sh, fn) {
+      const self = this;
+      ['condFormats', 'validations'].forEach(function (prop) {
+        let changed = false;
+        const next = sh[prop].map(function (x) { const y = F.adjustRule(x, prop === 'validations', fn); if (y !== x) changed = true; return y; });
+        if (changed) self.setProp(sh, prop, next);
+      });
     }
     renameSheet(sheet, newName) {
       newName = String(newName).trim();
@@ -1192,6 +1202,7 @@
         if (local) { names.delete(key); moved.push(nd); } else names.set(key, nd);
       });
       moved.forEach(function (nd) { names.set(newName.toLowerCase() + '!' + nd.name.toUpperCase(), nd); });
+      this.sheets.forEach(function (sh) { self._adjustRules(sh, function (ast) { return F.renameSheet(ast, old, newName); }); });
       const after = new Map(names);
       const setNames = function (m) { names.clear(); m.forEach(function (v, k) { names.set(k, v); }); self._namesVer = (self._namesVer || 0) + 1; };
       this.recordOp(function () { setNames(before); }, function () { setNames(after); });

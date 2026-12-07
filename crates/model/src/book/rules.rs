@@ -17,6 +17,7 @@
 use std::cell::OnceCell;
 
 use calc::{Ctx, Value};
+use formula::Node;
 use numfmt::format::{format, FmtValue};
 use numfmt::input::{is_js_space, Input};
 use numfmt::jsnum::js_string;
@@ -49,6 +50,28 @@ impl RangeRule {
         Self { ranges, rule }
     }
 
+    /// Rewrites the rule's formulas (`f1`, `f2`: text with or without `=`) with `f`, each changed one
+    /// written back in the same form; a list validation's literal choices are left alone (v0
+    /// `Formula.adjustRule`). Whether any changed.
+    pub(crate) fn adjust_formulas(&mut self, validation: bool, f: &dyn Fn(&Node) -> (Node, bool)) -> bool {
+        let mut any = false;
+        for k in ["f1", "f2"] {
+            let Some(v) = self.rule.get(k).filter(|v| !v.is_null() && v.as_str() != Some("")) else { continue };
+            if validation && k == "f1" && self.str_field("type") == "list" && is_list_literal(&js_str(v)) {
+                continue;
+            }
+            let text = js_str(v);
+            let (eq, body) = text.strip_prefix('=').map_or((false, text.as_str()), |b| (true, b));
+            let Ok(ast) = formula::parse(&format!("={body}")) else { continue };
+            let (out, changed) = f(&ast);
+            if changed {
+                self.rule[k] = Json::String(format!("{}{out}", if eq { "=" } else { "" }));
+                any = true;
+            }
+        }
+        any
+    }
+
     fn covers(&self, r: u32, c: u32) -> Option<Rect> {
         self.ranges.iter().copied().find(|g| (g.0..=g.2).contains(&r) && (g.1..=g.3).contains(&c))
     }
@@ -70,6 +93,18 @@ impl RangeRule {
     fn str_field(&self, k: &str) -> &str {
         self.get(k).and_then(Json::as_str).unwrap_or("")
     }
+}
+
+/// A list validation's source that is its literal choices (`a,b,c`, or anything quoted), not a formula (v0
+/// `Formula.isListLiteral`).
+fn is_list_literal(src: &str) -> bool {
+    let src = src.trim_matches(is_js_space);
+    let quoted = src.len() >= 2
+        && src.starts_with('"')
+        && src.ends_with('"')
+        && !src.contains(['\n', '\r', '\u{2028}', '\u{2029}']);
+    quoted
+        || (!src.starts_with('=') && formula::refs::parse_range(&src.replace('$', "")).is_none() && !src.contains('!'))
 }
 
 /// JavaScript truthiness of a JSON value.
@@ -257,12 +292,7 @@ impl Book {
         if src.is_empty() {
             return Vec::new();
         }
-        let quoted = src.len() >= 2
-            && src.starts_with('"')
-            && src.ends_with('"')
-            && !src.contains(['\n', '\r', '\u{2028}', '\u{2029}']);
-        let range_like = formula::refs::parse_range(&src.replace('$', "")).is_some();
-        if quoted || (!src.starts_with('=') && !range_like && !src.contains('!')) {
+        if is_list_literal(src) {
             let body = src.strip_prefix('"').unwrap_or(src);
             let body = body.strip_suffix('"').unwrap_or(body);
             return body.split(',').map(|s| s.trim_matches(is_js_space).to_string()).collect();
@@ -657,6 +687,64 @@ mod tests {
         assert_eq!(js_number(".5e1"), 5.0);
         assert_eq!(lerp_color("#F8696B", "#63BE7B", 0.5), "#AE9473");
         assert_eq!(lerp_color("#000000", "#FFFFFF", 0.0), "#000000");
+    }
+
+    #[test]
+    fn rule_formulas_follow_the_cells() {
+        let mut b = Book::new(2);
+        let one = |r1, c1, r2, c2| json!([{ "r1": r1, "c1": c1, "r2": r2, "c2": c2 }]);
+        b.sheets[0].cond_formats = vec![
+            RangeRule::from_json(&json!({ "type": "expression", "f1": "=A1>2", "ranges": one(0, 0, 9, 0) })),
+            RangeRule::from_json(
+                &json!({ "type": "cellIs", "op": "between", "f1": 4, "f2": "Sheet2!$B$2", "ranges": one(0, 1, 2, 1) }),
+            ),
+        ];
+        b.sheets[0].validations = vec![
+            RangeRule::from_json(&json!({ "type": "list", "f1": "A1,B2", "ranges": one(0, 2, 4, 2) })),
+            RangeRule::from_json(
+                &json!({ "type": "whole", "op": "greaterThan", "f1": "=Sheet2!B1", "ranges": one(0, 3, 4, 3) }),
+            ),
+        ];
+        let f = |b: &Book, cf: bool, i: usize, k: &str| {
+            let list = if cf { &b.sheets[0].cond_formats } else { &b.sheets[0].validations };
+            list[i].rule[k].clone()
+        };
+        b.shift(0, crate::book::Axis::Rows, 0, 1).expect("insert");
+        assert_eq!((b.sheets[0].cond_formats[0].ranges[0].0, f(&b, true, 0, "f1")), (1, json!("=A2>2")));
+        assert_eq!(f(&b, true, 1, "f1"), json!(4), "a number stays a number");
+        assert_eq!(f(&b, false, 0, "f1"), json!("A1,B2"), "a literal list is not a formula");
+        b.shift(1, crate::book::Axis::Rows, 0, -1).expect("delete");
+        assert_eq!((f(&b, true, 1, "f2"), f(&b, false, 1, "f1")), (json!("Sheet2!$B$1"), json!("=Sheet2!#REF!")));
+        b.rename_sheet(1, "Data").expect("rename");
+        assert_eq!(f(&b, true, 1, "f2"), json!("Data!$B$1"));
+        b.remove_sheet(1).expect("delete");
+        assert_eq!(f(&b, true, 1, "f2"), json!("#REF!"));
+    }
+
+    #[test]
+    fn rules_follow_inserted_and_deleted_cells_and_cut_cells() {
+        use crate::book::{Direction, PasteMode};
+        let mut b = Book::new(2);
+        let one = |r1, c1, r2, c2| json!([{ "r1": r1, "c1": c1, "r2": r2, "c2": c2 }]);
+        b.sheets[0].cond_formats = vec![
+            RangeRule::from_json(&json!({ "type": "expression", "f1": "=B4>0", "ranges": one(0, 0, 4, 2) })),
+            RangeRule::from_json(&json!({ "type": "blanks", "ranges": one(0, 0, 2, 0) })),
+            RangeRule::from_json(&json!({ "type": "expression", "f1": "=E1=1", "ranges": one(0, 4, 1, 4) })),
+        ];
+        b.sheets[1].validations =
+            vec![RangeRule::from_json(&json!({ "type": "custom", "f1": "=Sheet1!B4>0", "ranges": one(0, 0, 0, 0) }))];
+        b.shift_cells(0, (1, 1, 2, 1), Direction::Down);
+        let cf = &b.sheets[0].cond_formats;
+        assert_eq!(cf[0].ranges, vec![(0, 0, 4, 0), (0, 1, 6, 1), (0, 2, 4, 2)]);
+        assert_eq!(
+            (cf[0].rule["f1"].clone(), b.sheets[1].validations[0].rule["f1"].clone()),
+            (json!("=B6>0"), json!("=Sheet1!B6>0"))
+        );
+        b.shift_cells(0, (0, 0, 1, 0), Direction::Up);
+        assert_eq!(b.sheets[0].cond_formats[1].ranges, vec![(0, 0, 0, 0)]);
+        let clip = b.copy(0, (0, 4, 0, 4), true);
+        b.paste(0, (4, 6, 4, 6), &clip, PasteMode::All).expect("paste");
+        assert_eq!(b.sheets[0].cond_formats[2].rule["f1"], json!("=G5=1"));
     }
 
     #[test]

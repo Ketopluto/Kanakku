@@ -188,8 +188,10 @@ for _ in range(N):
             rule = {"type": t, "ranges": ranges, "style": rnd.choice([{"b": True}, {"fill": "#ff0"}, None])}
             if t == "cellIs":
                 rule.update(op=rnd.choice(["greaterThan", "lessThan", "greaterThanOrEqual", "lessThanOrEqual", "equal", "notEqual", "between", "notBetween"]),
-                            f1=rnd.choice(["5", "=A1", "2", '"abc"', "=$A$1*2", "=B2+1", 3]), f2=rnd.choice(["9", "=B1", None, "x"]))
-            elif t == "expression": rule["f1"] = rnd.choice(["=A1>2", "=ISNUMBER(A1)", "=MOD(ROW(),2)=0", "=$B$1", "=A1=", "=TRUE", None])
+                            f1=rnd.choice(["5", "=A1", "2", '"abc"', "=$A$1*2", "=B2+1", 3, "=Sheet2!B2", "=$A1", "C3"]),
+                            f2=rnd.choice(["9", "=B1", None, "x", "=Sheet2!$C$3"]))
+            elif t == "expression": rule["f1"] = rnd.choice(["=A1>2", "=ISNUMBER(A1)", "=MOD(ROW(),2)=0", "=$B$1", "=A1=", "=TRUE", None,
+                                                            "=Sheet2!A1>0", "=$A1>1", "=SUM($A$1:A1)>3", "=Sheet1!B$2=1", "B2<>0"])
             elif t in ("containsText", "notContainsText", "beginsWith", "endsWith"): rule["text"] = rnd.choice(["a", "1", "x", "", "TEM"])
             elif t == "top10": rule.update(rank=rnd.choice([1, 3, 10, 2.5]), percent=rnd.random() < .3, bottom=rnd.random() < .3)
             elif t == "aboveAverage": rule["below"] = rnd.random() < .5
@@ -200,11 +202,11 @@ for _ in range(N):
         else:
             t = rnd.choice(["whole", "decimal", "list", "list", "textLength", "custom", "any", "date"])
             rule = {"type": t, "ranges": ranges}
-            if t == "list": rule["f1"] = rnd.choice(["a,b,c", '"x, y"', "A1:A5", "=Sheet2!A1:A3", "=$B$1:$B$3", "1, 2 ,3", ""])
-            elif t == "custom": rule["f1"] = rnd.choice(["=A1>0", "=LEN(A1)<3", "=$B$2", None])
+            if t == "list": rule["f1"] = rnd.choice(["a,b,c", '"x, y"', "A1:A5", "=Sheet2!A1:A3", "=$B$1:$B$3", "1, 2 ,3", "", "A1,B2", "Sheet2!A1:A3"])
+            elif t == "custom": rule["f1"] = rnd.choice(["=A1>0", "=LEN(A1)<3", "=$B$2", None, "=Sheet2!A1>0", "=COUNTIF($A$1:$A$9,A1)<2"])
             elif t != "any":
                 rule.update(op=rnd.choice(["between", "notBetween", "equal", "notEqual", "greaterThan", "lessThan", "greaterThanOrEqual", "lessThanOrEqual", None]),
-                            f1=rnd.choice(["1", "=A1", "5%", 4, None, "x"]), f2=rnd.choice(["10", "=B1", None]))
+                            f1=rnd.choice(["1", "=A1", "5%", 4, None, "x", "=Sheet2!B1"]), f2=rnd.choice(["10", "=B1", None, "=$C$2"]))
             if rnd.random() < .3: rule["allowBlank"] = False
             if rnd.random() < .3: rule["error"] = "Nope"
             steps.append({"op": "dv", "s": s, "rule": rule})
