@@ -127,6 +127,7 @@ declare namespace OX {
     grid: Grid;
     editor: Editor;
     gridHost: HTMLElement;
+    keysink: HTMLElement;
     cmd(id: string, arg?: unknown): unknown;
     toast(msg: string): void;
     alert(msg: string): void;
@@ -134,6 +135,7 @@ declare namespace OX {
     run(fn: () => void): void;
     insertNow(kind: 'date' | 'time'): void;
     activateSheet(i: number): void;
+    renderTabs(): void;
     moveSelection(dr: number, dc: number, extend: boolean, toEdge: boolean): void;
     onSelectionChange(): void;
     focusGrid(): void;
@@ -202,6 +204,7 @@ declare namespace OX {
   };
   const BigUI: {
     isBig(sheet: Sheet): boolean;
+    isNativeSheet?(sheet: Sheet): boolean;
     /** Desktop: opens a granted path (a workbook, or a large text file as a data table). */
     openPath?(app: App, path: string): Promise<unknown>;
     importPath?(app: App, path: string): Promise<unknown>;
@@ -211,4 +214,13 @@ declare namespace OX {
   /** Desktop: recent files (recent.ts). */
   let Recent: { reattach(app: App, path: string): void; refresh(): Promise<void> } | undefined;
   let Keymap: unknown;
+  /** Floating objects cycling (floating.ts). */
+  let Floating: { next(app: App, back?: boolean): boolean; count(app: App): number } | undefined;
+  /** Key Tips (keytips.ts). */
+  let KeyTips: { active(): number; keys(): string[] } | undefined;
+  function announce(msg: string): void;
+  /** Grouped sheets (sheetgroup.ts). */
+  let SheetGroup: { click(app: App, sh: Sheet, e: MouseEvent): boolean; has(app: App, sh: Sheet): boolean; active(app: App): boolean } | undefined;
+  const txHooks: Array<(wb: Workbook, tx: Tx) => void>;
+  let app: App | undefined;
 }

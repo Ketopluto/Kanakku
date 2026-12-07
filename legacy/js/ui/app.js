@@ -480,12 +480,12 @@
       this.wb.sheets.forEach(function (sh, i) {
         if (sh.hidden && sh !== self.sheet) return;
         const t = document.createElement('div');
-        t.className = 'sheet-tab' + (sh === self.sheet ? ' active' : '');
+        t.className = 'sheet-tab' + (sh === self.sheet ? ' active' : '') + (OX.SheetGroup && sh !== self.sheet && OX.SheetGroup.has(self, sh) ? ' grouped' : '');
         t.textContent = sh.name;
         t.title = sh.name;
         t.draggable = true;
         if (sh.tabColor) t.style.setProperty('--tab-color', sh.tabColor);
-        t.addEventListener('mousedown', function (e) { if (e.button === 0) self.activateSheet(i); });
+        t.addEventListener('mousedown', function (e) { if (e.button === 0 && !(OX.SheetGroup && OX.SheetGroup.click(self, sh, e))) self.activateSheet(i); }); // js/ui/sheetgroup.js
         t.addEventListener('dblclick', function () { self.renameSheetInline(t, sh); });
         t.addEventListener('contextmenu', function (e) { e.preventDefault(); self.activateSheet(i); self.openTabMenu(sh, e.clientX, e.clientY); });
         t.addEventListener('dragstart', function (e) { e.dataTransfer.setData('text/x-sheet', String(i)); e.dataTransfer.effectAllowed = 'move'; });
@@ -543,6 +543,9 @@
         { label: 'Unhide', disabled: !this.wb.sheets.some(function (s) { return s.hidden; }), submenu: this.wb.sheets.filter(function (s) { return s.hidden; }).map(function (s) {
           return { label: s.name, action: function () { self.wb.tx('Unhide sheet', function () { self.wb.setProp(s, 'hidden', false); }); self.activateSheet(self.wb.sheets.indexOf(s)); } };
         }) },
+        { sep: true },
+        { label: 'Select All Sheets', action: function () { self.cmd('sheets.selectAll'); } },
+        { label: 'Ungroup Sheets', disabled: !(OX.SheetGroup && OX.SheetGroup.active(self)), action: function () { self.cmd('sheets.ungroup'); } },
         { sep: true },
         { label: 'Tab Color', submenu: ['#C00000', '#FF0000', '#FFC000', '#FFFF00', '#92D050', '#00B050', '#00B0F0', '#0070C0', '#002060', '#7030A0', null].map(function (c) {
           return { label: c ? '■' : 'No Color', color: c, action: function () { self.wb.tx('Tab color', function () { self.wb.setProp(sh, 'tabColor', c); }); } };

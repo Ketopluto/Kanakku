@@ -403,6 +403,7 @@
       if (k === 'Escape') { stop(); this.deselect(); app.focusGrid(); return; }
       if (k === 'Tab') {
         stop();
+        if (OX.Floating && OX.Floating.count(app) > 1) { OX.Floating.next(app, e.shiftKey); return; } // charts too (js/ui/floating.js)
         const list = objs(this.sheet()), i = list.findIndex(function (x) { return x.id === o.id; });
         const nx = list[(i + (e.shiftKey ? list.length - 1 : 1)) % list.length];
         if (nx) { this.select(nx.id); OX.announce(nx.name || nx.type); }

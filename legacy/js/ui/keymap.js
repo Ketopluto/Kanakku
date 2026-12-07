@@ -161,7 +161,7 @@
     k('contextMenu', 'Context menu', ['Shift+F10', 'ContextMenu'], ['Shift+F10'], contextMenu);
     b('regions', 'Move between the grid, ribbon, formula bar and status bar', ['F6', 'Shift+F6'], ['F6', 'Shift+F6'], { when: 'both' });
     later('windows', 'Switch between windows', ['Ctrl+F6', 'Ctrl+Shift+F6'], [], 'One window per workbook; use the system shortcut');
-    later('shapes', 'Cycle through floating shapes', ['Ctrl+Alt+5'], [], 'Not yet');
+    k('shapes', 'Select floating objects (then Tab / Shift+Tab to cycle)', ['Ctrl+Alt+5'], ['Ctrl+Alt+5'], 'shapes.cycle');
     sec('Selecting');
     b('extend', 'Extend the selection by one cell', ['Shift+Up', 'Shift+Down', 'Shift+Left', 'Shift+Right'], ['Shift+Up', 'Shift+Down', 'Shift+Left', 'Shift+Right']);
     b('extendEdge', 'Extend the selection to the edge of the data', ['Ctrl+Shift+Up', 'Ctrl+Shift+Down', 'Ctrl+Shift+Left', 'Ctrl+Shift+Right'], ['Cmd+Shift+Up', 'Cmd+Shift+Down', 'Cmd+Shift+Left', 'Cmd+Shift+Right']);
@@ -184,7 +184,8 @@
     k('notes', 'Select the cells with notes', ['Ctrl+Shift+O'], [], 'sel.notes');
     k('nextCorner', 'Move clockwise to the next corner of the selection', ['Ctrl+.'], ['Ctrl+.'], 'sel.nextCorner');
     k('collapse', 'Select only the active cell', ['Shift+Backspace'], ['Shift+Backspace'], 'sel.collapse');
-    later('selectSheets', 'Select the next / previous sheet too', ['Ctrl+Shift+PageDown', 'Ctrl+Shift+PageUp'], [], 'No grouped sheets yet');
+    k('selectSheets', 'Select the next sheet too (group sheets)', ['Ctrl+Shift+PageDown'], ['Ctrl+Shift+PageDown', 'Cmd+Shift+PageDown'], 'sheets.selectNext');
+    k('selectSheetsBack', 'Select the previous sheet too', ['Ctrl+Shift+PageUp'], ['Ctrl+Shift+PageUp', 'Cmd+Shift+PageUp'], 'sheets.selectPrev');
     sec('Formulas, names and calculation');
     k('calculate', 'Calculate now', ['F9'], ['F9', 'Cmd+='], 'calcNow');
     k('calculateSheet', 'Calculate (the active sheet: the whole workbook is calculated)', ['Shift+F9'], ['Shift+F9'], 'calcNow');
@@ -214,7 +215,7 @@
     k('maximize', 'Maximize or restore the window', ['Ctrl+F10'], ['Ctrl+F10', 'Cmd+F10'], 'window.maximize', { when: 'both' });
     k('zoomIn', 'Zoom in', ['Ctrl+Alt+='], [], 'zoomIn');
     k('zoomOut', 'Zoom out', ['Ctrl+Alt+-'], [], 'zoomOut');
-    later('keyTips', 'Ribbon Key Tips', ['Alt', 'F10'], [], 'Not yet; use F6 to reach the ribbon or Alt+Q to search commands');
+    k('keyTips', 'Ribbon Key Tips', ['F10'], ['F10'], 'keyTips', { note: 'Pressing and releasing Alt (Option on a Mac) by itself does it too' });
     // ----------------------------------------------------------------------------------------------------------
     // Matching
     const CODE = {

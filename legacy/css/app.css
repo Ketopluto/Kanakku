@@ -824,3 +824,11 @@ hr.sep { border: 0; border-top: var(--border-w) solid var(--border); margin: var
 .qa-icon { width: 28px; height: 28px; border-radius: 4px; background: #F1F5F2; color: var(--brand); display: grid; place-items: center; font-weight: 700; }
 .qa-hint { font-size: var(--fs-xs); color: #666; padding: 0 10px 8px; min-height: 0; }
 .qa-hint:empty { display: none; }
+
+/* Key Tips (js/ui/keytips.js) */
+.keytips { position: fixed; inset: 0; pointer-events: none; z-index: 3000; }
+.keytip { position: fixed; min-width: 16px; padding: 1px 4px; box-sizing: border-box; text-align: center; font: 600 11px/14px system-ui, sans-serif; color: #fff; background: #3B3B3B; border-radius: 3px; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+.keytip.dim { opacity: .25; }
+
+/* Grouped sheets (js/ui/sheetgroup.js) */
+.sheet-tab.grouped { background: #fff; box-shadow: inset 0 -2px 0 var(--brand); }

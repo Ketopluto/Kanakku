@@ -85,7 +85,7 @@
         return;
       }
       if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); this.deselect(); OX.announce('Chart deselected'); return; }
-      if (k === 'Tab') { e.preventDefault(); e.stopPropagation(); this.selectNext(e.shiftKey); return; }
+      if (k === 'Tab') { e.preventDefault(); e.stopPropagation(); if (OX.Floating) OX.Floating.next(app, e.shiftKey); else this.selectNext(e.shiftKey); return; }
       if (k === 'Enter' || k === 'F2') { e.preventDefault(); e.stopPropagation(); this.openFormat(); return; }
     }
 
