@@ -53,6 +53,25 @@
         queries: 0,
         /** Whether the synchronous channel is available. */
         sync: false,
+        /** Workbooks handed to Rust in the background (v0 calculating meanwhile): done, and attempts given up
+         *  because the workbook was edited while its snapshot went over. */
+        handovers: 0, handoverRetries: 0,
+        /** Calculation in Rust: whether the Rust engine calculates this workbook now (the open one by default). */
+        owned: function (wb) { const w = wb || (X.app && X.app.wb); return !!w && loaded.has(w) && owns(w); },
+        /** Resolves once the open workbook is calculated in Rust (or after `ms`, false). */
+        ready: function (ms) {
+            const until = performance.now() + (ms || 30000);
+            return new Promise(function (done) {
+                (function poll() {
+                    if (stats.owned())
+                        done(true);
+                    else if (performance.now() > until)
+                        done(false);
+                    else
+                        setTimeout(poll, 20);
+                })();
+            });
+        },
         /** Milliseconds spent: listing fresh cells, building snapshots, in the backend (as it measured), on the
          *  channel and parsing, writing values. */
         time: { fresh: 0, snapshot: 0, load: 0, backend: 0, channel: 0, write: 0 },
@@ -383,7 +402,7 @@
         }
     }
     function send(wb, p) {
-        if (!on || !p || p.wb !== wb)
+        if (!on || !p || p.wb !== wb || authority)
             return;
         const why = unsupported(wb);
         if (why) {
@@ -491,6 +510,12 @@
     function owns(wb) {
         if (!authority || ipcKey === null || fallback > 0 || !isWb(wb))
             return false;
+        // not yet held by Rust: v0 calculates it (as when opened) while it goes over in the background. Checked
+        // first: v0 asks this for every cell it reads while it calculates
+        if (!loaded.has(wb)) {
+            handOver(wb);
+            return false;
+        }
         if (unsupported(wb, true)) {
             // v0 takes over: its next recalculation is a full one, and Rust starts again from a snapshot later
             if (loaded.has(wb)) {
@@ -500,6 +525,85 @@
             return false;
         }
         return true;
+    }
+    const handing = new WeakSet();
+    const refused = new WeakMap(); // workbooks Rust can't calculate (plugins), at the version seen
+    /** Hands a workbook to the Rust engine without holding the page up: a snapshot goes over on the
+     *  asynchronous channel and Rust calculates it, and Rust takes over only if nothing was edited meanwhile
+     *  (otherwise it tries again). Until then v0 calculates it, as it does when a workbook is opened. */
+    function handOver(wb) {
+        if (handing.has(wb) || refused.get(wb) === wb.version)
+            return;
+        handing.add(wb);
+        setTimeout(function () { attempt(wb); }, 0);
+    }
+    function attempt(wb) {
+        const stop = function () {
+            return !authority || fallback > 0 || loaded.has(wb) || !!unsupported(wb, true);
+        };
+        const later = function (ms) { setTimeout(function () { attempt(wb); }, ms); };
+        if (stop()) {
+            handing.delete(wb);
+            if (unsupported(wb, true))
+                refused.set(wb, wb.version);
+            return;
+        }
+        if (deferring > 0 || depth > 0 || wb._tx) {
+            later(50);
+            return;
+        }
+        const ver = wb.version, names = wb.sheets.map(function (sh) { return sh.name; }).join('\u0001');
+        const id = idOf(wb), manual = wb.calcMode === 'manual';
+        let t0 = performance.now();
+        const snap = snapshot(wb);
+        stats.time.snapshot += performance.now() - t0;
+        stats.loads++;
+        stats.resyncs['another workbook'] = (stats.resyncs['another workbook'] || 0) + 1;
+        const unchanged = function () {
+            return wb.version === ver && wb.sheets.map(function (sh) { return sh.name; }).join('\u0001') === names;
+        };
+        t0 = performance.now();
+        tauri.invoke('calc_load', { id: id, snapshot: snap, tz: tz() }).then(function (ms) {
+            stats.time.load = (stats.time.load || 0) + ms;
+            if (stop())
+                return null;
+            if (!unchanged())
+                return 'edited';
+            return tauri.invoke('calc_apply', { id: id, steps: [], opts: { tz: tz(), calc: !manual, full: false, fresh: [], spills: true } });
+        }).then(function (res) {
+            if (res === null) {
+                handing.delete(wb);
+                return;
+            }
+            // edited meanwhile (v0 calculated it): the snapshot is stale, another goes over
+            if (res === 'edited' || stop() || deferring > 0 || depth > 0 || wb._tx || !unchanged()) {
+                stats.handoverRetries++;
+                later(0);
+                return;
+            }
+            const r = res;
+            stats.time.backend += r.ms || 0;
+            stats.time.handover = performance.now() - t0;
+            const w0 = performance.now();
+            if (r.changes)
+                applyChanges(wb, r.changes, true);
+            stats.time.write += performance.now() - w0;
+            loaded.add(wb);
+            handing.delete(wb);
+            stats.handovers++;
+            say('calc: workbook handed over to Rust in ' + Math.round(performance.now() - t0) + ' ms (v0 calculated meanwhile)');
+            const A = X.app;
+            if (A && A.wb === wb) {
+                A.grid.requestRender();
+                A.updateFormulaBar();
+                A.updateStatus();
+            }
+        }).catch(function (e) {
+            // v0 keeps calculating it; tried again on its next use
+            handing.delete(wb);
+            stats.failed++;
+            say('error: ' + (e instanceof Error ? e.message : String(e)) + '; v0 calculates');
+        });
     }
     const decode = function (v) { return v && typeof v === 'object' ? X.err(v.e) : v; };
     /** Writes a change set into the cells. `fresh`: after a full pass or a direct recalculation, which in v0 start
@@ -743,8 +847,6 @@
             const clip = copy.apply(this, a);
             if (on && depth === 0 && owns(wb) && !wb._tx && clip && typeof clip === 'object') {
                 // the Rust workbook keeps the clipboard as it is now (before any paste)
-                if (!loaded.has(wb))
-                    flushOwned(wb, false);
                 const id = ++clipSeq;
                 clipIds.set(clip, id);
                 try {
@@ -870,7 +972,7 @@
     // v0 stops calculating the workbooks Rust calculates
     proto0.ensureCalc = function () { if (owns(this))
         return; return origEnsure.apply(this, arguments); };
-    proto0.calcCell = function () { if (owns(this))
+    proto0.calcCell = function () { if (loaded.has(this) && owns(this))
         stats.v0calc++; return origCalcCell.apply(this, arguments); };
     proto0.recalc = function () {
         if (!owns(this))
@@ -1070,11 +1172,7 @@
         say(authority ? 'calc: the Rust engine calculates; v0 no longer does' : 'on: the Rust workbook follows this one');
         // the workbook already open goes over now
         const A = X.app;
-        if (authority && A && A.wb && owns(A.wb)) {
-            flushOwned(A.wb, false);
-            A.grid.requestRender();
-            A.updateFormulaBar();
-            A.updateStatus();
-        }
+        if (authority && A && A.wb)
+            owns(A.wb); // handed over in the background
     }).catch(function () { on = false; });
 })();

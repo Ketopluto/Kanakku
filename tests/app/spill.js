@@ -6,6 +6,7 @@ await table();
 const app = OX.app;
 app.setWorkbook(OX.Workbook.create(1));
 await sleep(100);
+if (window.__kanakkuShadow && window.__kanakkuShadow.mode === 'calc' && !(await window.__kanakkuShadow.ready(20000))) throw new Error('the workbook was not handed over to Rust');
 const sh = app.sheet;
 if (OX.BigUI.isBig && OX.BigUI.isBig(sh)) throw new Error('no normal sheet');
 const put = (cells) => app.wb.tx('Typing', () => cells.forEach(([a, t]) => { const p = OX.parseAddr(a); app.wb.setInput(sh, p.r, p.c, t); }));

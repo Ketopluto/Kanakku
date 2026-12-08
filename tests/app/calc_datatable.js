@@ -8,6 +8,7 @@ const S = window.__kanakkuShadow;
 const calc = !!(S && S.mode === 'calc');
 const app = OX.app, wb = app.wb;
 if (wb.sheets.indexOf(t) < 0) throw new Error('the data table is not in the open workbook');
+if (calc && !(await S.ready(20000))) throw new Error('the workbook was not handed over to Rust');
 wb.tx('Add', () => wb.addSheet('Calc'));
 const sh = wb.getSheet('Calc');
 const q = "'" + t.name.replace(/'/g, "''") + "'";

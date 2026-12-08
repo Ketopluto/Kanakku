@@ -15,8 +15,15 @@ const expect = (a, want, what) => { const v = val(a); if (v !== want) throw new 
 const sel = (a) => { const r = OX.parseRange(a); app.grid.selectRect({ r1: r.r1, c1: r.c1, r2: r.r2, c2: r.c2 }, { r: r.r1, c: r.c1 }); };
 const type = (a, text) => { sel(a); app.editor.start(text, 'enter'); app.editor.commit('down'); };
 
-// typing through the cell editor
-type('A1', '3'); type('A2', '4'); type('A3', '5');
+// typing through the cell editor; the first edit while the workbook is still going over to Rust (v0
+// calculates it): the handover starts again from a new snapshot
+await sleep(1);
+type('A1', '3');
+if (calc) {
+  if (!(await S.ready(20000))) throw new Error('the workbook was not handed over to Rust: ' + S.log.slice(-5).join(' || '));
+  log('handed over to Rust: ' + S.handovers + ' workbooks, attempts started again after an edit ' + S.handoverRetries);
+}
+type('A2', '4'); type('A3', '5');
 type('B1', '=A1*10'); type('B2', '=A2*10'); type('B3', '=A3*10');
 type('C1', '=SUM(B1:B3)');
 expect('C1', 120, 'typed');

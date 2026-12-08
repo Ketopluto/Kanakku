@@ -14,6 +14,7 @@ const wb = app.wb, s1 = wb.sheets[0], s2 = wb.sheets[1];
 const R = (a) => { const r = OX.parseRange(a); return { r1: r.r1, c1: r.c1, r2: r.r2, c2: r.c2 }; };
 const put = (sh, cells) => wb.tx('Typing', () => cells.forEach(([a, t]) => { const p = OX.parseAddr(a); wb.setInput(sh, p.r, p.c, t); }));
 const calc = S.mode === 'calc';
+if (calc && !(await S.ready(20000))) throw new Error('the workbook was not handed over to Rust');
 let verified = 0;
 const settle = async (what) => {
   await S.idle();
