@@ -14,10 +14,17 @@ must match. Seeds 3 mod 4 refer anywhere, so circular chains appear and mostly s
 reads the unfinished 0 depends on the order a function reads its range, which isn't part of the contract.
 Seeds 1 mod 4 are acyclic but one formula in 25 refers anywhere, so chains come and go and the steps between
 them are compared exactly.
-Usage: gen_book.py <steps> <seed>  (JSON list on stdout)"""
+With a third argument `tables`, a quarter of the steps work on Excel tables and filters instead: tables
+created over typed headers, typing in and around them (auto-expansion, calculated columns, header and totals
+cells), structured references, resizing, header and totals rows, table rows and columns inserted and
+deleted, renaming, converting, removing, sorting, removing duplicates, table filters and the AutoFilter.
+Structured references read the same row's columns ([@Qty]) or whole columns from below the tables, so even
+seeds stay acyclic as long as tables keep to the top rows; the comparison treats them like the others.
+Usage: gen_book.py <steps> <seed> [tables]  (JSON list on stdout)"""
 import json, random, sys
 
 N, SEED = int(sys.argv[1]), int(sys.argv[2])
+TABLES = len(sys.argv) > 3 and sys.argv[3] == "tables"
 rnd = random.Random(SEED)
 ROWS, COLS = 14, 8
 ACYCLIC = SEED % 4 != 3
@@ -142,8 +149,107 @@ def small_rect():
     return [r, c, min(ROWS - 1, r + rnd.randint(0, 2)), min(COLS - 1, c + rnd.randint(0, 2))]
 
 
+HEADS = ["Qty", "Price", "Name", "Total", "Qty", "Date", "Region", "Amt"]
+TNAMES = ["Table1", "Table2", "Sales", "T_x"]
+
+
+def table_formula():
+    h, h2 = rnd.choice(HEADS), rnd.choice(HEADS)
+    t = rnd.choice(TNAMES + [""])
+    return rnd.choice([f"=[@{h}]*2", f"=[@{h}]+[@{h2}]", f"={t}[[#This Row],[{h}]]&\"x\"", f"=[@{h}]", f"=ROW()+[@[{h}]]",
+                       f"=IFERROR([@{h}]/2,0)", f'=TEXT([@{h}],"0.0")', "=1+1", f"=[@{h}]>2"])
+
+
+def table_step():
+    s = 0 if rnd.random() < .85 else 1
+    k = rnd.random()
+    t = rnd.randrange(2)
+    if k < .12:
+        r, c = rnd.randrange(7), rnd.randrange(COLS - 1)
+        h, w = rnd.randint(1, 4), rnd.randint(1, 4)
+        rect = [r, c, min(9, r + h), min(COLS - 1, c + w - 1)]
+        heads = [{"op": "set", "s": s, "r": r, "c": cc, "t": rnd.choice(HEADS + ["", "5", "a\nb"])} for cc in range(rect[1], rect[3] + 1)]
+        out = [{"op": "multi", "sets": heads}] if rnd.random() < .8 else []
+        fresh = rnd.random() < .5
+        if fresh:
+            # an empty body, then a formula typed in it fills its column (a calculated column)
+            out.insert(0, {"op": "clear", "s": s, "rect": [rect[0] + 1, rect[1], rect[2], rect[3]], "what": "contents"})
+        out.append({"op": "tcreate", "s": s, "rect": rect, "headers": True if fresh else rnd.random() < .8,
+                    "name": rnd.choice([None, None, None, "Sales", "T_x", "Bad Name", "A1", "Table1"]),
+                    "style": rnd.choice([None, None, "TableStyleLight9", "TableStyleDark2", "TableStyleMedium7", "None"])})
+        if fresh and rect[2] > rect[0]:
+            for cc in range(rect[1], rect[3] + 1):
+                if rnd.random() < .6:
+                    out.append({"op": "tset", "s": s, "r": rect[0] + 1, "c": cc, "t": rnd.choice(CONSTS[:12])})
+            out.append({"op": "tset", "s": s, "r": rnd.randint(rect[0] + 1, rect[2]), "c": rnd.randint(rect[1], rect[3]), "t": table_formula()})
+        return out
+    if k < .40:
+        # typing in or right below / beside a table
+        r, c = rnd.randrange(11), rnd.randrange(COLS)
+        text = table_formula() if rnd.random() < .45 else rnd.choice(CONSTS + HEADS)
+        return [{"op": "tset", "s": s, "r": r, "c": c, "t": text}]
+    if k < .46:
+        # whole columns read from below the tables
+        h = rnd.choice(HEADS)
+        f = rnd.choice([f"=SUM({rnd.choice(TNAMES)}[{h}])", f"=COUNTA({rnd.choice(TNAMES)}[#All])", f"=SUM({rnd.choice(TNAMES)})",
+                        f"=ROWS({rnd.choice(TNAMES)}[[#Headers],[{h}]])", f"=SUBTOTAL(109,{rnd.choice(TNAMES)}[{h}])",
+                        f"=COUNT({rnd.choice(TNAMES)}[[{h}]:[{rnd.choice(HEADS)}]])", f"={rnd.choice(TNAMES)}[[#Totals],[{h}]]"])
+        return [{"op": "set", "s": s, "r": rnd.randint(12, ROWS - 1), "c": rnd.randrange(COLS), "t": f}]
+    if k < .50:
+        r, c = rnd.randrange(7), rnd.randrange(COLS - 1)
+        return [{"op": "tresize", "s": s, "t": t, "rect": [r, c, min(10, r + rnd.randint(1, 5)), min(COLS - 1, c + rnd.randint(0, 4))]}]
+    if k < .56:
+        return [{"op": "ttotals", "s": s, "t": t, "on": rnd.random() < .7}]
+    if k < .59:
+        return [{"op": "theader", "s": s, "t": t, "on": rnd.random() < .5}]
+    if k < .63:
+        return [{"op": "ttotalfn", "s": s, "t": t, "i": rnd.randrange(4), "fn": rnd.choice(["sum", "average", "count", "countNums", "max", "min", "stdDev", "var", "none"])}]
+    if k < .66:
+        key = rnd.choice(["showBandedRows", "showBandedColumns", "showFirstColumn", "showLastColumn", "showFilterButton", "style"])
+        value = rnd.choice(["TableStyleLight1", "TableStyleMedium9", "None"]) if key == "style" else rnd.random() < .5
+        return [{"op": "toption", "s": s, "t": t, "key": key, "value": value}]
+    if k < .72:
+        op = rnd.choice(["tinsrows", "tdelrows", "tinscols", "tdelcols"])
+        a, b = sorted([rnd.randrange(10), rnd.randrange(10)])
+        if op == "tinsrows": return [{"op": op, "s": s, "t": t, "at": rnd.randrange(10), "n": rnd.randint(1, 2)}]
+        if op == "tdelrows": return [{"op": op, "s": s, "t": t, "r1": a, "r2": b}]
+        if op == "tinscols": return [{"op": op, "s": s, "t": t, "at": rnd.randrange(COLS), "n": rnd.randint(1, 2)}]
+        return [{"op": op, "s": s, "t": t, "c1": a % COLS, "c2": max(a % COLS, b % COLS)}]
+    if k < .75:
+        return [{"op": "trename", "s": s, "t": t, "name": rnd.choice(["Sales", "Table9", "T_x", "Bad Name", "R1C1", "Rate", "Table1", "  Tbl  "])}]
+    if k < .77:
+        return [{"op": rnd.choice(["tconvert", "tconvert", "tremove"]), "s": s, "t": t}]
+    if k < .80:
+        return [{"op": "tsort", "s": s, "t": t, "keys": [{"col": rnd.randrange(COLS), "asc": rnd.random() < .6}]}]
+    if k < .82:
+        return [{"op": "tdedup", "s": s, "t": t, "offs": sorted(rnd.sample(range(3), rnd.randint(1, 2)))}]
+    flt = rnd.choice([
+        {"values": rnd.sample(["1", "2", "abc", "Qty", "", "3", "x", "TRUE", "100"], 3)},
+        {"cond": {"op": rnd.choice(["gt", "lt", "ge", "le", "eq", "ne"]), "v": rnd.choice(["2", "5", "1/2/2026", "a*", "?bc"])}},
+        {"cond": {"op": rnd.choice(["contains", "notContains", "begins", "ends", "notBegins", "notEnds"]), "v": rnd.choice(["a", "1", "x"])}},
+        {"cond": {"op": "gt", "v": "1"}, "cond2": {"op": "lt", "v": "50"}, "join": rnd.choice(["and", "or"])},
+        {"dyn": rnd.choice(["aboveAverage", "belowAverage", "Q1", "M1", "M12"])},
+        {"top": {"n": rnd.choice([1, 2, 3, 0]), "percent": rnd.random() < .3, "bottom": rnd.random() < .4}},
+        {"color": {"by": rnd.choice(["fill", "font"]), "color": rnd.choice(["#ff0000", "#00F", ""])}},
+        None])
+    if k < .90:
+        return [{"op": "tfilter", "s": s, "t": t, "off": rnd.randrange(4), "filter": flt}]
+    if k < .92:
+        return [{"op": "tclear", "s": s, "t": t}]
+    if k < .95:
+        r, c = rnd.randrange(8), rnd.randrange(COLS - 1)
+        return [{"op": "autofilter", "s": s, "rect": rnd.choice([None, [r, c, min(ROWS - 1, r + rnd.randint(1, 8)), min(COLS - 1, c + rnd.randint(0, 3))]])}]
+    if k < .98:
+        return [{"op": "afcol", "s": s, "off": rnd.randrange(4), "filter": flt}]
+    return [{"op": "afvalues", "s": s, "off": rnd.randrange(4), "values": rnd.choice([None, ["1", "abc", ""]]),
+             "cond": rnd.choice([None, {"op": "gt", "v": "2"}, {"op": "contains", "v": "a"}])}]
+
+
 steps = []
 for _ in range(N):
+    if TABLES and rnd.random() < .25:
+        steps.extend(table_step())
+        continue
     k = rnd.random()
     special = rnd.random()
     if special < .03:

@@ -13,9 +13,10 @@ use calc::{ErrCode, Value};
 use rustc_hash::FxHashMap;
 use serde_json::Value as Json;
 
+use super::tables::{filters_json, rect_json};
 use super::{
-    parse_tsv, Axis, Book, Borders, Cell, Clear, Clip, ColorBy, Content, Direction, FindOptions, PasteMode, RangeRule,
-    SortKey, Style,
+    parse_tsv, Axis, AutoFilter, Book, Borders, Cell, Clear, Clip, ColorBy, Content, Direction, FindOptions, PasteMode,
+    RangeRule, SortKey, Style, Table,
 };
 
 /// Bytes in lowercase hex.
@@ -117,7 +118,8 @@ pub fn cell_of(v: &Json) -> Option<Cell> {
 
 /// A workbook from a v0 snapshot: `{sheets: [{name, cells: [[r, c, cell]...] (in v0's write order), merges,
 /// hiddenRows, hiddenCols, filterHidden, rowStyles: [[i, style]...], colStyles, colWidths: [[i, w]...],
-/// rowHeights, freeze: [rows, cols]}], names: [{name, f, scope}]}`, calculated.
+/// rowHeights, freeze: [rows, cols], condFormats, validations, tables, autoFilter}], names: [{name, f, scope}]}`
+/// (tables and the AutoFilter as v0 keeps them), calculated.
 #[must_use]
 pub fn load(snap: &Json) -> Book {
     let empty = Vec::new();
@@ -164,6 +166,13 @@ pub fn load(snap: &Json) -> Book {
         let fr = nums(&sh["freeze"]);
         if fr.len() == 2 {
             b.freeze(i, fr[0], fr[1]);
+        }
+        for t in sh["tables"].as_array().unwrap_or(&empty) {
+            b.sheets[i].tables.push(Table::from_json(t));
+        }
+        if sh["autoFilter"].is_object() {
+            let af = &sh["autoFilter"];
+            b.sheets[i].auto_filter = Some(AutoFilter { rect: rect_json(af), filters: filters_json(&af["filters"]) });
         }
         for (key, list) in [("condFormats", false), ("validations", true)] {
             for x in sh[key].as_array().unwrap_or(&empty) {
@@ -215,8 +224,9 @@ impl Replay {
                     let _ = self.book.paste(sheet_of(&st["ts"]), t, &clip, paste_mode(text(&st["mode"])));
                 }
             }
-            _ => apply(&mut self.book, st),
+            _ => apply_step(&mut self.book, st),
         }
+        self.book.commit();
     }
 }
 
@@ -255,24 +265,111 @@ fn apply_sheet(b: &mut Book, s: usize, st: &Json) {
     }
 }
 
+fn sort_keys(v: &Json) -> Vec<SortKey> {
+    v.as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|k| SortKey {
+            col: num(&k["col"]),
+            asc: k["asc"].as_bool().unwrap_or(true),
+            color: k["by"]
+                .as_str()
+                .map(|by| (if by == "font" { ColorBy::Font } else { ColorBy::Fill }, text(&k["color"]).to_string())),
+        })
+        .collect()
+}
+
+/// Applies a table or filter step. Tables are named by `id`, or by `t`, their index on the sheet.
+fn apply_table(b: &mut Book, s: usize, st: &Json) {
+    let op = text(&st["op"]);
+    match op {
+        "tcreate" => {
+            let _ = b.create_table(s, rect(st), st["headers"].as_bool().unwrap_or(true), st["name"].as_str(), st["style"].as_str());
+            return;
+        }
+        "typed" => {
+            b.after_typing(s, num(&st["r"]), num(&st["c"]));
+            return;
+        }
+        "tset" => {
+            // typing one cell, then (its own steps) what Excel does after typing beside or in a table
+            let (r, c) = (num(&st["r"]), num(&st["c"]));
+            if b.set_input(s, r, c, text(&st["t"])).is_ok() {
+                b.commit();
+                b.recalc();
+                b.after_typing(s, r, c);
+            }
+            return;
+        }
+        "autofilter" => {
+            b.set_auto_filter(s, rect_of(&st["rect"]));
+            return;
+        }
+        "afcol" => {
+            b.set_auto_filter_column(s, num(&st["off"]), Some(st["filter"].clone()));
+            return;
+        }
+        "afvalues" => {
+            let values: Option<Vec<String>> =
+                st["values"].as_array().map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect());
+            b.set_column_filter(s, num(&st["off"]), values.as_deref(), Some(st["cond"].clone()));
+            return;
+        }
+        "applyfilter" => {
+            b.apply_filter(s);
+            return;
+        }
+        _ => {}
+    }
+    let id = match st["id"].as_u64() {
+        Some(id) => u32::try_from(id).unwrap_or(0),
+        None => match b.sheets[s].tables.get(num(&st["t"]) as usize) {
+            Some(t) => t.id,
+            None => return,
+        },
+    };
+    let flag = |n: &str| st[n].as_bool().unwrap_or(false);
+    match op {
+        "trename" => {
+            let _ = b.rename_table(s, id, text(&st["name"]));
+        }
+        "tresize" => {
+            let _ = b.resize_table(s, id, rect(st));
+        }
+        "tremove" => b.remove_table(s, id),
+        "tconvert" => b.convert_to_range(s, id),
+        "ttotals" => {
+            let _ = b.set_totals_row(s, id, flag("on"));
+        }
+        "theader" => b.set_header_row(s, id, flag("on")),
+        "ttotalfn" => b.set_totals_fn(s, id, num(&st["i"]) as usize, text(&st["fn"])),
+        "toption" => b.set_table_option(s, id, text(&st["key"]), &st["value"]),
+        "tinsrows" => {
+            let _ = b.insert_table_rows(s, id, num(&st["at"]), num(&st["n"]));
+        }
+        "tdelrows" => {
+            let _ = b.delete_table_rows(s, id, num(&st["r1"]), num(&st["r2"]));
+        }
+        "tinscols" => {
+            let _ = b.insert_table_cols(s, id, num(&st["at"]), num(&st["n"]));
+        }
+        "tdelcols" => {
+            let _ = b.delete_table_cols(s, id, num(&st["c1"]), num(&st["c2"]));
+        }
+        "tdedup" => {
+            b.remove_table_duplicates(s, id, &nums(&st["offs"]));
+        }
+        "tsort" => b.sort_table(s, id, &sort_keys(&st["keys"])),
+        "tfilter" => b.set_table_filter(s, id, num(&st["off"]), Some(st["filter"].clone())),
+        "tclear" => b.clear_table_filters(s, id),
+        _ => {}
+    }
+}
+
 /// Applies a range command: sort, remove duplicates, text to columns, replace.
 fn apply_range(b: &mut Book, s: usize, st: &Json) {
     match text(&st["op"]) {
-        "sort" => {
-            let keys: Vec<SortKey> = st["keys"]
-                .as_array()
-                .map_or(&[][..], Vec::as_slice)
-                .iter()
-                .map(|k| SortKey {
-                    col: num(&k["col"]),
-                    asc: k["asc"].as_bool().unwrap_or(true),
-                    color: k["by"].as_str().map(|by| {
-                        (if by == "font" { ColorBy::Font } else { ColorBy::Fill }, text(&k["color"]).to_string())
-                    }),
-                })
-                .collect();
-            b.sort(s, rect(st), &keys, st["header"].as_bool().unwrap_or(false));
-        }
+        "sort" => b.sort(s, rect(st), &sort_keys(&st["keys"]), st["header"].as_bool().unwrap_or(false)),
         "dedup" => {
             b.remove_duplicates(s, rect(st), &nums(&st["cols"]), st["header"].as_bool().unwrap_or(false));
         }
@@ -327,8 +424,13 @@ fn apply_text(b: &mut Book, s: usize, st: &Json) {
     }
 }
 
-/// Applies one step (not recalculated).
+/// Applies one step (not recalculated) and ends it ([`Book::commit`]).
 pub fn apply(b: &mut Book, st: &Json) {
+    apply_step(b, st);
+    b.commit();
+}
+
+fn apply_step(b: &mut Book, st: &Json) {
     let s = sheet_of(&st["s"]);
     if s >= b.sheets.len() && text(&st["op"]) != "addsheet" {
         return;
@@ -370,7 +472,7 @@ pub fn apply(b: &mut Book, st: &Json) {
                 "up" => Direction::Up,
                 _ => Direction::Left,
             };
-            b.shift_cells(s, rect(st), dir);
+            let _ = b.shift_cells(s, rect(st), dir);
         }
         "applystyle" => {
             let patch: BTreeMap<String, Json> = st["patch"]
@@ -409,6 +511,9 @@ pub fn apply(b: &mut Book, st: &Json) {
         "copytext" | "pastetext" | "pasterows" => apply_text(b, s, st),
         "merge" => b.merge(s, rect(st)),
         "unmerge" => b.unmerge(s, rect(st)),
+        op if op.starts_with('t') || op.starts_with("af") || op == "autofilter" || op == "applyfilter" || op == "typed" => {
+            apply_table(b, s, st);
+        }
         _ => {}
     }
 }

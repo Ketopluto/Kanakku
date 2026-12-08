@@ -14,6 +14,7 @@ function canon(v) {
   if (v instanceof OX.FormulaError) return 'E' + v.code;
   return '?';
 }
+const rectOf = a => ({ r1: a[0], c1: a[1], r2: a[2], c2: a[3] });
 const out = [];
 steps.forEach((st, i) => {
   printErr(i + ' ' + JSON.stringify(st));
@@ -51,6 +52,47 @@ steps.forEach((st, i) => {
     else if (st.op === 'name') wb.tx('n', () => wb.defineName(st.n, st.f, st.scope));
     else if (st.op === 'delname') wb.tx('d', () => wb.deleteName(st.n, st.scope));
     else if (st.op === 'hide') wb.tx('h', () => wb.setSetMember(wb.sheets[st.s].hiddenRows, st.r, st.on));
+    else if (st.op === 'tset') {
+      const sh = wb.sheets[st.s];
+      wb.tx('Typing', () => wb.setInput(sh, st.r, st.c, st.t));
+      OX.Tables.afterTyping(wb, sh, st.r, st.c);
+    }
+    else if (st.op === 'typed') OX.Tables.afterTyping(wb, wb.sheets[st.s], st.r, st.c);
+    else if (st.op === 'tcreate') OX.Tables.create(wb, wb.sheets[st.s], rectOf(st.rect), { hasHeaders: st.headers !== false, name: st.name || undefined, style: st.style || undefined });
+    else if (st.op === 'autofilter') OX.Ops.setAutoFilter(wb, wb.sheets[st.s], st.rect ? rectOf(st.rect) : null);
+    else if (st.op === 'afcol') {
+      const sh = wb.sheets[st.s], af = sh.autoFilter;
+      if (af) wb.tx('Filter', () => {
+        const filters = Object.assign({}, af.filters);
+        if (!st.filter) delete filters[st.off]; else filters[st.off] = st.filter;
+        wb.setProp(sh, 'autoFilter', Object.assign({}, af, { filters: filters }));
+        OX.Ops.applyFilter(wb, sh);
+      });
+    }
+    else if (st.op === 'afvalues') OX.Ops.setColumnFilter(wb, wb.sheets[st.s], st.off, st.values, st.cond);
+    else if (st.op === 'applyfilter') wb.tx('f', () => OX.Ops.applyFilter(wb, wb.sheets[st.s]));
+    else if (/^t[a-z]+$/.test(st.op)) {
+      const sh = wb.sheets[st.s], T = OX.Tables;
+      const t = st.id !== undefined ? T.byId(sh, st.id) : (sh.tables || [])[st.t];
+      if (t) {
+        if (st.op === 'trename') T.rename(wb, sh, t, st.name);
+        else if (st.op === 'tresize') T.resize(wb, sh, t, rectOf(st.rect));
+        else if (st.op === 'tremove') T.remove(wb, sh, t);
+        else if (st.op === 'tconvert') T.convertToRange(wb, sh, t);
+        else if (st.op === 'ttotals') T.setTotalsRow(wb, sh, t, st.on);
+        else if (st.op === 'theader') T.setHeaderRow(wb, sh, t, st.on);
+        else if (st.op === 'ttotalfn') { if (st.i < t.columns.length) T.setTotalsFn(wb, sh, t, st.i, st.fn); }
+        else if (st.op === 'toption') T.setOption(wb, sh, t, st.key, st.value);
+        else if (st.op === 'tinsrows') T.insertRows(wb, sh, t, st.at, st.n);
+        else if (st.op === 'tdelrows') T.deleteRows(wb, sh, t, st.r1, st.r2);
+        else if (st.op === 'tinscols') T.insertCols(wb, sh, t, st.at, st.n);
+        else if (st.op === 'tdelcols') T.deleteCols(wb, sh, t, st.c1, st.c2);
+        else if (st.op === 'tdedup') T.removeDuplicates(wb, sh, t, st.offs);
+        else if (st.op === 'tsort') T.sort(wb, sh, t, st.keys);
+        else if (st.op === 'tfilter') T.setFilter(wb, sh, t, st.off, st.filter);
+        else if (st.op === 'tclear') T.clearFilters(wb, sh, t);
+      }
+    }
   } catch (e) { /* refused, as the Rust side */ }
   const cells = [];
   wb.sheets.forEach(sh => { for (let r = 0; r < 14; r++) for (let c = 0; c < 8; c++) cells.push(canon(sh.getValue(r, c))); });
@@ -82,6 +124,15 @@ steps.forEach((st, i) => {
   // each rule's areas and the rest of it (its formulas as rewritten by inserts, deletes and renames)
   const ranges = rs => rs.map(x => { const rest = Object.assign({}, x); delete rest.ranges; return x.ranges.map(g => [g.r1, g.c1, g.r2, g.c2].join(' ')).join(',') + ' ' + canonJSON(rest); }).join(';');
   const book = wb.sheets.map(sh => sh.name + '[' + ranges(sh.condFormats) + '][' + ranges(sh.validations) + ']').join('/') + ':' + Array.from(wb.names.entries()).map(e => e[0] + '=' + OX.Formula.toString(e[1].ast)).sort().join(';');
-  out.push(cells.join(',') + '|' + wb.circular.join(';') + '|' + held.join(',') + '|' + merges + '|' + typed.join(',') + '|' + shown.join(',') + '|' + notes.join(',') + '|' + styles.join(',') + '|' + enc(book) + '|' + cond.join(',') + '|' + valid.join(','));
+  // tables, the AutoFilter and the rows filters hide (book_steps.rs: Book::tables_dump)
+  const o = x => x === undefined || x === null ? '' : String(x), b1 = x => x ? '1' : '0';
+  const tables = wb.sheets.map(sh => {
+    const ts = (sh.tables || []).map(t => t.name + '@' + [t.ref.r1, t.ref.c1, t.ref.r2, t.ref.c2].join(' ') + '|' + b1(t.headerRow) + b1(t.totalsRow) + '|' + t.style + '|' +
+      b1(t.showBandedRows) + b1(t.showBandedColumns) + b1(t.showFirstColumn) + b1(t.showLastColumn) + b1(t.showFilterButton) + '|' +
+      t.columns.map(c => [c.name, o(c.calcFormula), o(c.totalsFn), o(c.totalsLabel), o(c.totalsFormula)].join('~')).join('^') + '|' + canonJSON(t.filters || {})).join(';');
+    const af = sh.autoFilter ? [sh.autoFilter.r1, sh.autoFilter.c1, sh.autoFilter.r2, sh.autoFilter.c2].join(' ') + ' ' + canonJSON(sh.autoFilter.filters || {}) : '';
+    return sh.name + '{' + ts + '}<' + af + '>(' + Array.from(sh.filterHidden).sort((x, y) => x - y).join(',') + ')';
+  }).join('/');
+  out.push(cells.join(',') + '|' + wb.circular.join(';') + '|' + held.join(',') + '|' + merges + '|' + typed.join(',') + '|' + shown.join(',') + '|' + notes.join(',') + '|' + styles.join(',') + '|' + enc(book + '#' + tables) + '|' + cond.join(',') + '|' + valid.join(','));
 });
 print(out.join('\n'));

@@ -90,7 +90,7 @@ fn json_text(v: &Json) -> String {
 }
 
 /// A value as v0's `NumFmt.format` sees it.
-fn fmt_value(v: &Value) -> FmtValue<'_> {
+pub(crate) fn fmt_value(v: &Value) -> FmtValue<'_> {
     match v {
         Value::Num(x) => FmtValue::Num(*x),
         Value::Text(t) => FmtValue::Text(t),
@@ -370,7 +370,7 @@ impl Book {
     }
 
     /// A cell's explicit fill or font colour, in capitals ("" for none; v0 `Ops.cellColor`).
-    fn cell_color(&self, sheet: usize, r: u32, c: u32, by: ColorBy) -> String {
+    pub(crate) fn cell_color(&self, sheet: usize, r: u32, c: u32, by: ColorBy) -> String {
         let st = self.sheets[sheet].style_at(r, c);
         let v = st.as_ref().and_then(|s| s.get(if by == ColorBy::Font { "color" } else { "fill" }));
         v.map(json_text).unwrap_or_default().to_uppercase()

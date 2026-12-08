@@ -3,7 +3,7 @@
 # Workbook differential test: random edit sequences replayed in the v0 engine (JavaScriptCore) and the Rust
 # workbook (crates/model/src/book.rs); every value of a 2-sheet window and the circular-reference list must
 # match after every step; seeds that build circular chains allow the differences gen_book.py describes.
-# Usage: tests/differential/run_book.sh <steps> <seed>...
+# Usage: [BOOK_MODE=tables] tests/differential/run_book.sh <steps> <seed>...  (tables: gen_book.py's table steps)
 set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; T="$ROOT/tests/differential"; D=$(mktemp -d)
 JSC=/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc
@@ -15,7 +15,7 @@ cd "$ROOT"; cargo build -q --release -p model --example book_steps
 N=$1; shift
 FAIL=0
 for seed in "$@"; do
-  python3 "$T/gen_book.py" "$N" "$seed" > "$D/steps.json"
+  python3 "$T/gen_book.py" "$N" "$seed" ${BOOK_MODE:-} > "$D/steps.json"
   (cd legacy && $JSC $CORE "$T/js_book.js" -- "$D/steps.json" > "$D/js.out" 2> "$D/js.progress") \
     || { echo "seed $seed: v0 engine failed at: $(tail -1 "$D/js.progress")"; exit 1; }
   target/release/examples/book_steps "$D/steps.json" > "$D/rs.out"

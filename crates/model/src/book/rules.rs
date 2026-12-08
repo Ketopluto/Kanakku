@@ -811,14 +811,14 @@ mod tests {
         ];
         b.sheets[1].validations =
             vec![RangeRule::from_json(&json!({ "type": "custom", "f1": "=Sheet1!B4>0", "ranges": one(0, 0, 0, 0) }))];
-        b.shift_cells(0, (1, 1, 2, 1), Direction::Down);
+        b.shift_cells(0, (1, 1, 2, 1), Direction::Down).expect("shift");
         let cf = &b.sheets[0].cond_formats;
         assert_eq!(cf[0].ranges, vec![(0, 0, 4, 0), (0, 1, 6, 1), (0, 2, 4, 2)]);
         assert_eq!(
             (cf[0].rule["f1"].clone(), b.sheets[1].validations[0].rule["f1"].clone()),
             (json!("=B6>0"), json!("=Sheet1!B6>0"))
         );
-        b.shift_cells(0, (0, 0, 1, 0), Direction::Up);
+        b.shift_cells(0, (0, 0, 1, 0), Direction::Up).expect("shift");
         assert_eq!(b.sheets[0].cond_formats[1].ranges, vec![(0, 0, 0, 0)]);
         let clip = b.copy(0, (0, 4, 0, 4), true);
         b.paste(0, (4, 6, 4, 6), &clip, PasteMode::All).expect("paste");

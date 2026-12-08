@@ -16,23 +16,27 @@ use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 pub use crate::style::Style;
-use calc::{CellStyle, Ctx, ErrCode, Host, Matrix, Value};
+use calc::{CellStyle, Ctx, ErrCode, Host, Matrix, RefV, Value};
 use formula::adjust;
 pub use formula::adjust::Axis;
-use formula::Node;
+use formula::{Node, StructRef};
 use numfmt::input::Input;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value as Json;
 
+mod filter;
 mod incr;
 mod ops;
 mod rules;
 mod sheets;
 pub mod steps;
+mod tables;
+mod tstyle;
 pub use incr::{FullReason, Recalc};
 pub use ops::{parse_tsv, ColorBy, FindOptions, Hit, LookIn, SortKey};
 pub use rules::{CondEval, CondResult, RangeRule};
 pub use sheets::Borders;
+pub use tables::{AutoFilter, Part, Table, TableCol};
 
 /// Rows in a sheet.
 pub const MAX_ROWS: u32 = 1_048_576;
@@ -153,6 +157,10 @@ pub struct Sheet {
     pub(crate) row_styles: BandStyles,
     /// Styles of whole columns.
     pub(crate) col_styles: BandStyles,
+    /// Excel tables.
+    pub tables: Vec<Table>,
+    /// The AutoFilter.
+    pub auto_filter: Option<AutoFilter>,
     /// Calculated formula state by key.
     computed: RefCell<FxHashMap<u64, Computed>>,
     /// Spilled cells: key -> (anchor key, sequence of the write).
@@ -322,6 +330,11 @@ pub struct Book {
     pending: RefCell<incr::Pending>,
     /// What incremental recalculation keeps between calculations.
     incr: incr::State,
+    /// Cells written since the last [`Book::commit`], in first-write order (v0's transaction cells).
+    edited: Vec<(usize, u64)>,
+    edited_set: FxHashSet<(usize, u64)>,
+    /// Inside a structural operation: v0 writes its cells directly, outside the transaction's cells.
+    quiet: bool,
 }
 
 impl Default for Book {
@@ -344,6 +357,9 @@ impl Book {
             spill_seq: Flag::new(0),
             pending: RefCell::new(incr::Pending::default()),
             incr: incr::State::default(),
+            edited: Vec::new(),
+            edited_set: FxHashSet::default(),
+            quiet: false,
         }
     }
 
@@ -389,6 +405,29 @@ impl Book {
             .get(&k)
             .and_then(|x| x.arr.as_ref().map(|m| (dim(m.rows), dim(m.cols))));
         self.pending.get_mut().cells.entry((sheet, k)).or_insert(shape);
+        if !self.quiet && self.edited_set.insert((sheet, k)) {
+            self.edited.push((sheet, k));
+        }
+    }
+
+    /// Runs a structural operation: the cells it writes aren't edits (v0's `Ops.structural` and row and
+    /// column shifts write cells directly).
+    pub(crate) fn structural<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let was = std::mem::replace(&mut self.quiet, true);
+        let out = f(self);
+        self.quiet = was;
+        out
+    }
+
+    /// Ends an edit (v0 commits a transaction): edited header cells of tables rename their columns, edited
+    /// totals cells set their columns' totals. Each edit applied through [`steps::apply`] ends so.
+    pub fn commit(&mut self) {
+        let cells = std::mem::take(&mut self.edited);
+        if !cells.is_empty() && self.sheets.iter().any(|s| !s.tables.is_empty()) {
+            self.table_edits(&cells);
+        }
+        self.edited.clear();
+        self.edited_set.clear();
     }
 
     /// Something other than cells changed (v0 records an operation): the next recalculation is a full one.
@@ -491,6 +530,10 @@ impl Book {
     /// # Errors
     /// An insert that would push a cell with content off the sheet; nothing changes.
     pub fn shift(&mut self, sheet: usize, axis: Axis, at: u32, count: i64) -> Result<(), InputError> {
+        self.structural(|b| b.shift_inner(sheet, axis, at, count))
+    }
+
+    fn shift_inner(&mut self, sheet: usize, axis: Axis, at: u32, count: i64) -> Result<(), InputError> {
         let sh = Shift::new(axis, at, count);
         if count > 0
             && self.sheets[sheet]
@@ -500,6 +543,7 @@ impl Book {
         {
             return Err(InputError("Cannot shift nonblank cells off of the worksheet.".into()));
         }
+        self.check_table_shift(sheet, axis, at, count)?;
         self.structure_changed();
         let name = self.sheets[sheet].name.clone();
         self.move_cells(sheet, &sh, &name);
@@ -507,6 +551,11 @@ impl Book {
             self.inherit_styles(sheet, &sh);
         }
         self.sheets[sheet].shift_bands(&sh);
+        if let Some(af) = self.sheets[sheet].auto_filter.take() {
+            self.sheets[sheet].auto_filter =
+                shift_rect(af.rect, axis, i64::from(at), count).map(|rect| AutoFilter { rect, ..af });
+        }
+        self.shift_tables(sheet, axis, at, count);
         self.adjust_other_refs(sheet, &sh, &name);
         // rule formulas follow the cells, on every sheet
         self.adjust_rules(&|host, ast| {
@@ -612,7 +661,16 @@ impl Book {
     /// Inserts cells (shifting the cells of `rect`'s columns down, or of its rows right) or deletes them
     /// (shifting the cells below up, or to the right left) (v0 `Ops.shiftCells`). References follow the
     /// moved cells; references entirely inside deleted cells become `#REF!`. Recalculate afterwards.
-    pub fn shift_cells(&mut self, sheet: usize, rect: Rect, dir: Direction) {
+    ///
+    /// # Errors
+    /// Cells of a table would shift in a way the table can't follow; nothing changes.
+    pub fn shift_cells(&mut self, sheet: usize, rect: Rect, dir: Direction) -> Result<(), InputError> {
+        self.structural(|b| b.shift_cells_inner(sheet, rect, dir))
+    }
+
+    #[allow(clippy::too_many_lines)] // one pass over the cells, then references, rules and tables, as v0
+    fn shift_cells_inner(&mut self, sheet: usize, rect: Rect, dir: Direction) -> Result<(), InputError> {
+        let plan = if self.sheets[sheet].tables.is_empty() { None } else { Some(self.plan_table_shift(sheet, rect, dir)?) };
         self.structure_changed();
         let (r1, c1, r2, c2) = rect;
         let (height, width) = (r2 - r1 + 1, c2 - c1 + 1);
@@ -717,6 +775,10 @@ impl Book {
         // rule formulas follow the cells too; rule areas in the shifted cells move with them
         self.adjust_rules(&|host, a| fix(a, host));
         self.move_rule_areas(sheet, (r1, c1, r2, c2), dir);
+        if let Some(plan) = plan.filter(|p| !p.is_empty()) {
+            self.apply_table_shift(sheet, rect, dir, &plan);
+        }
+        Ok(())
     }
 
     /// Rule areas in cells inserted or deleted by [`Book::shift_cells`] move with them (see `move_area`).
@@ -1546,7 +1608,7 @@ impl Book {
         let Content::Formula(ast) = &cell.content else { return Vec::new() };
         let mut out = Vec::new();
         let mut seen: FxHashSet<*const Node> = FxHashSet::default();
-        self.visit_refs(ast, Some(sheet), &mut seen, &mut out);
+        self.visit_refs(ast, Some(sheet), Some(rc(k)), &mut seen, &mut out);
         out
     }
 
@@ -1554,6 +1616,7 @@ impl Book {
         &self,
         n: &Node,
         host: Option<usize>,
+        at: Option<(u32, u32)>,
         seen: &mut FxHashSet<*const Node>,
         out: &mut Vec<(usize, Rect)>,
     ) {
@@ -1581,8 +1644,17 @@ impl Book {
                             None => host,
                         };
                         let ast = Arc::clone(&def.ast);
-                        self.visit_refs(&ast, h, seen, out);
+                        self.visit_refs(&ast, h, at, seen, out);
                     }
+                } else if qual.is_none() {
+                    if let Some(g) = self.table_body(name) {
+                        out.push(g);
+                    }
+                }
+            }
+            Node::SRef(sr) => {
+                if let Some(g) = self.sref_dep(sr, host, at) {
+                    out.push(g);
                 }
             }
             _ => {}
@@ -2139,6 +2211,14 @@ impl Host for Book {
     }
     fn has_subtotal(&self, sheet: usize, r: u32, c: u32) -> bool {
         self.cell_formula(sheet, r, c).is_some_and(|a| uses_subtotal(&a))
+    }
+    fn struct_ref(&self, s: &StructRef, sheet: usize, r: u32, c: u32) -> Result<RefV, ErrCode> {
+        let (sheet, (r1, c1, r2, c2)) = self.resolve_sref(s, Some(sheet), Some(r), Some(c), false)?;
+        Ok(RefV { sheet, r1, c1, r2, c2 })
+    }
+    fn table_body(&self, name: &str) -> Option<RefV> {
+        let (sheet, (r1, c1, r2, c2)) = Book::table_body(self, name)?;
+        Some(RefV { sheet, r1, c1, r2, c2 })
     }
 }
 

@@ -111,7 +111,7 @@ fn dump(b: &Book) -> String {
         .map(|s| format!("{}[{}][{}]", s.name(), ranges(&s.cond_formats), ranges(&s.validations)))
         .collect();
     let (cond, valid) = rules_dump(b);
-    let book = format!("{}:{}", sheet_names.join("/"), names.join(";"));
+    let book = format!("{}:{}#{}", sheet_names.join("/"), names.join(";"), b.tables_dump());
     format!(
         "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         cells.join(","),

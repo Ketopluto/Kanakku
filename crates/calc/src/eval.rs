@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use formula::{Node, RefKind};
+use formula::{Node, RefKind, StructRef};
 
 use crate::fns::{registry, FnKind};
 use crate::value::{compare, text_of, to_bool, to_number, ErrCode, Lambda, Matrix, RefV, Value, R};
@@ -97,6 +97,17 @@ pub trait Host {
     /// Whether a cell's formula contains SUBTOTAL or AGGREGATE (they skip such cells, to avoid double counting).
     fn has_subtotal(&self, _sheet: usize, _r: u32, _c: u32) -> bool {
         false
+    }
+    /// The range a structured reference in a formula at `sheet`!(r, c) covers (`Table1[Price]`, `[@Price]`).
+    ///
+    /// # Errors
+    /// `#REF!` for no such table or column, `#VALUE!` for `@` outside the table's data rows.
+    fn struct_ref(&self, _s: &StructRef, _sheet: usize, _r: u32, _c: u32) -> Result<RefV, ErrCode> {
+        Err(ErrCode::Ref)
+    }
+    /// A table name used as a reference (`=SUM(Table1)`): its data body.
+    fn table_body(&self, _name: &str) -> Option<RefV> {
+        None
     }
 }
 
@@ -192,8 +203,11 @@ impl<'a> Ctx<'a> {
             Node::Bool(b) => Value::Bool(*b),
             Node::Err(e) => Value::Err(ErrCode::from_text(e).unwrap_or(ErrCode::Value)),
             Node::Missing => Value::Missing,
-            // structured references need a table model (workbook tables arrive with the workbook model)
-            Node::RefErr(_) | Node::SRef(_) => Value::Err(ErrCode::Ref),
+            Node::RefErr(_) => Value::Err(ErrCode::Ref),
+            Node::SRef(sr) => match self.host.struct_ref(sr, self.sheet, self.row, self.col) {
+                Ok(r) => Value::Ref(r),
+                Err(e) => Value::Err(e),
+            },
             Node::Paren(a) => self.eval(a),
             Node::Ref(r) => {
                 let sheet = match &r.sheet {
@@ -271,6 +285,12 @@ impl<'a> Ctx<'a> {
             None => self.sheet,
         };
         let Some((ast, host_sheet)) = self.host.lookup_name(name, scope_sheet) else {
+            // a table's name means its data body
+            if sheet.is_none() {
+                if let Some(r) = self.host.table_body(name) {
+                    return Value::Ref(r);
+                }
+            }
             return Value::Err(ErrCode::Name);
         };
         if self.name_depth >= 50 {
