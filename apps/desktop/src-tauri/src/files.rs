@@ -121,20 +121,49 @@ pub async fn native_file_size(files: State<'_, FileAccess>, path: String) -> Res
 /// Bytes of a granted file (regular-sized workbooks; large text goes through the import).
 #[tauri::command]
 pub async fn native_read_file(files: State<'_, FileAccess>, path: String) -> Res<tauri::ipc::Response> {
-    const LIMIT: u64 = 1 << 30;
-    let p = files.check(&path)?;
-    if fs::metadata(&p).map_err(err)?.len() > LIMIT {
+    Ok(tauri::ipc::Response::new(read_granted(&files, &path)?))
+}
+
+fn tmp_for(target: &Path) -> PathBuf {
+    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    target.with_file_name(format!(".{name}.kanakku-saving-{}", std::process::id()))
+}
+
+/// Writes `bytes` to a path that already passed [`FileAccess::check`], the way `native_write_*` do: into a
+/// temporary file next to it, flushed to disk, which then replaces the target.
+///
+/// # Errors
+/// When the file can't be written; the target is then left as it was.
+pub fn write_atomic(target: &Path, bytes: &[u8]) -> Res<()> {
+    let tmp = tmp_for(target);
+    let mut file = File::create(&tmp).map_err(|e| format!("can't write to {}: {e}", target.display()))?;
+    let done = file.write_all(bytes).and_then(|()| file.sync_all()).and_then(|()| fs::rename(&tmp, target));
+    if let Err(e) = done {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("can't save {}: {e}", target.display()));
+    }
+    Ok(())
+}
+
+/// Bytes of a granted file, up to the size a regular workbook may have.
+///
+/// # Errors
+/// When the path wasn't granted, is too large, or can't be read.
+pub fn read_granted(files: &FileAccess, path: &str) -> Res<Vec<u8>> {
+    let p = files.check(path)?;
+    if fs::metadata(&p).map_err(err)?.len() > READ_LIMIT {
         return Err("this file is too large to open as a regular workbook".into());
     }
-    Ok(tauri::ipc::Response::new(fs::read(&p).map_err(err)?))
+    fs::read(&p).map_err(err)
 }
+
+const READ_LIMIT: u64 = 1 << 30;
 
 /// Starts writing a granted file; returns a token for chunks and close.
 #[tauri::command]
 pub fn native_write_open(files: State<'_, FileAccess>, path: String) -> Res<u64> {
     let target = files.check(&path)?;
-    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = target.with_file_name(format!(".{name}.kanakku-saving-{}", std::process::id()));
+    let tmp = tmp_for(&target);
     let file = File::create(&tmp).map_err(|e| format!("can't write to {}: {e}", target.display()))?;
     let token = files.next.fetch_add(1, Ordering::Relaxed) + 1;
     files.writes.lock().map_err(err)?.insert(token, PendingWrite { file, tmp, target });

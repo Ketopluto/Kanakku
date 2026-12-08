@@ -635,6 +635,8 @@ dependencies = [
  "calc",
  "datatools",
  "io-csv",
+ "io-json",
+ "io-native",
  "mimalloc",
  "model",
  "serde_json",

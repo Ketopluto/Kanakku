@@ -18,6 +18,7 @@
 #![allow(clippy::needless_pass_by_value)]
 
 mod engine;
+mod fileio;
 mod files;
 mod recent;
 mod calc;
@@ -290,6 +291,7 @@ fn main() {
         .manage(engine::Engine::default())
         .manage(PendingOpens::default())
         .manage(files::FileAccess::default())
+        .manage(fileio::Prepared::default())
         .manage(shadow::Shadow::default())
         .manage(calc::Calc::default())
         .manage(recent::Recent::default())
@@ -325,6 +327,11 @@ fn main() {
             files::native_write_chunk,
             files::native_write_close,
             files::native_write_abort,
+            fileio::io_open,
+            fileio::io_prepare,
+            fileio::io_commit,
+            fileio::io_discard,
+            fileio::io_pick,
             engine::native_import_start,
             engine::native_import_poll,
             engine::native_import_cancel,

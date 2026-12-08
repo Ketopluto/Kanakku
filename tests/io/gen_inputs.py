@@ -136,6 +136,14 @@ def jobs_json(d, cap, count, seed):
         with open(p, 'wb') as f:
             f.write(gen_json(r))
         out.append({'k': 'json_open', 'in': p, 'name': r.choice(names), 'out': os.path.join(d, 'json', 'g%d.out' % i)})
+    # Data › Get Data › From JSON into an existing workbook: the Rust side writes each file's sheet (json_records),
+    # then the v0 side compares its own import with that sheet added to the same workbook (json_import, phase 2)
+    files = [j for j in out if j['k'] == 'json_open']
+    for i, j in enumerate(files[::3]):
+        doc = os.path.join(d, 'json', 'r%d.osheet' % i)
+        out.append({'k': 'json_records', 'in': j['in'], 'name': j['name'], 'out': doc, 'rust_only': True})
+        out.append({'k': 'json_import', 'in': j['in'], 'name': j['name'], 'doc': doc, 'seed': seed * 7000 + i,
+                    'out': os.path.join(d, 'json', 'i%d.out' % i), 'phase': 2})
     for i in range(count):
         out.append({'k': 'json_export', 'seed': seed * 100000 + i, 'payload': os.path.join(d, 'json', 'e%d.payload' % i),
                     'out': os.path.join(d, 'json', 'e%d.out' % i)})

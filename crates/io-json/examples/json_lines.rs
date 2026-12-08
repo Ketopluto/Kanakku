@@ -23,6 +23,17 @@ fn main() {
                     Err(e) => format!("ERROR {e}"),
                 }
             }
+            // Data › Get Data › From JSON: the sheet the desktop's `json-records` reader gives
+            "json_records" => {
+                let bytes = std::fs::read(get("in")).unwrap_or_default();
+                match io_json::parse(&bytes) {
+                    Ok(parsed) => {
+                        let name = io_native::text::sheet_name_from(&get("name"));
+                        String::from_utf8_lossy(&io_json::to_book(&parsed, &name).0.emit()).into_owned()
+                    }
+                    Err(e) => format!("ERROR {e}"),
+                }
+            }
             "json_export" => {
                 let bytes = std::fs::read(get("payload")).unwrap_or_default();
                 match io_native::parse_payload(&bytes) {

@@ -131,16 +131,30 @@ def main():
     total = 0
     for fmt in formats:
         jobs = gen_inputs.jobs(fmt, d, cap, a.count, a.seed)
+        # rust_only jobs make inputs for phase-2 jobs, which the v0 side runs after the Rust side
         jp = os.path.join(d, fmt + '_jobs.txt')
+        both = [j for j in jobs if not j.get('rust_only') and j.get('phase') != 2]
         with open(jp, 'w') as f:
-            for j in jobs:
+            for j in both:
                 f.write(json.dumps(j) + '\n')
         run_js(jp)
         with open(jp + '.rs', 'w') as f:
             for j in jobs:
-                f.write(json.dumps(dict(j, out=j['out'] + '.rs')) + '\n')
+                if j.get('rust_only'):
+                    f.write(json.dumps(j) + '\n')
+                elif j.get('phase') != 2:
+                    f.write(json.dumps(dict(j, out=j['out'] + '.rs')) + '\n')
         run_rs(fmt, jp + '.rs')
-        total += compare(jobs, fmt)
+        later = [j for j in jobs if j.get('phase') == 2]
+        if later:
+            with open(jp + '.2', 'w') as f:
+                for j in later:
+                    f.write(json.dumps(j) + '\n')
+            run_js(jp + '.2')
+            for j in later:
+                with open(j['out'] + '.rs', 'w') as f:
+                    f.write('SAME')
+        total += compare(both + later, fmt)
     print('RESULT:', 'ALL IDENTICAL' if total == 0 else f'{total} DIFFERENCES', '(' + d + ')')
     if not a.keep and total == 0:
         shutil.rmtree(d, ignore_errors=True)

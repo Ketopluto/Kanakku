@@ -32,6 +32,36 @@ const KINDS = {
       return OX.Native.serialize(wb) + '\n#NOTES ' + JSON.stringify(parsed.notes);
     } catch (e) { return errText(e); }
   },
+  /** Data › Get Data › From JSON into a random workbook: the JavaScript command against the Rust reader's sheet
+   * (job.doc, written by the Rust side) added by OX.FilePayload.importSheet. Both workbooks are compared after
+   * the import, after Undo and after Redo; "SAME" when they match. */
+  json_import: function (job) {
+    const name = job.name;
+    const run = function (viaRust) {
+      const wb = genBook(job.seed, job.opts);
+      let err = null;
+      try {
+        if (viaRust) {
+          const doc = bytesOf(job.doc);
+          if (OX.Utf8.decode(doc, 0, Math.min(6, doc.length)) === 'ERROR ') throw new Error(OX.Utf8.decode(doc).slice(6));
+          OX.FilePayload.importSheet(wb, doc, 'Import JSON');
+        } else {
+          const parsed = OX.JSONIO.parse(bytesOf(job.in));
+          let sheet = null;
+          wb.tx('Import JSON', function () {
+            sheet = wb.addSheet(wb.uniqueSheetName(sheetNameFrom(name)));
+            OX.JSONIO.toSheet(wb, sheet, parsed, { label: 'Import JSON' });
+          });
+        }
+      } catch (e) { err = errText(e); }
+      const out = [err || '', OX.Native.serialize(wb), wb.undoStack.length, wb.undoStack.map(function (t) { return t.label; }).join('|')];
+      wb.undo(); out.push(OX.Native.serialize(wb));
+      wb.redo(); out.push(OX.Native.serialize(wb));
+      return out.join('\n#--\n');
+    };
+    const a = run(false), b = run(true);
+    return a === b ? 'SAME' : 'JS:\n' + a + '\n#RUST:\n' + b;
+  },
   /** Exporting the active sheet of a random workbook as JSON: writes what the page sends Rust (job.payload) and
    * returns the text the page writes. */
   json_export: function (job) {
