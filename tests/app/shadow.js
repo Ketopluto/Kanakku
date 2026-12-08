@@ -99,6 +99,12 @@ const ok = S.mismatches;
 if (ok) throw new Error('mismatches: ' + S.log.filter(m => /MISMATCH/.test(m)).join(' || ').slice(0, 3000));
 log('edits sent as steps: ' + S.mirrored + '; snapshots: ' + S.loads + ' ' + JSON.stringify(S.resyncs));
 log('incrementally recalculated in Rust: ' + S.incremental + ' of ' + S.checked);
+if (S.mode === 'calc') {
+  // calculation authority (KANAKKU_RUST_CALC=1): Rust's values were written over v0's, and agreed with them
+  log('calc: change sets applied ' + S.applied + ', values written ' + S.written + ', disagreements ' + S.disagree + ', spill maps ' + S.spillDisagree);
+  if (!S.applied || !S.written) throw new Error('no change set was applied');
+  if (S.disagree || S.spillDisagree) throw new Error('Rust and v0 calculated differently: ' + S.log.filter(m => /DISAGREE/.test(m)).join(' || ').slice(0, 2000));
+}
 // a divergence is caught: change a v0 cell behind the shadow's back, then edit something it reads
 const k = 0 * 16384 + 60; // BI1, away from the table (undo and redo brought it back)
 s1.cells.set(k, { v: 1000 });

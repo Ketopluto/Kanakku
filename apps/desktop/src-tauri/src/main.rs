@@ -288,6 +288,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             bench_log,
             shadow::shadow_enabled,
+            shadow::shadow_mode,
             shadow::shadow_load,
             shadow::shadow_apply,
             recent::recent_list,

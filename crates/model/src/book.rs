@@ -26,6 +26,7 @@ use serde_json::Value as Json;
 
 mod filter;
 mod incr;
+pub mod mirror;
 mod ops;
 mod rules;
 mod sheets;

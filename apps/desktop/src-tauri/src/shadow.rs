@@ -5,23 +5,37 @@
 //!
 //! The page sends a snapshot of the workbook when it can't express an edit as steps (`shadow_load`), steps
 //! otherwise (`shadow_apply`, the vocabulary of `model::book::steps`), and the cells to read back.
+//!
+//! Calculation authority (ADR-0011 step 5, first feature): with `KANAKKU_RUST_CALC=1`, also test profile
+//! only, the page stops calculating in v0 and shows the values this workbook calculates: `shadow_apply`
+//! returns what changed since its last answer (`model::book::mirror`).
 
 // Tauri command signatures take their arguments by value.
 #![allow(clippy::needless_pass_by_value)]
 
 use std::sync::Mutex;
 
+use model::book::mirror::Mirror;
 use model::book::steps::{self, canon, Replay};
 use serde_json::{json, Value};
 use tauri::State;
 
-/// The shadow workbook.
+/// The shadow workbook, and what the page's copy has been told of its values.
 #[derive(Default)]
-pub struct Shadow(Mutex<Option<Replay>>);
+pub struct Shadow(Mutex<Option<(Replay, Mirror)>>);
 
-/// Whether shadow mode is on: a test-profile run with `KANAKKU_SHADOW=1`.
+fn env_on(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|v| v == "1")
+}
+
+/// Whether the Rust workbook calculates for the page: a test-profile run with `KANAKKU_RUST_CALC=1`.
+pub(crate) fn calc_authority() -> bool {
+    crate::test_profile().is_some() && env_on("KANAKKU_RUST_CALC")
+}
+
+/// Whether shadow mode is on: a test-profile run with `KANAKKU_SHADOW=1` (or calculation authority).
 pub(crate) fn enabled() -> bool {
-    crate::test_profile().is_some() && std::env::var_os("KANAKKU_SHADOW").is_some_and(|v| v == "1")
+    crate::test_profile().is_some() && (env_on("KANAKKU_SHADOW") || env_on("KANAKKU_RUST_CALC"))
 }
 
 fn check() -> Result<(), String> {
@@ -38,13 +52,25 @@ pub fn shadow_enabled() -> bool {
     enabled()
 }
 
+/// `"off"`, `"shadow"` (compare) or `"calc"` (the Rust workbook calculates for the page).
+#[tauri::command]
+pub fn shadow_mode() -> &'static str {
+    if calc_authority() {
+        "calc"
+    } else if enabled() {
+        "shadow"
+    } else {
+        "off"
+    }
+}
+
 /// Replaces the shadow workbook with one built from a snapshot of the page's.
 #[tauri::command]
 pub fn shadow_load(state: State<'_, Shadow>, snapshot: Value, tz: Option<i32>) -> Result<(), String> {
     check()?;
     let mut book = steps::load(&snapshot);
     book.set_utc_offset(tz.unwrap_or(0));
-    *state.0.lock().map_err(|_| "shadow lock")? = Some(Replay::new(book));
+    *state.0.lock().map_err(|_| "shadow lock")? = Some((Replay::new(book), Mirror::new()));
     Ok(())
 }
 
@@ -56,10 +82,11 @@ pub fn shadow_apply(
     steps: Vec<Value>,
     probes: Vec<[u32; 3]>,
     tz: Option<i32>,
+    changes: Option<bool>,
 ) -> Result<Value, String> {
     check()?;
     let mut guard = state.0.lock().map_err(|_| "shadow lock")?;
-    let Some(rep) = guard.as_mut() else { return Err("no shadow workbook".into()) };
+    let Some((rep, mirror)) = guard.as_mut() else { return Err("no shadow workbook".into()) };
     // the page's clock: minutes east of UTC (it can change, with daylight saving)
     if let Some(m) = tz {
         rep.book.set_utc_offset(m);
@@ -80,8 +107,10 @@ pub fn shadow_apply(
             }
         })
         .collect();
+    let changes = if changes == Some(true) { mirror.changes(b) } else { Value::Null };
     Ok(json!({
         "values": values,
+        "changes": changes,
         "circular": !b.circular.borrow().is_empty(),
         "recalc": format!("{:?}", b.last_recalc()),
         "sheets": b.sheets.iter().map(|s| s.name().to_string()).collect::<Vec<_>>(),
