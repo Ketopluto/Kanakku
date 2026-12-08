@@ -62,6 +62,42 @@ const KINDS = {
     const a = run(false), b = run(true);
     return a === b ? 'SAME' : 'JS:\n' + a + '\n#RUST:\n' + b;
   },
+  /** The Import Text wizard's encoding guess and decoding of a file. */
+  text_decode: function (job) {
+    const b = bytesOf(job.in);
+    const sn = OX.TextImport.sniff(b);
+    let text;
+    try { text = OX.TextImport.decode(b, job.encoding || sn.encoding); } catch (e) { text = errText(e); }
+    return JSON.stringify({ encoding: sn.encoding, bom: sn.bom, note: sn.note, text: text });
+  },
+  /** OX.TextImport.parse of a text with options: the records. */
+  text_parse: function (job) {
+    const res = OX.TextImport.parse(OX.Utf8.decode(bytesOf(job.in)), job.opts || {});
+    return JSON.stringify(res.rows) + '\n' + res.more;
+  },
+  /** File › Open of a delimited text file with the wizard's settings and Load: the workbook and the notes.
+   * job.utf8 (encodings JavaScriptCore has no TextDecoder for): the same text as UTF-8, read as such. */
+  text_load: function (job) {
+    try {
+      const text = job.utf8 ? OX.TextImport.decode(bytesOf(job.utf8), 'utf-8') : OX.TextImport.decode(bytesOf(job.in), job.encoding);
+      const rows = OX.TextImport.parse(text, job.parse).rows;
+      if (rows.length > OX.MAX_ROWS) return 'TOO MANY ' + rows.length;
+      const wb = OX.Workbook.create(1);
+      wb.sheets[0].name = sheetNameFrom(job.name);
+      const o = Object.assign({}, job.conv, { hasHeader: job.hasHeader, columns: job.columns.map(function (t) { return { type: t }; }), direct: true });
+      const out = OX.TextImport.load(wb, wb.sheets[0], rows, o);
+      wb.undoStack = []; wb.redoStack = [];
+      wb.recalc();
+      return OX.Native.serialize(wb) + '\n#NOTES ' + JSON.stringify(out.notes) + ' ' + out.rows + 'x' + out.cols;
+    } catch (e) { return errText(e); }
+  },
+  /** CSV/TSV export of the active sheet of a random workbook: writes the payload, returns the file. */
+  csv_export: function (job) {
+    const wb = genBook(job.seed, job.opts);
+    const sheet = wb.sheets[wb.activeSheet];
+    writeFile(job.payload, OX.FilePayload.build(wb, [sheet]));
+    return OX.CSV.toBytes(OX.CSV.sheetToRows(sheet, {}), job.delim, { bom: true });
+  },
   /** Exporting the active sheet of a random workbook as JSON: writes what the page sends Rust (job.payload) and
    * returns the text the page writes. */
   json_export: function (job) {
