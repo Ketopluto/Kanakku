@@ -278,6 +278,11 @@ await probe('sheet tabs', async () => {
   }
   const names = app.wb.sheets.map(s => s.name);
   ok(names.length === 4 && /^Budget \(\d\)$/.test(names[3]) && app.sheet.name === names[3], 'Move or Copy with Create a copy puts a copy at the end and shows it', names.join(','));
+  // one undo takes the copy back (copied and moved in one step), one redo puts it back at the end
+  app.cmd('undo'); await raf();
+  ok(app.wb.sheets.length === 3, 'one undo takes the copied sheet back', app.wb.sheets.map(s => s.name).join(','));
+  app.cmd('redo'); await raf();
+  ok(app.wb.sheets.length === 4 && app.wb.sheets[3].name === names[3], 'one redo puts the copy back at the end', app.wb.sheets.map(s => s.name).join(','));
   const menuItems = [];
   { const r = document.querySelector('.sheet-tab.active').getBoundingClientRect();
     document.querySelector('.sheet-tab.active').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 5, clientY: r.top + 5 }));
@@ -430,6 +435,67 @@ await probe('effects', async () => {
   ok(/\.menu-item\.hover|\.menu-item:hover/.test(css), 'menu items have a hover state');
   ok(/\.sheet-tab:hover/.test(css), 'sheet tabs have a hover state');
   ok(/prefers-reduced-motion/.test(css), 'motion is reduced when the system asks');
+});
+
+// ---------------- side panes ----------------
+await probe('side panes', async () => {
+  OX.Settings.set('panelWidth.testpane', 0);
+  const host = document.getElementById('side-panel');
+  OX.Panels.open('testpane', { title: 'Test pane', width: 300, render: (body) => { const i = document.createElement('input'); i.id = 'pane-input'; body.appendChild(i); } });
+  await raf(); await raf();
+  const w0 = host.getBoundingClientRect().width, gw0 = g.cssW;
+  const grip = host.querySelector('.panel-grip');
+  ok(!!grip, 'a pane has a resize edge');
+  const gr = grip.getBoundingClientRect(), p0 = { x: gr.left + 3, y: gr.top + 50 };
+  grip.dispatchEvent(new MouseEvent('mousedown', { clientX: p0.x, clientY: p0.y, button: 0, bubbles: true, cancelable: true }));
+  window.dispatchEvent(new MouseEvent('mousemove', { clientX: p0.x - 100, clientY: p0.y, bubbles: true }));
+  await raf(); await raf();
+  window.dispatchEvent(new MouseEvent('mouseup', { clientX: p0.x - 100, clientY: p0.y, bubbles: true }));
+  await raf(); await raf();
+  const w1 = host.getBoundingClientRect().width;
+  ok(Math.abs(w1 - (w0 + 100)) <= 2, 'dragging the edge widens the pane', w0 + ' -> ' + w1);
+  ok(g.cssW < gw0 - 50, 'the grid gives up the room', gw0 + ' -> ' + g.cssW);
+  // Escape in the pane goes back to the sheet; the pane stays
+  const inp = document.getElementById('pane-input'); inp.focus();
+  inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await raf();
+  ok(!host.hidden && !host.contains(document.activeElement), 'Escape in a pane goes back to the sheet, the pane stays open', document.activeElement && (document.activeElement.id || document.activeElement.tagName));
+  // closing with focus inside goes back to the sheet
+  inp.focus();
+  host.querySelector('.dialog-x').click(); await raf(); await raf();
+  ok(host.hidden && document.activeElement && document.activeElement !== document.body, 'closing a pane puts focus back on the sheet', document.activeElement && (document.activeElement.id || document.activeElement.tagName));
+  ok(g.cssW >= gw0 - 1, 'the grid takes the room back', g.cssW + ' vs ' + gw0);
+  // opened again: the width is remembered; double-clicking the edge puts it back
+  OX.Panels.open('testpane', { title: 'Test pane', width: 300, render: () => {} }); await raf();
+  ok(Math.abs(host.getBoundingClientRect().width - w1) <= 2, 'a pane opens at the width it was left at', host.getBoundingClientRect().width);
+  host.querySelector('.panel-grip').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await raf();
+  ok(Math.abs(host.getBoundingClientRect().width - w0) <= 2, 'double-clicking the edge puts the width back', host.getBoundingClientRect().width);
+  OX.Panels.close(); await raf();
+  OX.Settings.set('panelWidth.testpane', 0);
+});
+
+// ---------------- copy border (marching ants) ----------------
+await probe('copy border', async () => {
+  app.activateSheet(0); await raf();
+  g.selectRect({ r1: 1, c1: 1, r2: 3, c2: 2 }, { r: 1, c: 1 }); app.cmd('copy'); await raf(); await raf();
+  const clip = document.querySelector('.copy-ants-clip'), ants = document.querySelector('.copy-ants');
+  ok(clip && getComputedStyle(clip).display !== 'none', 'copying shows the marching ants');
+  const rc = g.cellRectScreen(1, 1, 3, 2);
+  const ar = ants && ants.getBoundingClientRect(), gr = g.scroller.getBoundingClientRect();
+  ok(ar && Math.abs(ar.left - gr.left - rc.x) <= 1.5 && Math.abs(ar.top - gr.top - rc.y) <= 1.5 && Math.abs(ar.width - rc.w) <= 2, 'the ants sit on the copied range', ar && [ar.left - gr.left, ar.top - gr.top, ar.width, rc.x, rc.y, rc.w].map(Math.round).join(','));
+  ok(ants && getComputedStyle(ants).animationName === 'copy-ants', 'the ants move (a CSS animation)');
+  // the grid is not repainted to move them
+  let paints = 0; const render0 = g.render; g.render = function () { paints++; return render0.apply(this, arguments); };
+  await sleep(600);
+  g.render = render0;
+  ok(paints === 0, 'the grid is not repainted while the ants move', paints);
+  // they follow a scroll
+  g.scroller.scrollTop = 40; g.scroller.dispatchEvent(new Event('scroll')); await raf(); await raf();
+  const ar2 = ants.getBoundingClientRect(), rc2 = g.cellRectScreen(1, 1, 3, 2);
+  ok(Math.abs(ar2.top - gr.top - rc2.y) <= 1.5, 'the ants follow a scroll', [ar2.top - gr.top, rc2.y].map(Math.round).join(','));
+  g.scroller.scrollTop = 0; g.scroller.dispatchEvent(new Event('scroll')); await raf();
+  key('Escape'); await raf(); await raf();
+  ok(getComputedStyle(clip).display === 'none', 'Escape takes the ants away');
 });
 
 log(fails ? fails + ' FAILED' : 'all ok');

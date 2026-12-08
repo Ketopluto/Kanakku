@@ -325,8 +325,40 @@ toggleRibbon|Collapse / Expand Ribbon|View|Mod+F1|hide show ribbon toolbar
       host.innerHTML = '';
       const head = OX.h('div.panel-head', OX.h('span.panel-title', opts.title || ''), OX.h('button.dialog-x', { type: 'button', 'aria-label': 'Close panel', title: 'Close' }, '×'));
       const body = OX.h('div.panel-body');
-      host.appendChild(head); host.appendChild(body);
-      host.style.width = (opts.width || 300) + 'px';
+      // the left edge drags to resize the pane, as Excel's task panes; the width is kept per pane
+      const grip = OX.h('div.panel-grip', { role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Resize panel', title: 'Drag to resize' });
+      host.appendChild(grip); host.appendChild(head); host.appendChild(body);
+      const saved = Number(OX.Settings.get('panelWidth.' + id, 0));
+      host.style.width = (saved >= 220 ? saved : (opts.width || 300)) + 'px';
+      grip.addEventListener('mousedown', function (e) {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const x0 = e.clientX, w0 = host.getBoundingClientRect().width;
+        const max = Math.max(220, Math.floor(window.innerWidth * 0.5));
+        let raf = 0, w = w0;
+        document.body.classList.add('panel-resizing');
+        const move = function (ev) {
+          w = Math.round(Math.max(220, Math.min(max, w0 + (x0 - ev.clientX))));
+          host.style.width = w + 'px';
+          if (!raf) raf = requestAnimationFrame(function () { raf = 0; if (app && app.grid) app.grid.resize(); });
+        };
+        const up = function () {
+          window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+          document.body.classList.remove('panel-resizing');
+          OX.Settings.set('panelWidth.' + id, w);
+          if (app && app.grid) app.grid.resize();
+        };
+        window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+      });
+      // double-click the edge: back to the pane's own width
+      grip.addEventListener('dblclick', function () { OX.Settings.set('panelWidth.' + id, 0); host.style.width = (opts.width || 300) + 'px'; if (app && app.grid) app.grid.resize(); });
+      // Escape in the pane goes back to the sheet (the pane stays open), as in Excel
+      host.onkeydown = function (e) {
+        if (e.key !== 'Escape' || e.defaultPrevented) return;
+        if (e.target && e.target.closest && e.target.closest('.menu, .dialog')) return;
+        e.preventDefault(); e.stopPropagation();
+        if (app && app.focusGrid) app.focusGrid();
+      };
       host.hidden = false;
       host.setAttribute('aria-label', opts.title || 'Panel');
       head.querySelector('.dialog-x').addEventListener('click', function () { OX.Panels.close(); });
@@ -342,7 +374,10 @@ toggleRibbon|Collapse / Expand Ribbon|View|Mod+F1|hide show ribbon toolbar
       if (!cur || !host) return;
       if (typeof cur.cleanup === 'function') { try { cur.cleanup(); } catch (e) { console.error(e); } }
       OX.Panels.current = null;
-      host.hidden = true; host.innerHTML = '';
+      // focus inside the pane goes back to the sheet, not to nowhere
+      const hadFocus = host.contains(document.activeElement);
+      host.hidden = true; host.innerHTML = ''; host.onkeydown = null;
+      if (hadFocus && OX.app && OX.app.focusGrid) OX.app.focusGrid();
       if (OX.app && OX.app.grid) OX.app.grid.resize();
       OX.events.emit('panel', { id: cur.id, open: false });
     },

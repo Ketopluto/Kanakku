@@ -283,7 +283,11 @@
     TextAtlas.MAX_PAGES = 32; // up to 32 x 4 MB
     TextAtlas.PER_FLUSH = 100; // runs written at the start of a paint, at most (more can cost ~10 ms when a full atlas reuses its oldest page)
     class Grid {
+        get copyRect() { return this.copied; }
+        set copyRect(v) { this.copied = v; this.requestRender(); }
         constructor(app, host) {
+            /** The copied range, shown with marching ants (a DOM element over the grid: no canvas repaints). */
+            this.copied = null;
             this.cssW = 1;
             this.cssH = 1;
             this.dpr = 1;
@@ -325,17 +329,21 @@
             host.appendChild(this.canvas);
             host.appendChild(this.scroller);
             host.appendChild(this.overlay);
+            this.antsClip = document.createElement('div');
+            this.antsClip.className = 'copy-ants-clip';
+            this.ants = document.createElement('div');
+            this.ants.className = 'copy-ants';
+            this.antsClip.appendChild(this.ants);
+            this.overlay.appendChild(this.antsClip);
             this.ctx = this.canvas.getContext('2d');
             this.sel = { ranges: [{ r1: 0, c1: 0, r2: 0, c2: 0 }], active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 } };
             this.textCache = new Map();
             this.colHeaderH = 24;
             this.showHeaders = true;
             this.showFormulas = false;
-            this.copyRect = null;
             this.refHighlights = [];
             this.dirty = true;
             this.axisVer = -1;
-            this.antsOffset = 0;
             this.hotInit();
             this.bindEvents();
             const self = this;
@@ -345,10 +353,6 @@
             else
                 window.addEventListener('resize', function () { self.resize(); });
             this.resize();
-            setInterval(function () { if (self.copyRect) {
-                self.antsOffset = (self.antsOffset + 1) % 8;
-                self.requestRender();
-            } }, 120);
         }
         /** The caches' initial state (also run when a test swaps a newer Grid in under a live grid). */
         hotInit() {
@@ -769,6 +773,7 @@
                 this.drawSelection(g);
                 ctx.restore();
             }
+            this.placeAnts();
             // freeze lines
             if (sh.freezeCols || sh.freezeRows) {
                 ctx.strokeStyle = theme.freezeLine;
@@ -1335,6 +1340,24 @@
             line(st.br, x2, y - 0.5, x2, y2 + 0.5);
             ctx.setLineDash([]);
         }
+        /** Puts the marching ants around the copied range (clipped to the cells, under the headers), or hides them. */
+        placeAnts() {
+            const p = this.copied, sh = this.sheet;
+            const clip = this.antsClip.style, a = this.ants.style;
+            if (!p || !sh || p.sheetId !== sh.id) {
+                if (clip.display !== 'none')
+                    clip.display = 'none';
+                return;
+            }
+            const rc = this.cellRectScreen(p.r1, p.c1, Math.min(p.r2, X.ROWS() - 1), Math.min(p.c2, X.MAX_COLS - 1));
+            clip.display = '';
+            clip.left = this.rowHeaderW + 'px';
+            clip.top = this.headerH + 'px';
+            a.left = Math.round(rc.x - this.rowHeaderW) + 'px';
+            a.top = Math.round(rc.y - this.headerH) + 'px';
+            a.width = Math.max(0, Math.round(rc.w) - 1) + 'px';
+            a.height = Math.max(0, Math.round(rc.h) - 1) + 'px';
+        }
         drawSelection(_g) {
             const ctx = this.ctx, sh = this.sheet;
             const theme = this.app.theme;
@@ -1400,18 +1423,6 @@
                 ctx.strokeStyle = '#555';
                 ctx.lineWidth = 2;
                 ctx.setLineDash([2, 2]);
-                ctx.strokeRect(rc.x + 1, rc.y + 1, rc.w - 2, rc.h - 2);
-                ctx.restore();
-            }
-            // copy marching ants
-            if (this.copyRect && this.copyRect.sheetId === sh.id) {
-                const p = this.copyRect;
-                const rc = this.cellRectScreen(p.r1, p.c1, p.r2, p.c2);
-                ctx.save();
-                ctx.lineWidth = 2;
-                ctx.setLineDash([4, 4]);
-                ctx.lineDashOffset = -this.antsOffset;
-                ctx.strokeStyle = theme.selBorder;
                 ctx.strokeRect(rc.x + 1, rc.y + 1, rc.w - 2, rc.h - 2);
                 ctx.restore();
             }

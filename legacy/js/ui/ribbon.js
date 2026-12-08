@@ -969,7 +969,8 @@
             const groups = Array.from(panel.children).filter(function (g) { return g.classList.contains('rgroup'); });
             groups.forEach(function (g) { g.classList.remove('collapsed'); });
             const avail = body.clientWidth;
-            for (let i = groups.length - 1; i > 0 && panel.scrollWidth > avail; i--)
+            // from the right, the first group too when space is that short (Excel folds every group before scrolling)
+            for (let i = groups.length - 1; i >= 0 && panel.scrollWidth > avail; i--)
                 groups[i].classList.add('collapsed');
         },
         item: function (app, it) {

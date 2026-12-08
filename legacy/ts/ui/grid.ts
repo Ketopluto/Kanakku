@@ -287,11 +287,15 @@
     colHeaderH: number;
     showHeaders: boolean;
     showFormulas: boolean;
-    copyRect: (Rect & { sheetId: number }) | null;
+    /** The copied range, shown with marching ants (a DOM element over the grid: no canvas repaints). */
+    private copied: (Rect & { sheetId: number }) | null = null;
+    get copyRect(): (Rect & { sheetId: number }) | null { return this.copied; }
+    set copyRect(v: (Rect & { sheetId: number }) | null) { this.copied = v; this.requestRender(); }
+    antsClip!: HTMLDivElement;
+    ants!: HTMLDivElement;
     refHighlights: Array<Rect & { sheetId: number; color: string; dashed?: boolean }>;
     dirty: boolean;
     axisVer: number;
-    antsOffset: number;
     ro: ResizeObserver | null;
     cssW = 1;
     cssH = 1;
@@ -346,24 +350,27 @@
       host.appendChild(this.canvas);
       host.appendChild(this.scroller);
       host.appendChild(this.overlay);
+      this.antsClip = document.createElement('div');
+      this.antsClip.className = 'copy-ants-clip';
+      this.ants = document.createElement('div');
+      this.ants.className = 'copy-ants';
+      this.antsClip.appendChild(this.ants);
+      this.overlay.appendChild(this.antsClip);
       this.ctx = this.canvas.getContext('2d')!;
       this.sel = { ranges: [{ r1: 0, c1: 0, r2: 0, c2: 0 }], active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 } };
       this.textCache = new Map();
       this.colHeaderH = 24;
       this.showHeaders = true;
       this.showFormulas = false;
-      this.copyRect = null;
       this.refHighlights = [];
       this.dirty = true;
       this.axisVer = -1;
-      this.antsOffset = 0;
       this.hotInit();
       this.bindEvents();
       const self = this;
       this.ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(function () { self.resize(); }) : null;
       if (this.ro) this.ro.observe(host); else window.addEventListener('resize', function () { self.resize(); });
       this.resize();
-      setInterval(function () { if (self.copyRect) { self.antsOffset = (self.antsOffset + 1) % 8; self.requestRender(); } }, 120);
     }
 
     /** The caches' initial state (also run when a test swaps a newer Grid in under a live grid). */
@@ -696,6 +703,7 @@
         this.drawSelection(g);
         ctx.restore();
       }
+      this.placeAnts();
       // freeze lines
       if (sh.freezeCols || sh.freezeRows) {
         ctx.strokeStyle = theme.freezeLine; ctx.lineWidth = 1.5;
@@ -1077,6 +1085,18 @@
       ctx.setLineDash([]);
     }
 
+    /** Puts the marching ants around the copied range (clipped to the cells, under the headers), or hides them. */
+    placeAnts(): void {
+      const p = this.copied, sh = this.sheet;
+      const clip = this.antsClip.style, a = this.ants.style;
+      if (!p || !sh || p.sheetId !== sh.id) { if (clip.display !== 'none') clip.display = 'none'; return; }
+      const rc = this.cellRectScreen(p.r1, p.c1, Math.min(p.r2, X.ROWS() - 1), Math.min(p.c2, X.MAX_COLS - 1));
+      clip.display = '';
+      clip.left = this.rowHeaderW + 'px'; clip.top = this.headerH + 'px';
+      a.left = Math.round(rc.x - this.rowHeaderW) + 'px'; a.top = Math.round(rc.y - this.headerH) + 'px';
+      a.width = Math.max(0, Math.round(rc.w) - 1) + 'px'; a.height = Math.max(0, Math.round(rc.h) - 1) + 'px';
+    }
+
     drawSelection(_g: Region): void {
       const ctx = this.ctx, sh = this.sheet;
       const theme = this.app.theme;
@@ -1127,15 +1147,6 @@
         const rc = this.cellRectScreen(p.r1, p.c1, p.r2, p.c2);
         ctx.save(); ctx.strokeStyle = '#555'; ctx.lineWidth = 2; ctx.setLineDash([2, 2]);
         ctx.strokeRect(rc.x + 1, rc.y + 1, rc.w - 2, rc.h - 2); ctx.restore();
-      }
-      // copy marching ants
-      if (this.copyRect && this.copyRect.sheetId === sh.id) {
-        const p = this.copyRect;
-        const rc = this.cellRectScreen(p.r1, p.c1, p.r2, p.c2);
-        ctx.save(); ctx.lineWidth = 2; ctx.setLineDash([4, 4]); ctx.lineDashOffset = -this.antsOffset;
-        ctx.strokeStyle = theme.selBorder;
-        ctx.strokeRect(rc.x + 1, rc.y + 1, rc.w - 2, rc.h - 2);
-        ctx.restore();
       }
       // formula reference highlights while editing
       for (let i = 0; i < this.refHighlights.length; i++) {

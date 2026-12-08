@@ -18,17 +18,26 @@
   function place(app: Any, sh: Any, before: Any, copy: boolean): void {
     const wb = app.wb;
     let target = sh;
+    const move = function (): void {
+      if (before === target) return;
+      let to = before ? wb.sheets.indexOf(before) : wb.sheets.length;
+      if (wb.sheets.indexOf(target) < to) to--;
+      to = Math.max(0, Math.min(wb.sheets.length - 1, to));
+      if (wb.sheets.indexOf(target) !== to) wb.moveSheet(target, to);
+    };
     if (copy) {
+      // copied and moved in one step: one undo takes both back, as in Excel
       app.activateSheet(wb.sheets.indexOf(sh));
-      app.cmd('duplicateSheet');                         // the copy goes right after the source and is shown
-      if (app.sheet === sh) return;
-      target = app.sheet;
-    }
-    if (before === target) return;
-    let to = before ? wb.sheets.indexOf(before) : wb.sheets.length;
-    if (wb.sheets.indexOf(target) < to) to--;
-    to = Math.max(0, Math.min(wb.sheets.length - 1, to));
-    if (wb.sheets.indexOf(target) !== to) app.run(function () { wb.tx('Move sheet', function () { wb.moveSheet(target, to); }); });
+      app.run(function () {
+        wb.tx('Copy sheet', function () {
+          app.cmd('duplicateSheet');                     // the copy goes right after the source and is shown
+          if (app.sheet === sh) return;
+          target = app.sheet;
+          move();
+        });
+      });
+      if (target === sh) return;
+    } else app.run(function () { wb.tx('Move sheet', move); });
     app.activateSheet(wb.sheets.indexOf(target));
   }
 
