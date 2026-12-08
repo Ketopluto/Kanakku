@@ -483,22 +483,11 @@
         t.className = 'sheet-tab' + (sh === self.sheet ? ' active' : '') + (OX.SheetGroup && sh !== self.sheet && OX.SheetGroup.has(self, sh) ? ' grouped' : '');
         t.textContent = sh.name;
         t.title = sh.name;
-        t.draggable = true;
         if (sh.tabColor) t.style.setProperty('--tab-color', sh.tabColor);
         t.addEventListener('mousedown', function (e) { if (e.button === 0 && !(OX.SheetGroup && OX.SheetGroup.click(self, sh, e))) self.activateSheet(i); }); // js/ui/sheetgroup.js
         t.addEventListener('dblclick', function () { self.renameSheetInline(t, sh); });
         t.addEventListener('contextmenu', function (e) { e.preventDefault(); self.activateSheet(i); self.openTabMenu(sh, e.clientX, e.clientY); });
-        t.addEventListener('dragstart', function (e) { e.dataTransfer.setData('text/x-sheet', String(i)); e.dataTransfer.effectAllowed = 'move'; });
-        t.addEventListener('dragover', function (e) { if (e.dataTransfer.types.indexOf('text/x-sheet') >= 0) { e.preventDefault(); t.classList.add('drop'); } });
-        t.addEventListener('dragleave', function () { t.classList.remove('drop'); });
-        t.addEventListener('drop', function (e) {
-          e.preventDefault(); t.classList.remove('drop');
-          const from = parseInt(e.dataTransfer.getData('text/x-sheet'), 10);
-          if (isNaN(from) || from === i) return;
-          const moving = self.wb.sheets[from];
-          self.run(function () { self.wb.tx('Move sheet', function () { self.wb.moveSheet(moving, i); }); });
-          self.activateSheet(self.wb.sheets.indexOf(moving));
-        });
+        OX.SheetTabs.bindDrag(self, t, sh); // drag along the strip to move, Ctrl/Option to copy (js/ui/sheettabs.js)
         host.appendChild(t);
       });
       const add = $('#add-sheet');
@@ -532,7 +521,8 @@
       OX.Menu.open([
         { label: 'Insert Sheet', action: function () { self.cmd('insertSheet'); } },
         { label: 'Delete', action: function () { self.cmd('deleteSheet'); }, disabled: this.wb.sheets.length < 2 },
-        { label: 'Rename', action: function () { const tabs = document.querySelectorAll('.sheet-tab'); self.renameSheetInline(tabs[self.wb.sheets.indexOf(sh)], sh); } },
+        { label: 'Rename', action: function () { const t = Array.from(document.querySelectorAll('#sheet-tabs .sheet-tab')).find(function (x) { return x._sheet === sh; }); if (t) self.renameSheetInline(t, sh); } },
+        { label: 'Move or Copy…', action: function () { OX.SheetTabs.moveOrCopy(self, sh); } },
         { label: 'Duplicate', action: function () { self.cmd('duplicateSheet'); } },
         { label: 'Move Left', action: function () { const i = self.wb.sheets.indexOf(sh); if (i > 0) { self.wb.tx('Move sheet', function () { self.wb.moveSheet(sh, i - 1); }); } }, disabled: this.wb.sheets.indexOf(sh) === 0 },
         { label: 'Move Right', action: function () { const i = self.wb.sheets.indexOf(sh); if (i < self.wb.sheets.length - 1) { self.wb.tx('Move sheet', function () { self.wb.moveSheet(sh, i + 1); }); } }, disabled: this.wb.sheets.indexOf(sh) === this.wb.sheets.length - 1 },

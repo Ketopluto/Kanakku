@@ -844,3 +844,6 @@ hr.sep { border: 0; border-top: var(--border-w) solid var(--border); margin: var
 .menu-item:not(.disabled):active { background: var(--active); }
 /* the collapsed ribbon shown over the sheet after a click on a tab (Ribbon.peek) */
 body.ribbon-collapsed.ribbon-peek #ribbon { display: block; position: fixed; top: var(--ribbon-peek-top, 60px); left: 0; right: 0; z-index: 700; box-shadow: 0 6px 16px rgba(0,0,0,.16); }
+/* dragging a sheet tab (js/ui/sheettabs.js): the tab dims, a caret marks where it will go */
+.sheet-tab.dragging { opacity: .55; }
+.sheet-drop-caret { position: fixed; z-index: 800; width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 7px solid var(--text); pointer-events: none; transform: translateX(-5px); }
