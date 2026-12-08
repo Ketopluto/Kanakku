@@ -6,9 +6,8 @@
 //! The page sends a snapshot of the workbook when it can't express an edit as steps (`shadow_load`), steps
 //! otherwise (`shadow_apply`, the vocabulary of `model::book::steps`), and the cells to read back.
 //!
-//! Calculation authority (ADR-0011 step 5, first feature): with `KANAKKU_RUST_CALC=1`, also test profile
-//! only, the page stops calculating in v0 and shows the values this workbook calculates: `shadow_apply`
-//! returns what changed since its last answer (`model::book::mirror`).
+//! Calculation authority (ADR-0011 step 5) is in `calc.rs`: on by default on the user's profile (see
+//! [`calc_authority`]); comparing stays test-profile only.
 
 // Tauri command signatures take their arguments by value.
 #![allow(clippy::needless_pass_by_value)]
@@ -28,9 +27,37 @@ fn env_on(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|v| v == "1")
 }
 
-/// Whether the Rust workbook calculates for the page: a test-profile run with `KANAKKU_RUST_CALC=1`.
+/// Whether the Rust workbook calculates for the page. On the user's own profile it does, unless
+/// `KANAKKU_RUST_CALC=0` (v0 calculates, as before). A test-profile run chooses: only with `KANAKKU_RUST_CALC=1`,
+/// so checks can run either engine.
 pub(crate) fn calc_authority() -> bool {
-    crate::test_profile().is_some() && env_on("KANAKKU_RUST_CALC")
+    authority_for(crate::test_profile().is_some(), std::env::var_os("KANAKKU_RUST_CALC").as_deref())
+}
+
+/// [`calc_authority`] for a run on a test profile or not, with `KANAKKU_RUST_CALC` set to `var`.
+fn authority_for(test_profile: bool, var: Option<&std::ffi::OsStr>) -> bool {
+    if test_profile {
+        var.is_some_and(|v| v == "1")
+    } else {
+        var.is_none_or(|v| v != "0")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::authority_for;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn rust_calculates_on_the_users_profile_unless_turned_off() {
+        assert!(authority_for(false, None));
+        assert!(authority_for(false, Some(OsStr::new("1"))));
+        assert!(!authority_for(false, Some(OsStr::new("0"))));
+        // a test profile chooses
+        assert!(!authority_for(true, None));
+        assert!(authority_for(true, Some(OsStr::new("1"))));
+        assert!(!authority_for(true, Some(OsStr::new("0"))));
+    }
 }
 
 /// Whether shadow mode is on: a test-profile run with `KANAKKU_SHADOW=1` (or calculation authority).

@@ -11,8 +11,8 @@
 //! same channel `invoke` uses), so an edit's values are in place before anything reads them. Nothing leaves
 //! the machine: the backend is this process, and nothing here touches the disk.
 //!
-//! Test profile only, with `KANAKKU_RUST_CALC=1`, until the switch on the user's own profile is agreed: on the
-//! user's profile every command here refuses and the page calculates as before.
+//! On by default (agreed with the user on 2026-12-08); `KANAKKU_RUST_CALC=0` turns it off, and then every
+//! command here refuses and v0 calculates as before. A test profile runs it only with `KANAKKU_RUST_CALC=1`.
 
 // Tauri command signatures take their arguments by value.
 #![allow(clippy::needless_pass_by_value)]
