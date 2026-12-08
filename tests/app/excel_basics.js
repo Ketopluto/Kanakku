@@ -183,6 +183,19 @@ await probe('menus', async () => {
     ok(!document.querySelector('.menu'), 'clicking the dropdown again closes it');
     closeMenus();
   } else ok(false, 'a ribbon dropdown button is visible on the active tab');
+  // the same for the Font Size box's arrow (a different kind of control: Ribbon.select)
+  const sz = OX.Ribbon.selects && OX.Ribbon.selects.size;
+  const arrow = sz && sz.parentElement.querySelector('.rselect-drop');
+  if (arrow) {
+    const press = () => { arrow.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); arrow.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); };
+    press(); await sleep(20);
+    ok(!!document.querySelector('.menu'), 'the Font Size arrow opens its list');
+    press(); await sleep(20);
+    ok(!document.querySelector('.menu'), 'clicking the Font Size arrow again closes the list');
+    press(); await sleep(20);
+    ok(!!document.querySelector('.menu'), 'and a third click opens it again');
+    closeMenus();
+  } else ok(false, 'the Font Size box is on the Home tab', Object.keys(OX.Ribbon.selects || {}).join(','));
 });
 
 // ---------------- ribbon ----------------
@@ -384,6 +397,26 @@ await probe('dialogs', async () => {
     inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(30);
     ok(!document.querySelector('.dialog') && Math.abs(app.sheet.colWidth(0) - Math.round(20 * 7 + 5)) <= 2, 'Enter in Column Width applies it', app.sheet.colWidth(0));
   }
+  // Tab order follows the layout: no dialog puts a field ahead of it with a positive tabindex
+  const pos = [];
+  for (const cmd of ['formatCells', 'find', 'replace', 'goto', 'customSort']) {
+    app.cmd(cmd); await sleep(60);
+    const dd = document.querySelector('.dialog');
+    if (dd) { dd.querySelectorAll('[tabindex]').forEach(x => { if (+x.getAttribute('tabindex') > 0) pos.push(cmd); }); dd.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(30); }
+  }
+  ok(pos.length === 0, 'dialogs keep the Tab order of their layout (no positive tabindex)', pos.join(','));
+  // the filter dropdown: the search box has the keyboard, Escape closes it
+  app.setWorkbook(OX.Workbook.create(1)); await sleep(50);
+  ['Name', 'a', 'b', 'c'].forEach((v, i) => put(i, 0, v));
+  app.grid.selectRect({ r1: 0, c1: 0, r2: 3, c2: 0 }); app.cmd('filter'); await raf();
+  if (app.sheet.autoFilter) {
+    app.openFilterMenu(0, 200, 200); await sleep(60);
+    const fm = document.querySelector('.menu');
+    ok(fm && fm.contains(document.activeElement) && document.activeElement.tagName === 'INPUT', 'the filter dropdown opens with the keyboard in its search box', document.activeElement && document.activeElement.tagName);
+    if (fm) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await sleep(30);
+    ok(!document.querySelector('.menu'), 'Escape closes the filter dropdown');
+  } else ok(false, 'Filter turns on for a small list');
 });
 
 // ---------------- effects (CSS rules present) ----------------
