@@ -291,6 +291,14 @@ fn apply_table(b: &mut Book, s: usize, st: &Json) {
             b.after_typing(s, num(&st["r"]), num(&st["c"]));
             return;
         }
+        "texpand" => {
+            b.auto_expand(s, num(&st["r"]), num(&st["c"]));
+            return;
+        }
+        "tcalc" => {
+            b.apply_calculated_column(s, num(&st["r"]), num(&st["c"]));
+            return;
+        }
         "tset" => {
             // typing one cell, then (its own steps) what Excel does after typing beside or in a table
             let (r, c) = (num(&st["r"]), num(&st["c"]));

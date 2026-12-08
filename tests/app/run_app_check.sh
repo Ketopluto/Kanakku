@@ -15,7 +15,7 @@ PRELUDE="const EXPECTED = $(python3 -c 'import json, sys; print(json.dumps(sys.a
 $(cat "$(dirname "$0")/prelude.js")"
 JS="$PRELUDE
 try { $(cat "$CHECK")
-} catch (e) { log('FAIL: ' + (e && e.stack || e)); }"
+} catch (e) { log('FAIL: ' + (e && e.message ? e.message + ' ' + (e.stack || '') : e)); }"
 KANAKKU_TEST_PROFILE="$PROFILE" KANAKKU_BENCH=1 KANAKKU_DIAG=1 KANAKKU_DIAG_JS="$JS" "$APP" "$FILE" > "$LOG" 2>&1 &
 PID=$!
 for ((i = 0; i < TIMEOUT; i++)); do sleep 1; grep -qE "\] (DONE|FAIL)|uncaught|unhandled" "$LOG" && break; done

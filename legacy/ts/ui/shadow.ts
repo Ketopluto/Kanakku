@@ -8,8 +8,10 @@
  * Edits go over as steps (the vocabulary of crates/model/src/book/steps.rs, which the differential harness
  * also uses): the top-level call of each operation is translated (OX.Ops and the workbook's sheet and name
  * methods); cells written outside any translated call (typing, the editor, plugins) go as the cells they now
- * hold. What can't be translated (undo and redo, AutoFilter and tables, dialogs setting properties) sends a
- * snapshot of the whole workbook instead, as does a mismatch, so that one divergence is reported once.
+ * hold. Excel tables and filters go as table steps (OX.Tables and the filter operations). What can't be
+ * translated (undo and redo, dialogs setting properties, a header or totals cell typed into, whose table
+ * changes in the same transaction) sends a snapshot of the whole workbook instead, as does a mismatch, so that
+ * one divergence is reported once.
  *
  * Results: window.__kanakkuShadow ({checked, mismatches, loads, skipped, log, idle()}), and each mismatch in
  * the app's log (bench_log).
@@ -48,6 +50,9 @@
   let pend: Pending | null = null;
   let queue: Promise<void> = Promise.resolve();
   let clipSeq = 0;
+  // while a transaction commits, edits its change event triggers (the table typing hook) wait for its cells
+  let holding = 0;
+  let held: Pending[] = [];
   const clipIds = new WeakMap<object, number>();
 
   function say(m: string): void {
@@ -99,18 +104,16 @@
           name: sh.name, cells: cells, merges: sh.merges.map(rectArr),
           hiddenRows: Array.from(sh.hiddenRows), hiddenCols: Array.from(sh.hiddenCols), filterHidden: Array.from(sh.filterHidden),
           rowStyles: pairs(sh.rowStyles), colStyles: pairs(sh.colStyles), colWidths: pairs(sh.colWidths), rowHeights: pairs(sh.rowHeights),
-          freeze: [sh.freezeRows || 0, sh.freezeCols || 0], condFormats: sh.condFormats, validations: sh.validations
+          freeze: [sh.freezeRows || 0, sh.freezeCols || 0], condFormats: sh.condFormats, validations: sh.validations,
+          tables: sh.tables || [], autoFilter: sh.autoFilter || null
         };
       }),
       names: names
     };
   }
-  /** Workbooks the Rust one can't hold yet: data tables, Excel tables (structured references). */
+  /** Workbooks the Rust one can't hold: data tables (they calculate in Rust already, apart from this). */
   function unsupported(wb: Any): string {
-    for (const sh of wb.sheets) {
-      if (sh.kind === 'table') return 'a data table';
-      if (sh.tables && sh.tables.length) return 'an Excel table';
-    }
+    for (const sh of wb.sheets) if (sh.kind === 'table') return 'a data table';
     return '';
   }
 
@@ -155,14 +158,6 @@
   }
 
   const R = function (r: Any): number[] { return rectArr(r); };
-  /** Rows a filter hides, as steps from what they were. */
-  function filterSteps(wb: Any, sh: Any, before: Set<number>): Step[] {
-    const s = idx(wb, sh), out: Step[] = [];
-    before.forEach(function (r) { if (!sh.filterHidden.has(r)) out.push({ op: 'filter', s: s, r: r, on: false }); });
-    sh.filterHidden.forEach(function (r: number) { if (!before.has(r)) out.push({ op: 'filter', s: s, r: r, on: true }); });
-    return out;
-  }
-
   const opsPlans: Record<string, Plan> = {
     applyStyle: function (wb, a) { const s = idx(wb, a[1]); return function () { return [{ op: 'applystyle', s: s, rect: R(a[2]), patch: a[3] }]; }; },
     applyBorders: function (wb, a) { const s = idx(wb, a[1]); return function () { return [{ op: 'borders', s: s, rect: R(a[2]), preset: a[3], color: a[4] === undefined ? null : a[4], line: a[5] === undefined ? null : a[5] }]; }; },
@@ -191,11 +186,45 @@
     removeDuplicates: function (wb, a) { const s = idx(wb, a[1]); return function () { return [{ op: 'dedup', s: s, rect: R(a[2]), cols: a[3], header: !!a[4] }]; }; },
     textToColumns: function (wb, a) { const s = idx(wb, a[1]); return function () { return [{ op: 't2c', s: s, rect: R(a[2]), d: a[3] }]; }; }
   };
-  // filters: the Rust workbook has no AutoFilter yet (it comes with the tables port), but the rows they hide
-  // are what values depend on (SUBTOTAL, AGGREGATE)
-  for (const f of ['setAutoFilter', 'setColumnFilter', 'applyFilter']) {
-    opsPlans[f] = function (wb, a) { const sh = a[1], before = new Set<number>(sh.filterHidden); return function () { return filterSteps(wb, sh, before); }; };
-  }
+  // filters: the AutoFilter and reapplying filters (the rows they hide decide SUBTOTAL and AGGREGATE)
+  opsPlans.setAutoFilter = function (wb, a) { const s = idx(wb, a[1]); return function () { return [{ op: 'autofilter', s: s, rect: a[2] ? R(a[2]) : null }]; }; };
+  opsPlans.setColumnFilter = function (wb, a) {
+    const s = idx(wb, a[1]);
+    return function () { return [{ op: 'afvalues', s: s, off: a[2], values: a[3] === undefined ? null : a[3], cond: a[4] || null }]; };
+  };
+  opsPlans.applyFilter = function (wb, a) { const s = idx(wb, a[1]); return function () { return [{ op: 'applyfilter', s: s }]; }; };
+
+  // Excel tables (js/core/tables.js): (wb, sheet, table, ...) by the table's id
+  const T = function (op: string, more?: (a: Any[]) => Step): Plan {
+    return function (wb, a) {
+      const s = idx(wb, a[1]), id = a[2] && a[2].id;
+      return function () { return id === undefined ? null : [Object.assign({ op: op, s: s, id: id }, more ? more(a) : {})]; };
+    };
+  };
+  const tablePlans: Record<string, Plan> = {
+    create: function (wb, a) {
+      const s = idx(wb, a[1]), o = a[3] || {};
+      return function () { return [{ op: 'tcreate', s: s, rect: R(a[2]), headers: !!o.hasHeaders, name: o.name || null, style: o.style || null }]; };
+    },
+    autoExpand: function (wb, a) { const s = idx(wb, a[1]); return function () { return [{ op: 'texpand', s: s, r: a[2], c: a[3] }]; }; },
+    applyCalculatedColumn: function (wb, a) { const s = idx(wb, a[1]); return function () { return [{ op: 'tcalc', s: s, r: a[2], c: a[3] }]; }; },
+    rename: T('trename', function (a) { return { name: String(a[3]) }; }),
+    resize: T('tresize', function (a) { return { rect: R(a[3]) }; }),
+    remove: T('tremove'),
+    convertToRange: T('tconvert'),
+    setTotalsRow: T('ttotals', function (a) { return { on: !!a[3] }; }),
+    setHeaderRow: T('theader', function (a) { return { on: !!a[3] }; }),
+    setTotalsFn: T('ttotalfn', function (a) { return { i: a[3], fn: a[4] }; }),
+    setOption: T('toption', function (a) { return { key: a[3], value: a[4] }; }),
+    insertRows: T('tinsrows', function (a) { return { at: a[3], n: a[4] || 1 }; }),
+    deleteRows: T('tdelrows', function (a) { return { r1: a[3], r2: a[4] }; }),
+    insertCols: T('tinscols', function (a) { return { at: a[3], n: a[4] || 1 }; }),
+    deleteCols: T('tdelcols', function (a) { return { c1: a[3], c2: a[4] }; }),
+    removeDuplicates: T('tdedup', function (a) { return { offs: a[3] }; }),
+    sort: T('tsort', function (a) { return { keys: a[3] }; }),
+    setFilter: T('tfilter', function (a) { return { off: a[3], filter: a[4] || null }; }),
+    clearFilters: T('tclear')
+  };
 
   const wbPlans: Record<string, Plan> = {
     defineName: function (_wb, a) { return function () { return [{ op: 'name', n: a[0], f: String(a[1]), scope: a[2] || null }]; }; },
@@ -228,6 +257,12 @@
   function flush(wb: Any): void {
     const p = pend;
     pend = null;
+    if (holding > 0) { if (p && p.wb === wb) held.push(p); return; }
+    send(wb, p);
+    while (held.length) { const q = held.shift()!; send(q.wb, q); }
+  }
+
+  function send(wb: Any, p: Pending | null): void {
     if (!on || !p || p.wb !== wb) return;
     const why = unsupported(wb);
     if (why) { if (synced === wb || stats.skipped === 0) say('not compared: the workbook has ' + why); synced = null; stats.skipped++; return; }
@@ -266,6 +301,7 @@
 
   function install(): void {
     for (const name of Object.keys(opsPlans)) wrap(X.Ops, name, opsPlans[name]!, false);
+    if (X.Tables) for (const name of Object.keys(tablePlans)) wrap(X.Tables, name, tablePlans[name]!, false);
     for (const name of Object.keys(wbPlans)) wrap(X.Workbook.prototype, name, wbPlans[name]!, true);
     // copying keeps the clipboard as it is now, for a paste later
     const copy = X.Ops.copy;
@@ -285,8 +321,16 @@
     const proto = X.Workbook.prototype, commit = proto.commitTx;
     proto.commitTx = function (this: Any) {
       const tx = this._tx;
-      const r = commit.apply(this, arguments);
-      if (!on || !tx || this._tx) return r;
+      if (!on || !tx) return commit.apply(this, arguments);
+      // edits made while it commits (its change event) are kept apart and sent after its own
+      const mine = pend;
+      pend = null;
+      holding++;
+      let r: Any;
+      try { r = commit.apply(this, arguments); } finally { holding--; }
+      if (pend && pend !== mine) { held.push(pend); }
+      pend = mine;
+      if (this._tx) return r;
       const p = pending(this);
       if (depth > 0) { for (const tk of tx.cells.keys()) p.coveredCells.add(tk); p.coveredOps += tx.ops.length; return r; }
       const loose: Any[] = [];
@@ -299,6 +343,13 @@
         if (s < 0) { if (!p.unknown) p.unknown = 'a cell of a deleted sheet'; continue; }
         p.steps.push({ op: 'put', s: s, r: Math.floor(rec.key / 16384), c: rec.key % 16384, cell: cellJson(rec.sheet.cells.get(rec.key)) });
       }
+      // then what its change event did (auto-expansion, calculated columns), compared together
+      held = held.filter(function (q) {
+        if (q.wb !== wb) return true;
+        for (const st of q.steps) p.steps.push(st);
+        if (q.unknown && !p.unknown) p.unknown = q.unknown;
+        return false;
+      });
       flush(this);
       return r;
     };

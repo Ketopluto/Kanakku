@@ -1,6 +1,7 @@
 // Shadow mode (ADR-0011 step 4; run with KANAKKU_SHADOW=1): the Rust workbook follows the edits made in the
-// app and matches its values after each. Works on a fresh workbook of the test profile (shadow mode skips
-// workbooks with data tables). Then makes v0 diverge on purpose, to show a difference is caught.
+// app and matches its values after each, Excel tables and filters included. Works on a fresh workbook of the
+// test profile (shadow mode skips workbooks with data tables). Then makes v0 diverge on purpose, to show a
+// difference is caught.
 await table(); // the test file's import is done: it won't add a data table to the workbook below
 for (let i = 0; i < 100 && !(window.__kanakkuShadow && window.__kanakkuShadow.on); i++) await sleep(50);
 const S = window.__kanakkuShadow;
@@ -60,6 +61,34 @@ put(wb.sheets[2], [['A1', '=Sheet1!B2']]);
 wb.tx('Delete', () => wb.removeSheet(wb.sheets[2]));
 wb.tx('Name', () => wb.deleteName('Rate'));
 await settle('sheets');
+// Excel tables and filters (sent as table steps; a header typed into goes as a snapshot)
+const T = OX.Tables, s3 = wb.sheets[0];
+put(s3, [['AA1', 'Item'], ['AB1', 'Qty'], ['AC1', 'Price'], ['AA2', 'pen'], ['AB2', '3'], ['AC2', '2'], ['AA3', 'ink'], ['AB3', '5'], ['AC3', '7'],
+  ['AA4', 'pad'], ['AB4', '1'], ['AC4', '4']]);
+let tb = T.create(wb, s3, R('AA1:AC4'), { hasHeaders: true });
+put(s3, [['AD2', '=[@Qty]*[@Price]']]);
+T.autoExpand(wb, s3, 1, 29);
+T.applyCalculatedColumn(wb, s3, 1, 29);
+put(s3, [['AF1', '=SUM(Table1[Column1])'], ['AF2', '=SUBTOTAL(109,Table1[Qty])'], ['AF3', '=COUNTA(Table1[#All])'], ['AF4', '=Table1[[#Headers],[Price]]']]);
+put(s3, [['AA5', 'cap']]);
+T.autoExpand(wb, s3, 4, 26);
+T.applyCalculatedColumn(wb, s3, 4, 26);
+tb = T.byId(s3, tb.id);
+T.setTotalsRow(wb, s3, tb, true);
+T.setTotalsFn(wb, s3, T.byId(s3, tb.id), 1, 'average');
+T.setFilter(wb, s3, T.byId(s3, tb.id), 1, { cond: { op: 'gt', v: '2' } });
+T.sort(wb, s3, T.byId(s3, tb.id), [{ col: 28, asc: false }]);
+T.insertRows(wb, s3, T.byId(s3, tb.id), 2, 1);
+T.rename(wb, s3, T.byId(s3, tb.id), 'Sales');
+put(s3, [['AF5', '=SUM(Sales[Price])']]);
+T.setOption(wb, s3, T.byId(s3, tb.id), 'showBandedColumns', true);
+T.clearFilters(wb, s3, T.byId(s3, tb.id));
+T.resize(wb, s3, T.byId(s3, tb.id), R('AA1:AE8'));
+put(s3, [['AB1', 'Units']]);
+Ops.setAutoFilter(wb, s3, R('P1:Q3'));
+Ops.setColumnFilter(wb, s3, 1, null, { op: 'lt', v: '3' });
+T.convertToRange(wb, s3, T.byId(s3, tb.id));
+await settle('tables and filters');
 // undo and redo (sent as snapshots)
 for (let i = 0; i < 5; i++) app.undo();
 for (let i = 0; i < 3; i++) app.redo();
@@ -70,14 +99,14 @@ if (ok) throw new Error('mismatches: ' + S.log.filter(m => /MISMATCH/.test(m)).j
 log('edits sent as steps: ' + S.mirrored + '; snapshots: ' + S.loads + ' ' + JSON.stringify(S.resyncs));
 log('incrementally recalculated in Rust: ' + S.incremental + ' of ' + S.checked);
 // a divergence is caught: change a v0 cell behind the shadow's back, then edit something it reads
-const k = 0 * 16384 + 30;
+const k = 0 * 16384 + 60; // BI1, away from the table (undo and redo brought it back)
 s1.cells.set(k, { v: 1000 });
-put(s1, [['AF1', '=AE1+1']]);
+put(s1, [['BJ1', '=BI1+1']]);
 await S.idle();
 if (S.mismatches !== 1) throw new Error('a divergence was not caught: ' + S.mismatches);
 log('a divergence is caught: ' + S.log.filter(m => /MISMATCH/.test(m))[0].slice(0, 300));
 // and reported once: the next edit sends a snapshot and they agree again
-put(s1, [['AF2', '=AF1*2']]);
+put(s1, [['BJ2', '=BJ1*2']]);
 await S.idle();
 if (S.mismatches !== 1) throw new Error('mismatches after the snapshot: ' + S.mismatches);
 log('DONE');
