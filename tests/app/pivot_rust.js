@@ -11,6 +11,7 @@ app.setWorkbook(OX.Workbook.create(1));
 const wb = app.wb, sh = app.sheet, UI = OX.PivotUI, P = OX.Pivot;
 const fail = (m) => { throw new Error(m); };
 const ok = (what) => log('ok   ' + what);
+const selectCell = (r, c) => { app.sel.ranges = [{ r1: r, c1: c, r2: r, c2: c }]; app.sel.active = { r: r, c: c }; app.onSelectionChange(); };
 const rust = (name) => (S.calls[name] || { rust: 0 }).rust;
 const ran = (name, before, what) => {
   if (S.failed) fail(what + ': a Rust request failed: ' + S.log.join(' | '));
@@ -108,7 +109,7 @@ app.activateSheet(wb.sheets.indexOf(sh));
 
 // ----- value and field settings (their lists of items) -----
 const i0 = rust('pivot.items');
-app.grid.select(out.r1 + res.dataTop, out.c1 + res.labelCols);
+selectCell(out.r1 + res.dataTop, out.c1 + res.labelCols);
 UI.valueSettings(app, 0, { sheet: sh, pivot: UI.pivotsOf(sh)[0] });
 await sleep(100);
 let dlg = document.querySelector('.dialog');
@@ -117,7 +118,8 @@ const showSel = [...dlg.querySelectorAll('select')].find(s => [...s.options].som
 showSel.value = 'pctOf'; showSel.dispatchEvent(new Event('change'));
 const baseI = dlg.querySelector('select[aria-label="Base item"]');
 ran('pivot.items', i0, 'Value Field Settings');
-const items = RD.withJs(() => P.fieldItems(v.j.data, UI.pivotsOf(sh)[0].config, 'Region'));
+const baseField = dlg.querySelector('select[aria-label="Base field"]').value;
+const items = RD.withJs(() => P.fieldItems(v.j.data, UI.pivotsOf(sh)[0].config, baseField));
 const opts = [...baseI.options].map(o => o.value).slice(2);
 same('base items', stable(opts), stable(items.map(x => x.key)));
 baseI.value = items[0].key;
@@ -157,7 +159,7 @@ ok('recommendations: ' + sug.map(s => s.title).join('; '));
 // ----- Flash Fill through the app -----
 wb.tx('Typing', () => { wb.setInput(sh, 0, 6, 'Short'); wb.setInput(sh, 1, 6, 'lee, a'); });
 const f0 = rust('flashfill.plan');
-app.grid.select(1, 6);
+selectCell(1, 6);
 OX.DataToolsUI.flashFill(app);
 await sleep(100);
 ran('flashfill.plan', f0, 'Flash Fill');
