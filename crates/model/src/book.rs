@@ -33,7 +33,7 @@ mod sheets;
 pub mod steps;
 mod tables;
 mod tstyle;
-pub use incr::{FullReason, Recalc};
+pub use incr::{FullReason, Recalc, Touched};
 pub use ops::{parse_tsv, ColorBy, FindOptions, Hit, LookIn, SortKey};
 pub use rules::{CondEval, CondResult, RangeRule};
 pub use sheets::Borders;

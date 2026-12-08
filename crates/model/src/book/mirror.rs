@@ -79,48 +79,82 @@ impl Mirror {
     /// spill: null | [[key, anchor]...]}...], circular: null | [...]}` (keys are v0's `r * 16384 + c`).
     pub fn changes(&mut self, b: &Book) -> Json {
         let names: Vec<String> = b.sheets.iter().map(|s| s.name.clone()).collect();
+        let (touched, edited) = b.take_touched();
         let full = names != self.names;
         if full {
             self.names = names;
             self.sheets = (0..b.sheets.len()).map(|_| Seen::default()).collect();
         }
+        // which cells to look at: those the recalculations touched, or every formula after a full pass
+        let mut look: Vec<Vec<(u64, bool)>> = vec![Vec::new(); b.sheets.len()];
+        match touched.filter(|_| !full) {
+            Some(list) => {
+                for (s, k) in list {
+                    if let Some(l) = look.get_mut(s) {
+                        l.push((k, false));
+                    }
+                }
+            }
+            None => {
+                for (s, sh) in b.sheets.iter().enumerate() {
+                    look[s] = sh.cells.iter().filter(|(_, (_, c))| c.is_formula()).map(|(k, _)| (*k, false)).collect();
+                    // formulas no longer there are forgotten
+                    self.sheets[s].vals.retain(|k, _| sh.cells.get(k).is_some_and(|(_, c)| c.is_formula()));
+                }
+            }
+        }
+        for (s, k) in edited {
+            if let Some(l) = look.get_mut(s) {
+                l.push((k, true));
+            }
+        }
         let mut out = Vec::new();
         for (i, sh) in b.sheets.iter().enumerate() {
             let seen = &mut self.sheets[i];
             let computed = sh.computed.borrow();
-            let mut now: FxHashMap<u64, (Value, Option<Arc<Matrix>>)> = FxHashMap::default();
             let (mut vals, mut arrs, mut noarr) = (Vec::new(), Vec::new(), Vec::new());
-            for (k, (_, cell)) in &sh.cells {
-                if !cell.is_formula() {
+            let mut arrays = full;
+            look[i].sort_unstable();
+            look[i].dedup_by(|a, b| {
+                let dup = a.0 == b.0;
+                if dup {
+                    b.1 |= a.1;
+                }
+                dup
+            });
+            for &(k, edited) in &look[i] {
+                if !sh.cells.get(&k).is_some_and(|(_, c)| c.is_formula()) {
+                    arrays |= seen.vals.remove(&k).is_some_and(|p| p.1.is_some());
                     continue;
                 }
-                let (val, arr) = computed.get(k).map_or((Value::Blank, None), |x| (x.val.clone(), x.arr.clone()));
-                match seen.vals.get(k) {
-                    Some((pv, pa)) if same(pv, &val) && same_arr(pa.as_ref(), arr.as_ref()) => {}
-                    prev => {
-                        if prev.is_none_or(|p| !same(&p.0, &val)) {
-                            vals.push(json!([k, value_json(&val)]));
-                        }
-                        if !same_arr(prev.and_then(|p| p.1.as_ref()), arr.as_ref()) {
-                            match &arr {
-                                Some(m) => arrs.push(json!([k, m.rows, m.cols, m.cells.iter().map(value_json).collect::<Vec<_>>()])),
-                                None => noarr.push(json!(k)),
-                            }
-                        }
+                let (val, arr) = computed.get(&k).map_or((Value::Blank, None), |x| (x.val.clone(), x.arr.clone()));
+                let prev = seen.vals.get(&k);
+                // a cell an edit wrote is a new cell on the page: it is told its value whatever it was
+                if edited || prev.is_none_or(|p| !same(&p.0, &val)) {
+                    vals.push(json!([k, value_json(&val)]));
+                }
+                let had = prev.and_then(|p| p.1.as_ref());
+                if (edited && (had.is_some() || arr.is_some())) || !same_arr(had, arr.as_ref()) {
+                    arrays = true;
+                    match &arr {
+                        Some(m) => arrs.push(json!([k, m.rows, m.cols, m.cells.iter().map(value_json).collect::<Vec<_>>()])),
+                        None => noarr.push(json!(k)),
                     }
                 }
-                now.insert(*k, (val, arr));
+                arrays |= arr.is_some() || had.is_some();
+                seen.vals.insert(k, (val, arr));
             }
-            let spill: FxHashMap<u64, u64> = sh.spill.borrow().iter().map(|(k, (a, _))| (*k, *a)).collect();
-            let spill_out = if spill == seen.spill && !full {
-                Json::Null
-            } else {
-                let mut v: Vec<(u64, u64)> = spill.iter().map(|(k, a)| (*k, *a)).collect();
-                v.sort_unstable();
-                json!(v)
-            };
-            seen.vals = now;
-            seen.spill = spill;
+            // the spill map changes only with an array (or a full pass)
+            let mut spill_out = Json::Null;
+            if arrays {
+                let spill: FxHashMap<u64, u64> = sh.spill.borrow().iter().map(|(k, (a, _))| (*k, *a)).collect();
+                if spill != seen.spill || full {
+                    let mut v: Vec<(u64, u64)> = spill.iter().map(|(k, a)| (*k, *a)).collect();
+                    v.sort_unstable();
+                    spill_out = json!(v);
+                }
+                seen.spill = spill;
+            }
             if !vals.is_empty() || !arrs.is_empty() || !noarr.is_empty() || !spill_out.is_null() {
                 out.push(json!({ "s": i, "vals": vals, "arrs": arrs, "noarr": noarr, "spill": spill_out }));
             }
@@ -164,8 +198,22 @@ mod tests {
         let s = &next["sheets"][0];
         let mut vals: Vec<String> = s["vals"].as_array().expect("vals").iter().map(Json::to_string).collect();
         vals.sort();
-        assert_eq!(vals, ["[1,15.0]"], "C1 was 1 and is 1");
+        assert_eq!(vals, ["[1,15.0]", "[2,1.0]"], "C1 is a new cell (it was edited), though it was 1 before");
         assert_eq!(s["noarr"], json!([2]));
         assert_eq!(s["spill"], json!([]));
+        // an incremental recalculation: only what it changed, and only the edited cell's dependants
+        b.set_input(0, 1, 0, "7").expect("set");
+        b.set_input(0, 1, 1, "=A2>0").expect("set");
+        b.set_input(0, 1, 2, "=A1+0*A2").expect("set");
+        b.recalc();
+        m.changes(&b);
+        b.set_input(0, 1, 0, "8").expect("set");
+        b.recalc();
+        assert_eq!(b.last_recalc(), crate::book::Recalc::Incremental);
+        let next = m.changes(&b);
+        assert_eq!(next["sheets"], json!([]), "B2 and C2 were recalculated, and are as they were");
+        b.set_input(0, 1, 0, "-1").expect("set");
+        b.recalc();
+        assert_eq!(m.changes(&b)["sheets"], json!([{ "s": 0, "vals": [[16385, false]], "arrs": [], "noarr": [], "spill": null }]));
     }
 }

@@ -111,6 +111,9 @@ pub(crate) struct Blocked {
     c2: u32,
 }
 
+/// Cells as (sheet, key): the formulas recalculations calculated (`None`: any), and the cells edits wrote.
+pub type Touched = (Option<Vec<(usize, u64)>>, Vec<(usize, u64)>);
+
 /// What incremental recalculation keeps between calculations.
 #[derive(Debug)]
 pub(crate) struct State {
@@ -123,6 +126,11 @@ pub(crate) struct State {
     pub(crate) formula_count: Flag<usize>,
     pub(crate) full_done: Flag<bool>,
     last: Flag<Recalc>,
+    /// The formulas recalculations may have changed since [`Book::take_touched`] last took them, or `None`
+    /// for every one (a full pass), and the cells edits wrote. Kept only once something takes them.
+    touched: RefCell<Option<Vec<(usize, u64)>>>,
+    edited: RefCell<Vec<(usize, u64)>>,
+    tracking: Flag<bool>,
 }
 
 impl Default for State {
@@ -134,6 +142,9 @@ impl Default for State {
             formula_count: Flag::new(0),
             full_done: Flag::new(false),
             last: Flag::new(Recalc::Full(FullReason::First)),
+            touched: RefCell::new(None),
+            edited: RefCell::new(Vec::new()),
+            tracking: Flag::new(false),
         }
     }
 }
@@ -192,6 +203,9 @@ impl Book {
     pub fn recalc(&self) {
         let p = std::mem::take(&mut *self.pending.borrow_mut());
         let st = &self.incr;
+        if st.tracking.get() {
+            st.edited.borrow_mut().extend(p.cells.keys().copied());
+        }
         #[allow(clippy::cast_precision_loss)]
         let huge = p.cells.len() as f64 > 20_000.0 + 0.25 * st.formula_count.get() as f64;
         let why = if !st.full_done.get() {
@@ -204,8 +218,13 @@ impl Book {
             Some(FullReason::WasCircular)
         } else {
             match self.incremental(&p.cells) {
-                Ok(()) => {
+                Ok(dirty) => {
                     st.last.set(Recalc::Incremental);
+                    if st.tracking.get() {
+                        if let Some(t) = st.touched.borrow_mut().as_mut() {
+                            t.extend(dirty);
+                        }
+                    }
                     return;
                 }
                 Err(why) => why,
@@ -223,7 +242,16 @@ impl Book {
         self.full(FullReason::Asked);
     }
 
+    /// What the recalculations since the last call may have changed: the formulas they calculated (`None`: any
+    /// formula, after a full pass or on the first call), and the cells edits wrote.
+    pub fn take_touched(&self) -> Touched {
+        self.incr.tracking.set(true);
+        let dirty = self.incr.touched.borrow_mut().replace(Vec::new());
+        (dirty, std::mem::take(&mut *self.incr.edited.borrow_mut()))
+    }
+
     fn full(&self, why: FullReason) {
+        *self.incr.touched.borrow_mut() = None;
         self.full_recalc();
         self.incr.full_done.set(true);
         self.incr.last.set(Recalc::Full(why));
@@ -385,7 +413,10 @@ impl Book {
     /// Recalculates the formulas depending on the written cells (v0 `_incremental`); `Err` says why a full
     /// recalculation is needed instead (it has then run when the reason is a fallback).
     #[allow(clippy::too_many_lines)]
-    fn incremental(&self, edits: &FxIndexMap<(usize, u64), Option<(u32, u32)>>) -> Result<(), Option<FullReason>> {
+    fn incremental(
+        &self,
+        edits: &FxIndexMap<(usize, u64), Option<(u32, u32)>>,
+    ) -> Result<Vec<(usize, u64)>, Option<FullReason>> {
         if edits.keys().any(|&(s, _)| s >= self.sheets.len()) {
             return Err(Some(FullReason::Structure));
         }
@@ -512,7 +543,7 @@ impl Book {
             self.full(FullReason::Fallback);
             return Err(None);
         }
-        Ok(())
+        Ok(dirty.map.keys().copied().collect())
     }
 
     /// Dirty formulas in dependency order (a depth-first search over the dirty ones only); a reader of a

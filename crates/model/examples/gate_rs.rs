@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Performance gate, Rust side (run by tests/perf/gate.sh): builds the workbook `tests/perf/gate_v0.js`
 //! builds and prints the time of a full recalculation and of an incremental one after an edit at the top.
+//! It also times the change set the page's mirror is sent after each (`mirror_*`, ADR-0011 step 5).
 //! Usage: `gate_rs chain|mixed N`
 use std::time::Instant;
 
+use model::book::mirror::Mirror;
 use model::book::Book;
 
 fn main() {
@@ -29,9 +31,13 @@ fn main() {
         }
     }
     let built = t0.elapsed().as_millis();
+    let mut mirror = Mirror::new();
     let t = Instant::now();
     b.recalc_full();
     let full = t.elapsed().as_millis();
+    let t = Instant::now();
+    let report = mirror.changes(&b).to_string().len();
+    let mirror_full = t.elapsed().as_millis();
     let (lr, lc) = if kind == "chain" { (n - 1, 0) } else { (n.div_ceil(5) - 1, 5) };
     let last = b.value(0, lr, lc);
     let t = Instant::now();
@@ -45,13 +51,19 @@ fn main() {
     set(&mut b, 0, 0, "6");
     b.recalc();
     let again = t.elapsed().as_millis();
+    let t = Instant::now();
+    let report_again = mirror.changes(&b).to_string().len();
+    let mirror_again = t.elapsed().as_millis();
     // an edit at the bottom: few formulas depend on it
     let t = Instant::now();
     set(&mut b, lr, 0, if kind == "chain" { "7" } else { "3" });
     b.recalc();
     let local = t.elapsed().as_millis();
+    let t = Instant::now();
+    let report_local = mirror.changes(&b).to_string().len();
+    let mirror_local = t.elapsed().as_millis();
     println!(
-        "{{\"engine\":\"rust\",\"kind\":\"{kind}\",\"n\":{n},\"build_ms\":{built},\"full_ms\":{full},\"edit_ms\":{edit},\"again_ms\":{again},\"local_ms\":{local},\"last\":{last:?},\"after_edit\":{after:?},\"end\":{:?},\"path\":\"{path:?}/{:?}\"}}",
+        "{{\"engine\":\"rust\",\"kind\":\"{kind}\",\"n\":{n},\"build_ms\":{built},\"full_ms\":{full},\"edit_ms\":{edit},\"again_ms\":{again},\"local_ms\":{local},\"mirror_full_ms\":{mirror_full},\"mirror_again_ms\":{mirror_again},\"mirror_local_ms\":{mirror_local},\"mirror_bytes\":[{report},{report_again},{report_local}],\"last\":{last:?},\"after_edit\":{after:?},\"end\":{:?},\"path\":\"{path:?}/{:?}\"}}",
         b.value(0, lr, lc),
         b.last_recalc()
     );
