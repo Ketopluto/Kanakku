@@ -291,6 +291,9 @@ fn apply_sheet(b: &mut Book, s: usize, st: &Json) {
                 b.apply_borders(s, rect(st), p, st["color"].as_str(), st["line"].as_str());
             }
         }
+        // a width or height of null: back to the default (v0 `setMapValue` deleting the entry)
+        "colwidth" if st["w"].is_null() => b.reset_sizes(s, true, &nums(&st["cols"])),
+        "rowheight" if st["h"].is_null() => b.reset_sizes(s, false, &nums(&st["rows"])),
         "colwidth" => b.set_col_width(s, &nums(&st["cols"]), st["w"].as_f64().unwrap_or(0.0)),
         "rowheight" => b.set_row_height(s, &nums(&st["rows"]), st["h"].as_f64().unwrap_or(0.0)),
         "freeze" => b.freeze(s, num(&st["rows"]), num(&st["cols"])),

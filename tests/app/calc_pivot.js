@@ -60,4 +60,13 @@ expect('D5', 'Di', 'Flash Fill'); expect('M2', 'Bob/Ed', 'a formula reading the 
 check('Flash Fill');
 app.cmd('undo'); expect('M2', '/', 'undo of Flash Fill'); check('undo of Flash Fill');
 app.cmd('redo'); expect('M2', 'Bob/Ed', 'redo of Flash Fill'); check('redo of Flash Fill');
+// a column's width set directly (as autofit and resizing do), then put back to the default
+wb.tx('Width', () => wb.setMapValue(sh.colWidths, 11, 150));
+wb.tx('Width', () => wb.setMapValue(sh.colWidths, 11, undefined));
+check('column widths');
+if (calc) {
+  // pivots, rules, widths and Flash Fill go over as steps, not as snapshots of the workbook
+  const snaps = Object.keys(S.resyncs).filter(k => /PivotTable|Flash|Width|setProp|setMapValue/.test(k));
+  if (snaps.length) throw new Error('sent as snapshots: ' + snaps.join(', '));
+}
 log('DONE');

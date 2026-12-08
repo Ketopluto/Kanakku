@@ -323,6 +323,19 @@ impl Book {
         }
     }
 
+    /// Column widths (`cols`) or row heights back to the sheet's default (v0 `setMapValue` deleting them).
+    pub fn reset_sizes(&mut self, sheet: usize, cols: bool, at: &[u32]) {
+        self.structure_changed();
+        let sh = &mut self.sheets[sheet];
+        for i in at {
+            if cols {
+                sh.col_widths.remove(i);
+            } else {
+                sh.row_heights.remove(i);
+            }
+        }
+    }
+
     /// Sets column widths (v0 `Ops.setColWidth`: rounded, not below 0).
     pub fn set_col_width(&mut self, sheet: usize, cols: &[u32], w: f64) {
         self.structure_changed();

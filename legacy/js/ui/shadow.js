@@ -354,6 +354,9 @@
         });
         return ok ? out : null;
     }
+    /** Steps that neither move nor write cells: cells written in the same transaction can go before or after. */
+    const ORDER_FREE = new Set(['colwidth', 'rowheight', 'rules']);
+    const movesCells = function (st) { return !ORDER_FREE.has(st.op); };
     const SHEET_PROPS_WITHOUT_VALUES = new Set(['pivots', 'comments', 'hyperlinks', 'tabColor', 'showGrid', 'pageSetup', 'objects', 'advFilter', 'freezeRows', 'freezeCols']);
     const wbPlans = {
         defineName: function (_wb, a) { return function () { return [{ op: 'name', n: a[0], f: String(a[1]), scope: a[2] || null }]; }; },
@@ -371,6 +374,26 @@
                 if (k === 'condFormats' || k === 'validations')
                     return [{ op: 'rules', s: s, kind: k === 'validations' ? 'dv' : 'cf', rules: JSON.parse(JSON.stringify(a[2] || [])) }];
                 return SHEET_PROPS_WITHOUT_VALUES.has(k) ? [] : null;
+            };
+        },
+        // a column width or row height set directly (column autofit, resizing): exact sizes go over, others are a
+        // snapshot (Rust rounds them as Ops.setColWidth does)
+        setMapValue: function (wb, a) {
+            const map = a[0], k = a[1], v = a[2];
+            let s = -1, col = false;
+            wb.sheets.forEach(function (sh, i) { if (sh.colWidths === map) {
+                s = i;
+                col = true;
+            }
+            else if (sh.rowHeights === map)
+                s = i; });
+            return function () {
+                if (s < 0 || !Number.isInteger(k) || k < 0)
+                    return null;
+                const size = v === undefined || v === null ? null : Number.isInteger(v) && v >= 0 ? v : NaN;
+                if (Number.isNaN(size))
+                    return null;
+                return [col ? { op: 'colwidth', s: s, cols: [k], w: size } : { op: 'rowheight', s: s, rows: [k], h: size }];
             };
         },
         moveSheet: function (wb, a) { const s = idx(wb, a[0]); return function () { return [{ op: 'movesheetto', s: s, to: idx(wb, a[0]) }]; }; },
@@ -918,7 +941,7 @@
                 loose.push(rec); });
             if (tx.ops.length > p.coveredOps && !p.unknown)
                 p.unknown = 'a change outside the operations shadowed (' + tx.label + ')';
-            if (loose.length && p.steps.length && !p.unknown)
+            if (loose.length && p.steps.some(movesCells) && !p.unknown)
                 p.unknown = 'cells written beside an operation (' + tx.label + ')';
             const wb = this;
             for (const rec of loose) {
@@ -969,7 +992,7 @@
             loose.push(rec); });
         if (tx.ops.length > p.coveredOps && !p.unknown)
             p.unknown = 'a change outside the operations shadowed (' + tx.label + ')';
-        if (loose.length && p.steps.length && !p.unknown)
+        if (loose.length && p.steps.some(movesCells) && !p.unknown)
             p.unknown = 'cells written beside an operation (' + tx.label + ')';
         for (const rec of loose) {
             const s = idx(wb, rec.sheet);
