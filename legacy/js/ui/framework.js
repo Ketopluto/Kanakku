@@ -189,7 +189,7 @@ toggleRibbon|Collapse / Expand Ribbon|View|Mod+F1|hide show ribbon toolbar
       OX.CommandRegistry.register({ id: 'border.' + b[0], label: b[1], category: 'Font', keywords: 'border lines', run: function (app) { app.cmd('borders', b[0]); } });
     });
     OX.CommandRegistry.register({ id: 'commandSearch', run: function (app) { OX.Palette.open(app); } });
-    OX.CommandRegistry.register({ id: 'toggleRibbon', run: function (app) { document.body.classList.toggle('ribbon-collapsed'); OX.Settings.set('ribbonCollapsed', document.body.classList.contains('ribbon-collapsed')); app.grid.resize(); } });
+    OX.CommandRegistry.register({ id: 'toggleRibbon', run: function (app) { if (OX.Ribbon && OX.Ribbon.endPeek) OX.Ribbon.endPeek(); document.body.classList.toggle('ribbon-collapsed'); OX.Settings.set('ribbonCollapsed', document.body.classList.contains('ribbon-collapsed')); app.grid.resize(); } });
     OX.CommandRegistry.register({ id: 'insertFunction', shortcut: 'Shift+F3' });
   };
 

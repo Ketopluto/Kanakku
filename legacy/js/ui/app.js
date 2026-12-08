@@ -74,6 +74,7 @@
       this.charts = new OX.Charts(this);
       OX.registerBuiltinCommands();
       OX.events.emit('init', this);  // feature modules register commands / ribbon groups here
+      if (OX.Keymap) OX.Keymap.stamp(); // shortcuts from the keymap for commands registered without one (tooltips)
       if (OX.Settings.get('ribbonCollapsed')) document.body.classList.add('ribbon-collapsed');
       OX.Ribbon.build(this);
       if (OX.StatusStats) OX.StatusStats.bind(this);   // right-click the status bar to pick its statistics

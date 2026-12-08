@@ -832,3 +832,15 @@ hr.sep { border: 0; border-top: var(--border-w) solid var(--border); margin: var
 
 /* Grouped sheets (js/ui/sheetgroup.js) */
 .sheet-tab.grouped { background: #fff; box-shadow: inset 0 -2px 0 var(--brand); }
+
+/* Interaction states (ribbon, menus, tabs): hover, pressed, open, disabled and keyboard focus, with short colour
+   transitions; nothing here changes how anything looks at rest, and nothing animates the grid. */
+.rbtn, .rdrop, .rtab, .sheet-tab, .qa-btn, .rselect-drop { transition: background-color var(--dur-fast) ease-out, box-shadow var(--dur-fast) ease-out; }
+.rbtn:active:not(:disabled), .rdrop:active:not(:disabled), .rselect-drop:active { background: var(--active); transition-duration: 0s; }
+.rbtn.menu-open, .rdrop.menu-open, .rselect.menu-open .rselect-drop { background: var(--active); }
+.rbtn:disabled, .rdrop:disabled { opacity: .45; cursor: default; }
+.rbtn:disabled:hover, .rdrop:disabled:hover { background: transparent; }
+.rdrop:focus-visible, .rselect-drop:focus-visible, .qa-btn:focus-visible, .rcheck:focus-within { outline: 2px solid var(--accent); outline-offset: -1px; }
+.menu-item:not(.disabled):active { background: var(--active); }
+/* the collapsed ribbon shown over the sheet after a click on a tab (Ribbon.peek) */
+body.ribbon-collapsed.ribbon-peek #ribbon { display: block; position: fixed; top: var(--ribbon-peek-top, 60px); left: 0; right: 0; z-index: 700; box-shadow: 0 6px 16px rgba(0,0,0,.16); }

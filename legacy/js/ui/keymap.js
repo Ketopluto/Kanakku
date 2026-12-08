@@ -423,7 +423,9 @@
         }
         return out.join('\n') + '\n';
     }
-    /** The shortcut shown next to a command in menus and command search (the first binding for the platform). */
+    /** The shortcut shown next to a command in menus, tooltips and command search (the first binding for the
+     *  platform), for commands the registry has none for. App calls it again once the built-in commands are
+     *  registered (OX.registerBuiltinCommands), as they aren't yet when this script loads. */
     function stampRegistry() {
         if (!OX.CommandRegistry)
             return;
@@ -434,13 +436,14 @@
             const keys = keysFor(bd, IS_MAC);
             const def = OX.CommandRegistry.get(bd.run);
             if (def && keys.length) {
-                def.shortcut = keys[0];
+                if (!def.shortcut)
+                    def.shortcut = keys[0];
                 seen.add(bd.run);
             }
         }
     }
     const api = {
-        table: T, last: last, handle: handle, display: display, markdown: markdown, showHelp: showHelp, keyOf: keyOf, comboOf: comboOf, canon: canon,
+        table: T, last: last, handle: handle, stamp: stampRegistry, display: display, markdown: markdown, showHelp: showHelp, keyOf: keyOf, comboOf: comboOf, canon: canon,
         /** Clears End mode and the selection modes (after a mouse selection, for example). */
         resetModes: function (app) { if (state.mode || state.end) {
             state.mode = null;

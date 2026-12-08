@@ -73,10 +73,29 @@
   OX.ICONS = ICONS;
 
   // ---------- Menus ----------
+  /**
+   * Dropdown and context menus, as Excel's answer the mouse and keyboard:
+   *   - ArrowUp/ArrowDown move over the enabled items (wrapping), Home/End go to the first/last, a letter goes to
+   *     the next item starting with it; Enter or Space runs the item, ArrowRight opens a submenu, ArrowLeft or
+   *     Escape closes it, Tab closes them all.
+   *   - Opened from the keyboard (opts.keyboard), the first item is highlighted.
+   *   - A submenu opens after the pointer rests on its item (~200 ms), or at once on a click, and stays open while
+   *     the pointer crosses other items on its way there.
+   *   - Clicking the button that opened a menu (opts.owner) again closes it instead of opening it again.
+   */
+  const HOVER_DELAY = 200;
   const Menu: Any = {
-    stack: [],
+    stack: [] as HTMLElement[],
+    owner: null as HTMLElement | null,
+    closedBy: null as HTMLElement | null,
+    hoverTimer: 0 as Any,
     open: function (items?: Any, x?: Any, y?: Any, opts?: Any) {
+      const owner = opts && opts.owner;
+      // the owner's own click that just closed this menu (see the mousedown handler below) doesn't reopen it
+      if (owner && Menu.closedBy === owner) { Menu.closedBy = null; return null; }
       Menu.closeAll();
+      Menu.owner = owner || null;
+      if (owner) owner.classList.add('menu-open');
       return Menu._open(items, x, y, 0, opts);
     },
     _open: function (items?: Any, x?: Any, y?: Any, depth?: Any, opts?: Any) {
@@ -84,16 +103,23 @@
       el.className = 'menu';
       el.setAttribute('role', 'menu');
       el.tabIndex = -1;
-      let focusIdx = -1;
       const entries: Any[] = [];
+      const highlight = function (e: Any) {
+        entries.forEach(function (x) { x.row.classList.remove('hover'); });
+        if (e) { e.row.classList.add('hover'); e.row.scrollIntoView({ block: 'nearest' }); }
+      };
+      const current = function () { return entries.find(function (x) { return x.row.classList.contains('hover'); }); };
       items.forEach(function (it?: Any) {
         if (!it) return;
-        if (it.sep) { const s = document.createElement('div'); s.className = 'menu-sep'; el.appendChild(s); return; }
+        if (it.sep) { const s = document.createElement('div'); s.className = 'menu-sep'; s.setAttribute('role', 'separator'); el.appendChild(s); return; }
         if (it.header) { const h = document.createElement('div'); h.className = 'menu-header'; h.textContent = it.header; el.appendChild(h); return; }
         if (it.element) { el.appendChild(it.element); return; }
         const row = document.createElement('div');
         row.className = 'menu-item' + (it.disabled ? ' disabled' : '') + (it.checked ? ' checked' : '');
-        row.setAttribute('role', 'menuitem');
+        row.setAttribute('role', it.checked !== undefined ? 'menuitemcheckbox' : 'menuitem');
+        if (it.checked !== undefined) row.setAttribute('aria-checked', it.checked ? 'true' : 'false');
+        if (it.disabled) row.setAttribute('aria-disabled', 'true');
+        if (it.submenu) row.setAttribute('aria-haspopup', 'menu');
         const check = document.createElement('span'); check.className = 'mi-check'; check.textContent = it.checked ? '✓' : '';
         const icon = document.createElement('span'); icon.className = 'mi-icon';
         if (it.icon && ICONS[it.icon]) icon.innerHTML = ICONS[it.icon];
@@ -102,28 +128,37 @@
         if (it.style) label.setAttribute('style', it.style);
         const sc = document.createElement('span'); sc.className = 'mi-shortcut'; sc.textContent = it.shortcut || (it.submenu ? '›' : '');
         row.appendChild(check); row.appendChild(icon); row.appendChild(label); row.appendChild(sc);
-        const activate = function () {
+        const openSub = function (keyboard?: boolean) {
+          clearTimeout(Menu.hoverTimer);
+          if (Menu.stack[depth + 1] && (Menu.stack[depth + 1] as Any)._from === row) return;
+          Menu.closeFrom(depth + 1);
+          const r = row.getBoundingClientRect();
+          const sub = Menu._open(it.submenu, r.right - 2, r.top - 4, depth + 1, { keyboard: keyboard, parentWidth: r.width });
+          sub._from = row;
+        };
+        const activate = function (keyboard?: boolean) {
           if (it.disabled) return;
-          if (it.submenu) {
-            Menu.closeFrom(depth + 1);
-            const r = row.getBoundingClientRect();
-            Menu._open(it.submenu, r.right - 2, r.top - 4, depth + 1);
-            return;
-          }
+          if (it.submenu) { openSub(keyboard); return; }
           Menu.closeAll();
           if (it.action) setTimeout(it.action, 0);
         };
         row.addEventListener('mouseenter', function () {
-          entries.forEach(function (e?: Any) { e.row.classList.remove('hover'); });
-          row.classList.add('hover');
-          focusIdx = entries.findIndex(function (e?: Any) { return e.row === row; });
-          if (it.submenu && !it.disabled) activate(); else Menu.closeFrom(depth + 1);
+          highlight(entry);
+          clearTimeout(Menu.hoverTimer);
+          // rest on an item to open its submenu, or to close another item's; crossing items on the way to an open
+          // submenu leaves it open (the timer is cleared when the pointer reaches it)
+          Menu.hoverTimer = setTimeout(function () {
+            if (!row.isConnected) return;
+            if (it.submenu && !it.disabled) openSub(); else Menu.closeFrom(depth + 1);
+          }, HOVER_DELAY);
         });
-        row.addEventListener('mousedown', function (e?: Any) { e.preventDefault(); });
-        row.addEventListener('click', function (e?: Any) { e.stopPropagation(); activate(); });
-        entries.push({ row: row, it: it, activate: activate });
+        row.addEventListener('mousedown', function (e: Any) { e.preventDefault(); });
+        row.addEventListener('click', function (e: Any) { e.stopPropagation(); activate(); });
+        const entry = { row: row, it: it, activate: activate, label: String(it.label || '') };
+        entries.push(entry);
         el.appendChild(row);
       });
+      el.addEventListener('mouseenter', function () { if (depth > 0) clearTimeout(Menu.hoverTimer); });
       document.body.appendChild(el);
       // keep on screen
       const r = el.getBoundingClientRect();
@@ -132,25 +167,37 @@
       if (left + r.width > W - 4) left = Math.max(4, depth ? x - r.width - (opts && opts.parentWidth || 200) : W - r.width - 4);
       if (top + r.height > H - 4) top = Math.max(4, H - r.height - 4);
       el.style.left = left + 'px'; el.style.top = top + 'px';
-      el.addEventListener('keydown', function (e?: Any) {
-        const enabled = entries.filter(function (x?: Any) { return !x.it.disabled; });
-        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      el.addEventListener('keydown', function (e: Any) {
+        const enabled = entries.filter(function (x) { return !x.it.disabled; });
+        if (!enabled.length && e.key !== 'Escape' && e.key !== 'Tab') return;
+        const i = enabled.indexOf(current());
+        const k = e.key;
+        if (k === 'ArrowDown' || k === 'ArrowUp') {
           e.preventDefault();
-          let i = enabled.findIndex(function (x?: Any) { return x.row.classList.contains('hover'); });
-          i = e.key === 'ArrowDown' ? (i + 1) % enabled.length : (i - 1 + enabled.length) % enabled.length;
-          entries.forEach(function (x?: Any) { x.row.classList.remove('hover'); });
-          if (enabled[i]) enabled[i].row.classList.add('hover');
-        } else if (e.key === 'Enter' || (e.key === 'ArrowRight')) {
+          highlight(k === 'ArrowDown' ? enabled[(i + 1) % enabled.length] : enabled[i <= 0 ? enabled.length - 1 : i - 1]);
+        } else if (k === 'Home' || k === 'PageUp') { e.preventDefault(); highlight(enabled[0]); }
+        else if (k === 'End' || k === 'PageDown') { e.preventDefault(); highlight(enabled[enabled.length - 1]); }
+        else if (k === 'Enter' || k === ' ' || (k === 'ArrowRight' && current() && current().it.submenu)) {
           e.preventDefault();
-          const cur = enabled.find(function (x?: Any) { return x.row.classList.contains('hover'); });
-          if (cur) cur.activate();
-        } else if (e.key === 'Escape' || e.key === 'ArrowLeft') {
+          const cur = current();
+          if (cur) cur.activate(true);
+        } else if (k === 'Escape' || k === 'ArrowLeft') {
           e.preventDefault();
-          if (depth === 0 || e.key === 'Escape') Menu.closeAll(); else Menu.closeFrom(depth);
+          if (depth === 0) { if (k === 'Escape') Menu.closeAll(); }
+          else { Menu.closeFrom(depth); const parent = Menu.stack[depth - 1]; if (parent) parent.focus({ preventScroll: true }); }
+        } else if (k === 'Tab') { e.preventDefault(); Menu.closeAll(); }
+        else if (k.length === 1 && /\S/.test(k) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          // type-ahead: the next enabled item whose label starts with the letter
+          const ch = k.toLowerCase();
+          for (let n = 1; n <= enabled.length; n++) {
+            const cand = enabled[(i + n + enabled.length) % enabled.length];
+            if (cand.label.trim().toLowerCase().startsWith(ch)) { e.preventDefault(); highlight(cand); break; }
+          }
         }
+        e.stopPropagation();
       });
       Menu.stack[depth] = el;
-      void focusIdx;
+      if (opts && opts.keyboard) { const first = entries.find(function (x) { return !x.it.disabled; }); if (first) highlight(first); }
       setTimeout(function () { el.focus({ preventScroll: true }); }, 0);
       return el;
     },
@@ -159,15 +206,20 @@
     },
     closeAll: function () {
       const had = Menu.stack.length > 0;
+      clearTimeout(Menu.hoverTimer);
       Menu.closeFrom(0);
+      if (Menu.owner) { Menu.owner.classList.remove('menu-open'); Menu.owner = null; }
       if (had && Menu.onClose) Menu.onClose();
     }
   };
   document.addEventListener('mousedown', function (e?: Any) {
-    if (!Menu.stack.length) return;
+    if (!Menu.stack.length) { Menu.closedBy = null; return; }
     if (e.target.closest && e.target.closest('.menu')) return;
+    // a press on the button that opened the menu closes it, and its click must not open it again (Menu.open)
+    if (Menu.owner && Menu.owner.contains(e.target)) Menu.closedBy = Menu.owner;
     Menu.closeAll();
   }, true);
+  document.addEventListener('click', function () { setTimeout(function () { Menu.closedBy = null; }, 0); });
   window.addEventListener('blur', function () { Menu.closeAll(); });
   OX.Menu = Menu;
 
@@ -231,6 +283,7 @@
 
   function tabs(app?: Any) {
     const c = function (id?: Any, arg?: Any) { return function () { app.cmd(id, arg); }; };
+    const hasFilter = function () { return !!(app.sheet && app.sheet.autoFilter); };
     const mod = OX.isMac ? '⌘' : 'Ctrl+';
     return [
       { id: 'file', label: 'File', groups: [
@@ -356,7 +409,7 @@
         { label: 'Filter', items: [
           { big: true, icon: 'filter', label: 'Filter', cmd: 'filter', title: 'Filter (' + (OX.isMac ? '⇧⌘F' : 'Ctrl+Shift+L') + '): turn filter buttons on or off',
             active: function () { return !!app.sheet.autoFilter; } },
-          { stack: [{ label: 'Clear', cmd: 'clearFilter' }, { label: 'Reapply', cmd: 'reapplyFilter' }] }
+          { stack: [{ label: 'Clear', cmd: 'clearFilter', enabled: hasFilter }, { label: 'Reapply', cmd: 'reapplyFilter', enabled: hasFilter }] }
         ] }
       ] },
       { id: 'insert', label: 'Insert', groups: [
@@ -419,7 +472,7 @@
           { stack: [{ icon: 'sortAsc', label: 'Sort A→Z', cmd: 'sortAsc' }, { icon: 'sortDesc', label: 'Sort Z→A', cmd: 'sortDesc' }] },
           { big: true, icon: 'sortAsc', label: 'Sort', cmd: 'customSort' },
           { big: true, icon: 'filter', label: 'Filter', cmd: 'filter', active: function () { return !!app.sheet.autoFilter; } },
-          { stack: [{ label: 'Clear', cmd: 'clearFilter' }, { label: 'Reapply', cmd: 'reapplyFilter' }] }
+          { stack: [{ label: 'Clear', cmd: 'clearFilter', enabled: hasFilter }, { label: 'Reapply', cmd: 'reapplyFilter', enabled: hasFilter }] }
         ] },
         { label: 'Data Tools', items: [
           { big: true, icon: 'textcols', label: 'Text to Columns', cmd: 'textToColumns' },
@@ -568,7 +621,12 @@
         panel.dataset.tab = t.id;
         t.groups.forEach(function (g?: Any) { panel.appendChild(Ribbon.group(app, g)); });
         body.appendChild(panel);
+        btn.addEventListener('dblclick', function () { if (t.id !== 'file') { Ribbon.endPeek(); app.cmd('toggleRibbon'); } });
         btn.addEventListener('click', function () {
+          if (document.body.classList.contains('ribbon-collapsed') && t.id !== 'file') {
+            if (current && current.btn === btn && document.body.classList.contains('ribbon-peek')) { Ribbon.endPeek(); return; }
+            Ribbon.peek();
+          }
           if (current) { current.btn.classList.remove('active'); current.panel.classList.remove('active'); }
           if (current) current.btn.setAttribute('aria-selected', 'false');
           btn.classList.add('active'); panel.classList.add('active');
@@ -639,6 +697,32 @@
       return el;
     },
 
+    /** While the ribbon is collapsed: shows it over the sheet (no layout change) until Ribbon.endPeek. */
+    peek: function () {
+      const body = document.body, tabs = document.getElementById('ribbon-tabs');
+      if (body.classList.contains('ribbon-peek') || !tabs) return;
+      body.style.setProperty('--ribbon-peek-top', Math.round(tabs.getBoundingClientRect().bottom) + 'px');
+      body.classList.add('ribbon-peek');
+      const outside = function (e: Any) {
+        if (e.target.closest && e.target.closest('#ribbon, #ribbon-tabs, .menu, .rgroup-pop, .dialog')) return;
+        Ribbon.endPeek();
+      };
+      const esc = function (e: KeyboardEvent) { if (e.key === 'Escape') Ribbon.endPeek(); };
+      const ran = function (e: Any) { if (e.target.closest && e.target.closest('.rbtn:not(.has-menu):not(.rgroup-fold), .rcheck')) setTimeout(Ribbon.endPeek, 0); };
+      const rib = document.getElementById('ribbon');
+      setTimeout(function () { document.addEventListener('mousedown', outside, true); document.addEventListener('keydown', esc, true); }, 0);
+      if (rib) rib.addEventListener('click', ran);
+      Ribbon._peekOff = function () {
+        document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', esc, true);
+        if (rib) rib.removeEventListener('click', ran);
+      };
+      Ribbon.fit();
+    },
+    endPeek: function () {
+      if (Ribbon._peekOff) { Ribbon._peekOff(); Ribbon._peekOff = null; }
+      document.body.classList.remove('ribbon-peek');
+    },
+
     /** Shows a folded group's items in a popover under its button, until a click outside, Escape or a command. */
     openFolded: function (el?: Any, fold?: Any) {
       if (Ribbon.closeFolded) Ribbon.closeFolded();
@@ -702,7 +786,9 @@
         const reg = OX.CommandRegistry.get(it.cmd);
         if (reg) {
           const sc = OX.CommandRegistry.shortcutText(reg);
-          if (!it.title) it = Object.assign({}, it, { title: (it.label || reg.label) + (sc ? ' (' + sc + ')' : '') });
+          const base = it.title || it.label || reg.label;
+          it = Object.assign({}, it, { title: base + (sc && base.indexOf('(') < 0 ? ' (' + sc + ')' : '') });
+          if (!it.enabled && reg.enabled) it = Object.assign({}, it, { enabled: reg.enabled });
           if (!it.label && !it.icon) it = Object.assign({}, it, { label: reg.label });
           if (!it.icon && reg.icon) it = Object.assign({}, it, { icon: reg.icon });
         }
@@ -722,10 +808,13 @@
         Ribbon['bar_' + it.color] = bar;
       }
       b.addEventListener('mousedown', function (e?: Any) { e.preventDefault(); });
-      const openMenu = function () {
+      // the arrow of a split button, else the button, owns the menu: clicking it again closes the menu
+      let owner: HTMLElement = b;
+      const openMenu = function (e?: MouseEvent) {
+        const opts = { owner: owner, keyboard: !!e && e.detail === 0 };
         const r = wrap.getBoundingClientRect();
-        if (it.palette) Menu.open([{ element: colorPalette(function (v?: Any) { it.palette(v); const bar = Ribbon['bar_' + it.color]; if (bar) bar.style.background = v || (it.color === 'fill' ? 'transparent' : '#000'); }, it.noneLabel) }], r.left, r.bottom + 2);
-        else Menu.open(it.menu(), r.left, r.bottom + 2);
+        if (it.palette) Menu.open([{ element: colorPalette(function (v?: Any) { it.palette(v); const bar = Ribbon['bar_' + it.color]; if (bar) bar.style.background = v || (it.color === 'fill' ? 'transparent' : '#000'); }, it.noneLabel) }], r.left, r.bottom + 2, opts);
+        else Menu.open(it.menu(), r.left, r.bottom + 2, opts);
       };
       if ((it.menu || it.palette) && (it.split || it.cmd)) {
         // split button: main action + dropdown arrow
@@ -734,6 +823,7 @@
         dd.type = 'button'; dd.className = 'rdrop'; dd.innerHTML = '▾'; dd.title = (it.title || it.label || '') + ' options';
         dd.addEventListener('mousedown', function (e?: Any) { e.preventDefault(); });
         dd.addEventListener('click', openMenu);
+        owner = dd;
         wrap.appendChild(b); wrap.appendChild(dd);
       } else if (it.menu || it.palette) {
         b.classList.add('has-menu');
@@ -744,7 +834,8 @@
         b.addEventListener('click', function () { app.cmd(it.cmd, it.arg); });
         wrap.appendChild(b);
       }
-      if (it.toggle || it.active) Ribbon.toggles.push({ el: b, toggle: it.toggle, active: it.active });
+      if (it.toggle || it.active) { b.setAttribute('aria-pressed', 'false'); Ribbon.toggles.push({ el: b, toggle: it.toggle, active: it.active }); }
+      if (it.enabled) Ribbon.toggles.push({ el: b, wrap: wrap, enabled: it.enabled });
       return wrap;
     },
 
@@ -759,11 +850,11 @@
       const dd = document.createElement('button');
       dd.type = 'button'; dd.className = 'rselect-drop'; dd.textContent = '▾';
       wrap.appendChild(inp); wrap.appendChild(dd);
-      const open = function () {
+      const open = function (e?: MouseEvent) {
         const r = wrap.getBoundingClientRect();
         Menu.open(it.options.map(function (o?: Any) {
           return { label: String(o), style: it.select === 'font' ? 'font-family:"' + o + '"' : '', checked: String(o) === inp.value, action: function () { inp.value = o; it.onChange(String(o)); } };
-        }), r.left, r.bottom + 1);
+        }), r.left, r.bottom + 1, { owner: wrap, keyboard: !!e && e.detail === 0 });
       };
       dd.addEventListener('mousedown', function (e?: Any) { e.preventDefault(); });
       dd.addEventListener('click', open);
@@ -797,8 +888,15 @@
       const st = app.activeStyle();
       Ribbon.toggles.forEach(function (t?: Any) {
         if (t.check) { t.el.checked = !!t.check(); return; }
+        if (t.enabled) {
+          let en = true;
+          try { en = !!t.enabled(app); } catch (e) { en = true; }
+          t.wrap.querySelectorAll('button').forEach(function (x: HTMLButtonElement) { x.disabled = !en; });
+          return;
+        }
         const on = t.toggle ? !!st[t.toggle] : (t.active ? !!t.active(st) : false);
         t.el.classList.toggle('on', on);
+        t.el.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
       const s = Ribbon.selects;
       if (s.font && document.activeElement !== s.font) s.font.value = st.font || OX.DEFAULT_FONT;
