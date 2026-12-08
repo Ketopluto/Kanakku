@@ -65,6 +65,33 @@ expect('B2', 10, 'automatic again');
 sel('B1:B3');
 const status = document.querySelector('#status, .statusbar, #statusbar');
 log('status: ' + (status ? status.textContent.replace(/\s+/g, ' ').slice(0, 120) : '(none)'));
+// conditional formats and validation (rules over the block), and formulas the UI evaluates itself
+const g = (a) => { const r = OX.parseRange(a); return { r1: r.r1, c1: r.c1, r2: r.r2, c2: r.c2 }; };
+const cf = [
+  { type: 'cellIs', ranges: [g('A1:B5')], op: 'greaterThan', f1: '=$A$1*2', style: { fill: '#ff0' } },
+  { type: 'expression', ranges: [g('A1:D5'), g('G1:H5')], f1: '=MOD(ROW(),2)=0', style: { b: true } },
+  { type: 'dataBar', ranges: [g('B1:B5')], color: '#ABCDEF' },
+  { type: 'colorScale', ranges: [g('C1:C5')], colors: ['#F8696B', '#FFEB84', '#63BE7B'] },
+  { type: 'iconSet', ranges: [g('D1:D5')] },
+  { type: 'top10', ranges: [g('A1:A5')], rank: 2, style: { fill: '#0f0' } },
+  { type: 'aboveAverage', ranges: [g('E1:E5')], below: true, style: { i: true } },
+  { type: 'duplicate', ranges: [g('A1:E5')], style: { color: '#f00' }, stopIfTrue: true },
+  { type: 'containsText', ranges: [g('A1:H5')], text: '1', style: { u: true } }
+];
+const dv = [
+  { type: 'whole', ranges: [g('J1:J5')], op: 'between', f1: '1', f2: '=B1', error: 'Nope' },
+  { type: 'list', ranges: [g('K1:K5')], f1: '=$A$1:$A$4' },
+  { type: 'custom', ranges: [g('L1:L5')], f1: '=COUNTIF($A$1:$A$9,L1)<2', allowBlank: false }
+];
+wb.tx('Rules', () => { wb.setProp(sh, 'condFormats', cf); wb.setProp(sh, 'validations', dv); });
+type('J9', '1'); // an edit after the rules: in step again
+if (calc) {
+  const q = S.checkQueries(
+    [['=SUM(A1:A5)', 0, 9], ['=A1:B2*2', 0, 9], ['=INDEX(G1#,2)', 0, 9], ['=Rate', 0, 9], ['=1/0', 0, 0], ['=TODAY()-TODAY()', 3, 3], ['=B1', 1, 1], ['=TEXT(A1,"0.00")', 0, 9]],
+    [[0, 9, '3'], [0, 9, '0'], [0, 9, 'x'], [1, 9, '200'], [0, 10, '7'], [0, 10, 'q'], [2, 11, ''], [2, 11, '16'], [0, 9, '']]);
+  log('rules and formulas the UI evaluates: Rust answered ' + S.queries + ' questions; differences from v0: ' + q.length);
+  if (q.length) throw new Error('Rust and v0 answer differently: ' + q.join('; '));
+}
 if (calc) {
   const d = S.verify();
   log('calc: change sets applied ' + S.applied + ', values written ' + S.written + ', cells asked for afresh ' + S.fresh + ', v0 cells calculated ' + S.v0calc + ', failures ' + S.failed);

@@ -58,6 +58,8 @@
     applied: 0, written: 0, fresh: 0, failed: 0, v0calc: 0,
     /** Operations undone or redone by going back to a state the Rust workbook kept (no snapshot sent). */
     restored: 0,
+    /** Questions the UI asked the Rust workbook (formulas evaluated, conditional formats, validation). */
+    queries: 0,
     /** Whether the synchronous channel is available. */
     sync: false,
     /** Milliseconds spent: listing fresh cells, building snapshots, in the backend (as it measured), on the
@@ -67,7 +69,10 @@
     idle: function (): Promise<void> { return queue; },
     /** Calculation in Rust, for checks: v0 recalculates the open workbook from scratch, and every value shown
      *  (and each spill map) is compared with what Rust had calculated. Returns the differences. */
-    verify: function (): string[] { return verifyOpen(); }
+    verify: function (): string[] { return verifyOpen(); },
+    /** Calculation in Rust, for checks: the UI's questions (conditional formats, formulas, validation) answered
+     *  by Rust and by v0 compared; returns the differences. */
+    checkQueries: function (formulas: [string, number, number][], inputs: [number, number, string][]): string[] { return checkQueries(formulas, inputs); }
   };
   (window as unknown as { __kanakkuShadow: typeof stats }).__kanakkuShadow = stats;
 
@@ -688,6 +693,111 @@
   proto0.emit = function (this: Any, evt: Any) {
     if ((deferring > 0 || depth > 0) && owns(this)) { queued.push([this, evt]); return; }
     return origEmit.call(this, evt);
+  };
+
+  // ----- what the UI asks the workbook: answered by the Rust workbook while it is in step -----
+  /** Whether the Rust workbook is in step with this one (no edit in flight): queries can go to it. */
+  function inStep(wb: Any): boolean {
+    return noRust === 0 && owns(wb) && loaded.has(wb) && deferring === 0 && depth === 0 && !wb._tx && !(pend && pend.wb === wb && pend.steps.length) && !txs.length;
+  }
+  let noRust = 0;   // v0 answering, for comparison
+  /** For checks: what Rust answers and what v0 would, for the open workbook's conditional formats (every used
+   *  cell), the given formulas `[text, row, col]` and validation inputs `[row, col, text]` (active sheet). */
+  function checkQueries(formulas: [string, number, number][], inputs: [number, number, string][]): string[] {
+    const A = X.app, wb = A && A.wb, sh = A && A.sheet;
+    if (!wb || !inStep(wb)) return ['the open workbook is not in step with the Rust one'];
+    const out: string[] = [];
+    const v0 = function <T>(f: () => T): T { noRust++; try { return f(); } finally { noRust--; } };
+    // compared as JSON with keys in order, errors by code
+    const canonJ = function (x: unknown): string {
+      return JSON.stringify(x, function (_k, v) {
+        if (v instanceof OX.FormulaError) return 'E' + v.code;
+        if (v && typeof v === 'object' && !Array.isArray(v)) { const o: Record<string, unknown> = {}; for (const k of Object.keys(v).sort()) o[k] = v[k]; return o; }
+        return v;
+      });
+    };
+    const same = function (a: unknown, b: unknown): boolean { return canonJ(a) === canonJ(b); };
+    wb.sheets.forEach(function (s: Any) {
+      if (!s.condFormats || !s.condFormats.length || s.kind === 'table') return;
+      const rust = X.Ops.condFormatEvaluator(wb, s), mine = v0(function () { s._cfCache = null; return condEval0(wb, s); });
+      const e = s.usedExtent();
+      for (let r = 0; r <= e.r2; r++) for (let c = 0; c <= e.c2; c++) {
+        const a = rust(r, c), b = v0(function () { return mine(r, c); });
+        if (!same(a, b) && out.length < 20) out.push(s.name + '!' + OX.addr(r, c) + ' format rust ' + JSON.stringify(a) + ' v0 ' + JSON.stringify(b));
+      }
+    });
+    for (const [f, r, c] of formulas) {
+      let a: unknown, b: unknown;
+      try { a = wb.evaluateFormula(f, sh, r, c); } catch (e) { a = 'throws'; }
+      try { b = v0(function () { return wb.evaluateFormula(f, sh, r, c); }); } catch (e) { b = 'throws'; }
+      if (!same(a, b)) out.push(f + ' rust ' + JSON.stringify(a) + ' v0 ' + JSON.stringify(b));
+    }
+    for (const [r, c, t] of inputs) {
+      const a = X.Ops.validate(wb, sh, r, c, t), b = v0(function () { return X.Ops.validate(wb, sh, r, c, t); });
+      if (!same(a, b)) out.push('validate ' + OX.addr(r, c) + ' ' + JSON.stringify(t) + ' rust ' + JSON.stringify(a) + ' v0 ' + JSON.stringify(b));
+      const rule = X.Ops.validationAt(sh, r, c);
+      if (rule && rule.type === 'list') {
+        const la = X.Ops.validationList(wb, sh, rule, r, c), lb = v0(function () { return X.Ops.validationList(wb, sh, rule, r, c); });
+        if (!same(la, lb)) out.push('list ' + OX.addr(r, c) + ' rust ' + JSON.stringify(la) + ' v0 ' + JSON.stringify(lb));
+      }
+    }
+    return out;
+  }
+  function query(wb: Any, q: Record<string, unknown>): Any {
+    return callSync('calc_query', { id: idOf(wb), query: q });
+  }
+  const decodeOut = function (v: Any): unknown {
+    if (v && typeof v === 'object' && Array.isArray(v.a)) return v.a.map(function (row: unknown[]) { return row.map(decode); });
+    return decode(v);
+  };
+  const evaluate0 = proto0.evaluateFormula;
+  proto0.evaluateFormula = function (this: Any, src: Any, sheet: Any, r: number, c: number) {
+    const s = inStep(this) ? idx(this, sheet) : -1;
+    if (s < 0 || (sheet && sheet.kind === 'table')) return evaluate0.apply(this, arguments);
+    // parsed here first: a formula that doesn't parse throws, as before
+    const ast = typeof src === 'string' ? X.Formula.parse(src) : src;
+    try {
+      stats.queries++;
+      return decodeOut(query(this, { kind: 'eval', s: s, r: r || 0, c: c || 0, f: '=' + X.Formula.toString(ast) }));
+    } catch (e) { return evaluate0.apply(this, arguments); }
+  };
+  // conditional formats: fetched from Rust a block at a time, for the pass and version they were asked at
+  const CF_ROWS = 64, CF_COLS = 32;
+  const condEval0 = X.Ops.condFormatEvaluator;
+  X.Ops.condFormatEvaluator = function (wb: Any, sheet: Any) {
+    const s = inStep(wb) ? idx(wb, sheet) : -1;
+    if (s < 0 || !sheet.condFormats.length || sheet.kind === 'table') return condEval0.apply(this, arguments);
+    const cache = sheet._cfCacheRust;
+    if (cache && cache.pass === wb.pass && cache.ver === wb.version) return cache.fn;
+    const blocks = new Map<number, Map<number, unknown>>();
+    const fn = function (r: number, c: number): unknown {
+      const br = Math.floor(r / CF_ROWS), bc = Math.floor(c / CF_COLS), bk = br * 1024 + bc;
+      let m = blocks.get(bk);
+      if (!m) {
+        m = new Map();
+        try {
+          stats.queries++;
+          const list = query(wb, { kind: 'cond', s: s, rect: [br * CF_ROWS, bc * CF_COLS, br * CF_ROWS + CF_ROWS - 1, Math.min(16383, bc * CF_COLS + CF_COLS - 1)] }) as [number, Any][];
+          for (const [k, x] of list) m.set(k, x);
+        } catch (e) { /* no formatting shown for the block */ }
+        blocks.set(bk, m);
+      }
+      return m.get(r * 16384 + c) || null;
+    };
+    sheet._cfCacheRust = { pass: wb.pass, ver: wb.version, fn: fn };
+    return fn;
+  };
+  const validate0 = X.Ops.validate, list0 = X.Ops.validationList;
+  X.Ops.validate = function (wb: Any, sheet: Any, r: number, c: number, text: Any) {
+    const s = inStep(wb) ? idx(wb, sheet) : -1;
+    if (s < 0 || sheet.kind === 'table') return validate0.apply(this, arguments);
+    try { stats.queries++; return query(wb, { kind: 'validate', s: s, r: r, c: c, text: text === null || text === undefined ? '' : String(text) }); } catch (e) { return validate0.apply(this, arguments); }
+  };
+  X.Ops.validationList = function (wb: Any, sheet: Any, rule: Any, r: number, c: number) {
+    const s = inStep(wb) ? idx(wb, sheet) : -1;
+    // the rule the UI passes is the cell's own (Ops.validationAt); Rust looks it up the same way
+    if (s < 0 || sheet.kind === 'table' || rule !== X.Ops.validationAt(sheet, r, c)) return list0.apply(this, arguments);
+    try { stats.queries++; return query(wb, { kind: 'list', s: s, r: r, c: c }); } catch (e) { return list0.apply(this, arguments); }
   };
 
   install();

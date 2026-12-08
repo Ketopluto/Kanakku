@@ -301,6 +301,7 @@ fn main() {
             calc::calc_load,
             calc::calc_apply,
             calc::calc_drop,
+            calc::calc_query,
             recent::recent_list,
             recent::recent_note,
             recent::recent_open,
