@@ -259,6 +259,15 @@ fn apply_sheet(b: &mut Book, s: usize, st: &Json) {
     match text(&st["op"]) {
         "cf" => b.sheets[s].cond_formats.push(RangeRule::from_json(&st["rule"])),
         "dv" => b.sheets[s].validations.push(RangeRule::from_json(&st["rule"])),
+        // a sheet's conditional formats or validations replaced (`kind`: "cf" or "dv")
+        "rules" => {
+            let list: Vec<RangeRule> = st["rules"].as_array().map(|l| l.iter().map(RangeRule::from_json).collect()).unwrap_or_default();
+            if st["kind"] == "dv" {
+                b.sheets[s].validations = list;
+            } else {
+                b.sheets[s].cond_formats = list;
+            }
+        }
         "rename" => {
             let _ = b.rename_sheet(s, text(&st["name"]));
         }
@@ -544,7 +553,7 @@ fn apply_step(b: &mut Book, st: &Json) {
             }
         }
         "rename" | "resheet" | "movesheet" | "movesheetto" | "addsheet" | "removesheet" | "note" | "borders" | "cf"
-        | "dv" | "colwidth" | "rowheight" | "freeze" => apply_sheet(b, s, st),
+        | "dv" | "rules" | "colwidth" | "rowheight" | "freeze" => apply_sheet(b, s, st),
         "copytext" | "pastetext" | "pasterows" => apply_text(b, s, st),
         "merge" => b.merge(s, rect(st)),
         "unmerge" => b.unmerge(s, rect(st)),
@@ -587,5 +596,20 @@ mod tests {
         r.book.recalc();
         assert_eq!(r.book.value(1, 5, 0), Value::Num(2.0));
         assert_eq!(r.book.value(1, 1, 0), Value::Num(106.0));
+    }
+
+    #[test]
+    fn rules_are_replaced_by_a_rules_step() {
+        let mut r = Replay::new(load(&json!({"sheets": [{"name": "S", "cells": [[0, 0, {"v": 3}]]}], "names": []})));
+        r.apply(&json!({"op": "cf", "s": 0, "rule": {"type": "blanks", "ranges": [{"r1": 5, "c1": 0, "r2": 5, "c2": 0}], "style": {"b": true}}}));
+        let rule = json!({"type": "cellIs", "op": "greaterThan", "f1": "2", "style": {"i": true}, "ranges": [{"r1": 0, "c1": 0, "r2": 1, "c2": 0}]});
+        r.apply(&json!({"op": "rules", "s": 0, "kind": "cf", "rules": [rule]}));
+        r.apply(&json!({"op": "rules", "s": 0, "kind": "dv", "rules": [{"type": "whole", "op": "lessThan", "f1": "5", "ranges": [{"r1": 0, "c1": 1, "r2": 0, "c2": 1}]}]}));
+        r.book.recalc();
+        assert_eq!(r.book.sheets[0].cond_formats.len(), 1);
+        assert_eq!(r.book.cond_eval(0).at(0, 0).and_then(|x| x.style), Some(json!({"i": true})));
+        assert!(r.book.cond_eval(0).at(5, 0).is_none());
+        assert!(r.book.validate(0, 0, 1, "4").is_none());
+        assert!(r.book.validate(0, 0, 1, "9").is_some());
     }
 }

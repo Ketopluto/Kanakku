@@ -3,7 +3,7 @@
 // the data table's own store). Formulas on a normal sheet, some referring to the data table's sheet, must show
 // what v0 calculates. Without KANAKKU_RUST_CALC the same edits run on v0.
 const t = await table();
-for (let i = 0; i < 100 && !(window.__kanakkuShadow && window.__kanakkuShadow.mode !== 'off'); i++) await sleep(50);
+for (const until = performance.now() + 10000; performance.now() < until && !(window.__kanakkuShadow && window.__kanakkuShadow.decided);) await sleep(50);
 const S = window.__kanakkuShadow;
 const calc = !!(S && S.mode === 'calc');
 const app = OX.app, wb = app.wb;

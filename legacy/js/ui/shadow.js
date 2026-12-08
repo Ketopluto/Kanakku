@@ -42,6 +42,8 @@
         log: [],
         /** Whether shadow mode is on (once the backend has answered). */
         on: false,
+        /** Whether the backend has answered which mode the page is in. */
+        decided: false,
         /** "shadow" (compare) or "calc" (the Rust workbook's values are shown). */
         mode: 'off',
         /** Calculation in Rust: change sets applied, values written, formula cells asked for afresh, errors (v0
@@ -352,12 +354,25 @@
         });
         return ok ? out : null;
     }
+    const SHEET_PROPS_WITHOUT_VALUES = new Set(['pivots', 'comments', 'hyperlinks', 'tabColor', 'showGrid', 'pageSetup', 'objects', 'advFilter', 'freezeRows', 'freezeCols']);
     const wbPlans = {
         defineName: function (_wb, a) { return function () { return [{ op: 'name', n: a[0], f: String(a[1]), scope: a[2] || null }]; }; },
         deleteName: function (_wb, a) { return function () { return [{ op: 'delname', n: a[0], scope: a[1] || null }]; }; },
         addSheet: function (wb) { return function (sh) { return [{ op: 'addsheet', name: sh.name, index: idx(wb, sh) }]; }; },
         removeSheet: function (wb, a) { const s = idx(wb, a[0]); return function () { return [{ op: 'removesheet', s: s }]; }; },
         renameSheet: function (wb, a) { const s = idx(wb, a[0]); return function () { return [{ op: 'rename', s: s, name: a[1] }]; }; },
+        // sheet properties: conditional formats and validations go over; those that don't change a value or an
+        // answer of the workbook (pivots, comments, links, view settings) need nothing; the rest is a snapshot
+        setProp: function (wb, a) {
+            const s = idx(wb, a[0]), k = a[1];
+            return function () {
+                if (s < 0)
+                    return null;
+                if (k === 'condFormats' || k === 'validations')
+                    return [{ op: 'rules', s: s, kind: k === 'validations' ? 'dv' : 'cf', rules: JSON.parse(JSON.stringify(a[2] || [])) }];
+                return SHEET_PROPS_WITHOUT_VALUES.has(k) ? [] : null;
+            };
+        },
         moveSheet: function (wb, a) { const s = idx(wb, a[0]); return function () { return [{ op: 'movesheetto', s: s, to: idx(wb, a[0]) }]; }; },
         // undo and redo put cells back: as those cells. An operation: as the state the Rust workbook kept before or
         // after it (calculation in Rust), or as a snapshot
@@ -1160,6 +1175,7 @@
     const asked = tauri.invoke('shadow_mode');
     window.fetch = fetch0;
     asked.then(function (mode) {
+        stats.decided = true;
         on = mode === 'shadow' || mode === 'calc';
         authority = mode === 'calc' && ipcKey !== null;
         stats.on = on;
@@ -1174,5 +1190,5 @@
         const A = X.app;
         if (authority && A && A.wb)
             owns(A.wb); // handed over in the background
-    }).catch(function () { on = false; });
+    }).catch(function () { on = false; stats.decided = true; });
 })();

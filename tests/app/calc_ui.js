@@ -3,7 +3,7 @@
 // returns (Paste Values, sort, AutoSum and the status bar read them at once), and at the end v0 recalculates
 // the workbook from scratch and must agree with every value shown. Without it, the same checks run on v0.
 await table(); // the test file's import is done: it won't add a data table to the workbook below
-for (let i = 0; i < 100 && !(window.__kanakkuShadow && window.__kanakkuShadow.on !== undefined && window.__kanakkuShadow.mode !== 'off'); i++) await sleep(50);
+for (const until = performance.now() + 10000; performance.now() < until && !(window.__kanakkuShadow && window.__kanakkuShadow.decided);) await sleep(50);
 const S = window.__kanakkuShadow;
 const calc = !!(S && S.mode === 'calc');
 const app = OX.app;
