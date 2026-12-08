@@ -339,7 +339,8 @@
       res.forEach(function (a) { sum += a.sum; count += a.count; num += a.numCount; if (a.numCount) { min = Math.min(min, a.min); max = Math.max(max, a.max); } });
       const nf = (sh.styleAt(Math.max(1, r.r1), r.c1) || {}).nf;
       const f = function (x) { return OX.NumFmt.format(x, nf).text; };
-      app.statusStats.textContent = pre + (num ? ['Average: ' + f(sum / num), 'Count: ' + count.toLocaleString(), 'Numerical Count: ' + num.toLocaleString(), 'Min: ' + f(min), 'Max: ' + f(max), 'Sum: ' + f(OX.round15(sum))].join('    ') : 'Count: ' + count.toLocaleString());
+      const stats = num ? { average: f(sum / num), count: count.toLocaleString(), numCount: num.toLocaleString(), min: f(min), max: f(max), sum: f(OX.round15(sum)) } : { count: count.toLocaleString() };
+      app.statusStats.textContent = pre + (OX.StatusStats ? OX.StatusStats.compose(stats) : ['Count: ' + stats.count]).join('    ');
     }).catch(function () { if (seq === statusSeq) app.statusStats.textContent = size; });
   };
 

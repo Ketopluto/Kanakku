@@ -76,6 +76,7 @@
       OX.events.emit('init', this);  // feature modules register commands / ribbon groups here
       if (OX.Settings.get('ribbonCollapsed')) document.body.classList.add('ribbon-collapsed');
       OX.Ribbon.build(this);
+      if (OX.StatusStats) OX.StatusStats.bind(this);   // right-click the status bar to pick its statistics
       const search = document.getElementById('cmd-search');
       if (search) {
         search.placeholder = 'Search (' + (OX.isMac ? '⌥Q' : 'Alt+Q') + ')';
@@ -254,15 +255,13 @@
       if (count > 1 || (cells > 1 && count >= 1)) {
         const nf = (sh.styleAt(this.sel.active.r, this.sel.active.c) || {}).nf;
         const fmt = function (x) { return OX.NumFmt.format(x, nf && !/@/.test(nf) ? nf : null).text; };
-        if (numCount) {
-          out.push('Average: ' + fmt(sum / numCount));
-          out.push('Count: ' + count);
-          out.push('Numerical Count: ' + numCount);
-          out.push('Min: ' + fmt(min));
-          out.push('Max: ' + fmt(max));
-          out.push('Sum: ' + fmt(OX.round15(sum)));
-        } else out.push('Count: ' + count);
-      }
+        const stats = numCount
+          ? { average: fmt(sum / numCount), count: String(count), numCount: String(numCount), min: fmt(min), max: fmt(max), sum: fmt(OX.round15(sum)) }
+          : { count: String(count) };
+        // the ones picked by right-clicking the status bar (js/ui/statusstats.js): Average, Count, Sum by default
+        if (OX.StatusStats) out.push.apply(out, OX.StatusStats.compose(stats));
+        else Object.keys(stats).forEach(function (k) { out.push(k + ': ' + stats[k]); });
+      } else if (OX.StatusStats) OX.StatusStats.compose({});
       const size = OX.selectionSize ? OX.selectionSize(this) : '';
       this.statusStats.textContent = (size ? [size] : []).concat(out).join('    ');
       if (this.selModeText && (!this.editor || !this.editor.active)) { this.setStatus(this.selModeText); return; }
