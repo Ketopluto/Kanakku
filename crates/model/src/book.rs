@@ -161,6 +161,9 @@ pub struct Sheet {
     pub tables: Vec<Table>,
     /// The AutoFilter.
     pub auto_filter: Option<AutoFilter>,
+    /// Charts, as v0 keeps them (the UI draws them; the workbook keeps their `range` in step with
+    /// inserted and deleted rows and columns).
+    pub charts: Vec<Json>,
     /// Calculated formula state by key.
     computed: RefCell<FxHashMap<u64, Computed>>,
     /// Spilled cells: key -> (anchor key, sequence of the write).
@@ -554,6 +557,9 @@ impl Book {
         if let Some(af) = self.sheets[sheet].auto_filter.take() {
             self.sheets[sheet].auto_filter =
                 shift_rect(af.rect, axis, i64::from(at), count).map(|rect| AutoFilter { rect, ..af });
+        }
+        for ch in &mut self.sheets[sheet].charts {
+            shift_chart(ch, axis, i64::from(at), count);
         }
         self.shift_tables(sheet, axis, at, count);
         self.adjust_other_refs(sheet, &sh, &name);
@@ -2046,11 +2052,40 @@ fn move_area(g: Rect, axis: Axis, at: i64, count: i64, band: (i64, i64)) -> Vec<
     out
 }
 
+/// A chart's data range follows the shift; one deleted whole, or not an address (`Sheet1!A1:B2`, empty for a
+/// PivotChart), is left as it is (v0 `Ops.structural`).
+fn shift_chart(ch: &mut Json, axis: Axis, at: i64, count: i64) {
+    let Some(text) = ch.get("range").and_then(Json::as_str) else { return };
+    let Some(g) = formula::refs::parse_range(&text.replace('$', "")) else { return };
+    if let Some((r1, c1, r2, c2)) = shift_rect((g.r1, g.c1, g.r2, g.c2), axis, at, count) {
+        ch["range"] = Json::String(range_addr(r1, c1, r2, c2));
+    }
+}
+
+/// `A1`, `A1:B2`, `A:B` or `1:2` (v0 `rangeAddr`).
+pub(crate) fn range_addr(r1: u32, c1: u32, r2: u32, c2: u32) -> String {
+    use formula::refs::{col_to_name, MAX_COLS, MAX_ROWS};
+    let a = |r: u32, c: u32| format!("{}{}", col_to_name(c), r + 1);
+    if r1 == r2 && c1 == c2 {
+        a(r1, c1)
+    } else if r1 == 0 && r2 == MAX_ROWS - 1 {
+        format!("{}:{}", col_to_name(c1), col_to_name(c2))
+    } else if c1 == 0 && c2 == MAX_COLS - 1 {
+        format!("{}:{}", r1 + 1, r2 + 1)
+    } else {
+        format!("{}:{}", a(r1, c1), a(r2, c2))
+    }
+}
+
 fn shift_rect(rect: Rect, axis: Axis, at: i64, count: i64) -> Option<Rect> {
     let rows = axis == Axis::Rows;
     let max = i64::from(if rows { MAX_ROWS } else { MAX_COLS });
     let (mut lo, mut hi) =
         if rows { (i64::from(rect.0), i64::from(rect.2)) } else { (i64::from(rect.1), i64::from(rect.3)) };
+    // whole rows stay whole rows as columns move (whole columns as rows move), as Excel keeps $3:$4
+    if lo == 0 && hi == max - 1 {
+        return Some(rect);
+    }
     if count > 0 {
         if lo >= at {
             lo += count;

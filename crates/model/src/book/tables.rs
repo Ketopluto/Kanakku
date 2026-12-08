@@ -1915,7 +1915,8 @@ impl Book {
                 let mut hidden: Vec<u32> = sh.filtered_rows.iter().copied().collect();
                 hidden.sort_unstable();
                 let hidden: Vec<String> = hidden.iter().map(u32::to_string).collect();
-                format!("{}{{{}}}<{af}>({})", sh.name, ts.join(";"), hidden.join(","))
+                let charts: Vec<&str> = sh.charts.iter().map(|c| c["range"].as_str().unwrap_or("")).collect();
+                format!("{}{{{}}}<{af}>({})[{}]", sh.name, ts.join(";"), hidden.join(","), charts.join(","))
             })
             .collect::<Vec<_>>()
             .join("/")
@@ -2150,4 +2151,22 @@ mod tests {
         assert_eq!(t.rect, (0, 0, 1, 4), "one empty data row stays");
         assert!(!b.sheets[0].cell(1, 0).is_some_and(Cell::has_content));
     }
+
+    #[test]
+    fn chart_ranges_follow_rows_and_columns() {
+        let mut b = Book::new(1);
+        for r in ["A2:B5", "$C$3:$D$4", "B:B", "3:4", "Sheet2!A1:B2", "", "A3"] {
+            b.sheets[0].charts.push(json!({ "id": r, "range": r, "title": "kept" }));
+        }
+        b.shift(0, Axis::Rows, 1, 2).expect("insert rows");
+        b.shift(0, Axis::Cols, 0, 1).expect("insert a column");
+        let ranges: Vec<&str> = b.sheets[0].charts.iter().map(|c| c["range"].as_str().unwrap_or("?")).collect();
+        assert_eq!(ranges, ["B4:C7", "D5:E6", "C:C", "5:6", "Sheet2!A1:B2", "", "B5"], "whole rows stay whole");
+        assert_eq!(b.sheets[0].charts[0]["title"], "kept");
+        // a range deleted whole stays as it was
+        b.shift(0, Axis::Rows, 4, -1).expect("delete a row");
+        let ranges: Vec<&str> = b.sheets[0].charts.iter().map(|c| c["range"].as_str().unwrap_or("?")).collect();
+        assert_eq!(ranges, ["B4:C6", "D5:E5", "C:C", "5:5", "Sheet2!A1:B2", "", "B5"]);
+    }
+
 }

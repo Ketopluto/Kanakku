@@ -41,3 +41,18 @@ T.suite('structural undo/redo restores exact state (randomized)', function () {
   }
   T.eq(bad, 0, 'structural mismatches');
 });
+
+T.suite('whole rows stay whole rows when columns move (and whole columns when rows move)', function () {
+  const wb = T.wb({}, ['S1']), sh = wb.sheets[0];
+  const R = function (a) { return OX.parseRange(a); };
+  sh.condFormats.push({ ranges: [R('3:4'), R('B:B')], type: 'expression', f1: 'TRUE', style: { b: true } });
+  sh.charts.push({ id: 'c', range: '3:4' }, { id: 'd', range: 'B:C' });
+  OX.Ops.shift(wb, sh, 'col', 0, 1);
+  OX.Ops.shift(wb, sh, 'row', 0, 1);
+  const cf = sh.condFormats[0].ranges.map(function (g) { return OX.rangeAddr(g.r1, g.c1, g.r2, g.c2); });
+  T.eq(cf.join(' '), '4:5 C:C', 'rule ranges');
+  T.eq(sh.charts.map(function (c) { return c.range; }).join(' '), '4:5 C:D', 'chart ranges');
+  OX.Ops.shift(wb, sh, 'col', 0, -1);
+  OX.Ops.shift(wb, sh, 'row', 0, -1);
+  T.eq(sh.charts.map(function (c) { return c.range; }).join(' '), '3:4 B:C', 'after deleting');
+});

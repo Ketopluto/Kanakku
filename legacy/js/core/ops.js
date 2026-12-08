@@ -594,6 +594,8 @@
     const lo = axis === 'row' ? 'r1' : 'c1', hi = axis === 'row' ? 'r2' : 'c2';
     const max = axis === 'row' ? OX.MAX_ROWS : OX.MAX_COLS;
     const r = Object.assign({}, rect);
+    // whole rows stay whole rows as columns move (whole columns as rows move), as Excel keeps $3:$4
+    if (r[lo] === 0 && r[hi] === max - 1) return r;
     if (count > 0) {
       if (r[lo] >= at) r[lo] += count;
       if (r[hi] >= at) r[hi] = Math.min(max - 1, r[hi] + count);

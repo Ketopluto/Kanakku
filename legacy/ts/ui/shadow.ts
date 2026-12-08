@@ -105,7 +105,7 @@
           hiddenRows: Array.from(sh.hiddenRows), hiddenCols: Array.from(sh.hiddenCols), filterHidden: Array.from(sh.filterHidden),
           rowStyles: pairs(sh.rowStyles), colStyles: pairs(sh.colStyles), colWidths: pairs(sh.colWidths), rowHeights: pairs(sh.rowHeights),
           freeze: [sh.freezeRows || 0, sh.freezeCols || 0], condFormats: sh.condFormats, validations: sh.validations,
-          tables: sh.tables || [], autoFilter: sh.autoFilter || null
+          tables: sh.tables || [], autoFilter: sh.autoFilter || null, charts: sh.charts || []
         };
       }),
       names: names

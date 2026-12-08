@@ -245,8 +245,22 @@ def table_step():
              "cond": rnd.choice([None, {"op": "gt", "v": "2"}, {"op": "contains", "v": "a"}])}]
 
 
+def chart_step():
+    """A chart over a range written as the UI writes it, or as a file might (absolute, whole rows or columns,
+    another sheet's, a PivotChart's empty one)."""
+    s = 0 if rnd.random() < .85 else 1
+    r, c = rnd.randrange(10), rnd.randrange(COLS)
+    a = f"{chr(65 + c)}{r + 1}"
+    b = f"{chr(65 + min(COLS - 1, c + rnd.randrange(3)))}{min(10, r + 1 + rnd.randrange(5))}"
+    rng = rnd.choice([f"{a}:{b}", a, f"${a[0]}${a[1:]}:{b}", f"{a[0]}:{b[0]}", f"{r + 1}:{r + 3}", f"Sheet2!{a}:{b}", "", "nonsense"])
+    return [{"op": "chart", "s": s, "range": rng}]
+
+
 steps = []
 for _ in range(N):
+    if TABLES and rnd.random() < .04:
+        steps.extend(chart_step())
+        continue
     if TABLES and rnd.random() < .25:
         steps.extend(table_step())
         continue

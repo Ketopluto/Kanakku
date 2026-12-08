@@ -59,6 +59,7 @@ steps.forEach((st, i) => {
     }
     else if (st.op === 'typed') OX.Tables.afterTyping(wb, wb.sheets[st.s], st.r, st.c);
     else if (st.op === 'tcreate') OX.Tables.create(wb, wb.sheets[st.s], rectOf(st.rect), { hasHeaders: st.headers !== false, name: st.name || undefined, style: st.style || undefined });
+    else if (st.op === 'chart') wb.sheets[st.s].charts.push({ id: 'c' + wb.sheets[st.s].charts.length, range: st.range });
     else if (st.op === 'autofilter') OX.Ops.setAutoFilter(wb, wb.sheets[st.s], st.rect ? rectOf(st.rect) : null);
     else if (st.op === 'afcol') {
       const sh = wb.sheets[st.s], af = sh.autoFilter;
@@ -131,7 +132,8 @@ steps.forEach((st, i) => {
       b1(t.showBandedRows) + b1(t.showBandedColumns) + b1(t.showFirstColumn) + b1(t.showLastColumn) + b1(t.showFilterButton) + '|' +
       t.columns.map(c => [c.name, o(c.calcFormula), o(c.totalsFn), o(c.totalsLabel), o(c.totalsFormula)].join('~')).join('^') + '|' + canonJSON(t.filters || {})).join(';');
     const af = sh.autoFilter ? [sh.autoFilter.r1, sh.autoFilter.c1, sh.autoFilter.r2, sh.autoFilter.c2].join(' ') + ' ' + canonJSON(sh.autoFilter.filters || {}) : '';
-    return sh.name + '{' + ts + '}<' + af + '>(' + Array.from(sh.filterHidden).sort((x, y) => x - y).join(',') + ')';
+    return sh.name + '{' + ts + '}<' + af + '>(' + Array.from(sh.filterHidden).sort((x, y) => x - y).join(',') + ')' +
+      '[' + sh.charts.map(function (ch) { return ch.range; }).join(',') + ']';
   }).join('/');
   out.push(cells.join(',') + '|' + wb.circular.join(';') + '|' + held.join(',') + '|' + merges + '|' + typed.join(',') + '|' + shown.join(',') + '|' + notes.join(',') + '|' + styles.join(',') + '|' + enc(book + '#' + tables) + '|' + cond.join(',') + '|' + valid.join(','));
 });

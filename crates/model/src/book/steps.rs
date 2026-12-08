@@ -170,6 +170,9 @@ pub fn load(snap: &Json) -> Book {
         for t in sh["tables"].as_array().unwrap_or(&empty) {
             b.sheets[i].tables.push(Table::from_json(t));
         }
+        if let Some(list) = sh["charts"].as_array() {
+            b.sheets[i].charts.clone_from(list);
+        }
         if sh["autoFilter"].is_object() {
             let af = &sh["autoFilter"];
             b.sheets[i].auto_filter = Some(AutoFilter { rect: rect_json(af), filters: filters_json(&af["filters"]) });
@@ -307,6 +310,11 @@ fn apply_table(b: &mut Book, s: usize, st: &Json) {
                 b.recalc();
                 b.after_typing(s, r, c);
             }
+            return;
+        }
+        "chart" => {
+            let id = format!("c{}", b.sheets[s].charts.len());
+            b.sheets[s].charts.push(serde_json::json!({ "id": id, "range": st["range"].clone() }));
             return;
         }
         "autofilter" => {
@@ -519,7 +527,7 @@ fn apply_step(b: &mut Book, st: &Json) {
         "copytext" | "pastetext" | "pasterows" => apply_text(b, s, st),
         "merge" => b.merge(s, rect(st)),
         "unmerge" => b.unmerge(s, rect(st)),
-        op if op.starts_with('t') || op.starts_with("af") || op == "autofilter" || op == "applyfilter" || op == "typed" => {
+        op if op.starts_with('t') || op.starts_with("af") || op == "autofilter" || op == "applyfilter" || op == "typed" || op == "chart" => {
             apply_table(b, s, st);
         }
         _ => {}
