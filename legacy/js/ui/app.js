@@ -773,6 +773,7 @@
             } else self.alert('Reference isn\'t valid.');
           }
           self.focusGrid();
+          self.onSelectionChange(); // the box shows the active cell (or the name) again
         } else if (e.key === 'Escape') { self.onSelectionChange(); self.focusGrid(); }
       });
       nb.addEventListener('focus', function () { nb.select(); });

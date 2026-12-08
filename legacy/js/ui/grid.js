@@ -306,7 +306,11 @@
             this.fillPreview = null;
             this.movePreview = null;
             this.dragging = null;
-            this.autoTimer = null;
+            /** Scrolling while a drag is held past the grid's edge (autoScroll): per-frame step and what to redo after it. */
+            this.autoState = null;
+            this.autoRaf = 0;
+            /** A column or row being resized: its new size (sheet px) shown before the drag ends (startResize). */
+            this.live = null;
             this.app = app;
             this.host = host;
             this.canvas = document.createElement('canvas');
@@ -459,14 +463,22 @@
         // ----- geometry -----
         ensureAxes() {
             const sh = this.sheet;
-            const key = this.wb.version + ':' + sh.id + ':' + this.zoom + ':' + sh.hiddenRows.size + ':' + sh.filterHidden.size + ':' + sh.hiddenCols.size + ':' + sh.colWidths.size + ':' + sh.rowHeights.size;
+            const lv = this.live;
+            const key = this.wb.version + ':' + sh.id + ':' + this.zoom + ':' + sh.hiddenRows.size + ':' + sh.filterHidden.size + ':' + sh.hiddenCols.size + ':' + sh.colWidths.size + ':' + sh.rowHeights.size + (lv ? ':' + lv.axis + lv.targets[0] + '-' + lv.targets[lv.targets.length - 1] + '=' + lv.size : '');
             if (this.axisKey === key && this.rowAxis)
                 return;
             this.axisKey = key;
             const z = this.zoom;
-            const scale = function (m) { const o = new Map(); m.forEach(function (v, k) { o.set(k, Math.round(v * z)); }); return o; };
-            this.rowAxis = new Axis(Math.round(sh.defaultRowHeight * z), scale(sh.rowHeights), sh.hiddenRows, sh.filterHidden, X.ROWS());
-            this.colAxis = new Axis(Math.round(sh.defaultColWidth * z), scale(sh.colWidths), sh.hiddenCols, null, X.MAX_COLS);
+            const scale = function (m, axis) {
+                const o = new Map();
+                m.forEach(function (v, k) { o.set(k, Math.round(v * z)); });
+                if (lv && lv.axis === axis)
+                    for (const i of lv.targets)
+                        o.set(i, Math.round(lv.size * z));
+                return o;
+            };
+            this.rowAxis = new Axis(Math.round(sh.defaultRowHeight * z), scale(sh.rowHeights, 'row'), sh.hiddenRows, sh.filterHidden, X.ROWS());
+            this.colAxis = new Axis(Math.round(sh.defaultColWidth * z), scale(sh.colWidths, 'col'), sh.hiddenCols, null, X.MAX_COLS);
             const maxRowDigits = String(Math.max(1000, this.lastVisibleRowGuess || 0)).length;
             this.rowHeaderW = this.showHeaders ? Math.max(36, Math.round((maxRowDigits * 8 + 14) * Math.max(0.8, Math.min(z, 1.5)))) : 0;
             this.headerH = this.showHeaders ? Math.round(this.colHeaderH * Math.max(0.8, Math.min(z, 1.5))) : 0;
@@ -1656,7 +1668,7 @@
             if (ed.active && ed.canPoint()) {
                 ed.beginPoint(h.r, h.c, app.sheet);
                 this.dragging = 'point';
-                const move = function (ev) { const q = self.localXY(ev); const hh = self.hit(q.x, q.y); ed.extendPoint(hh.r, hh.c); self.autoScroll(q); };
+                const move = function (ev) { const q = self.localXY(ev); const hh = self.hit(q.x, q.y); ed.extendPoint(hh.r, hh.c); self.autoScroll(q, function () { move(ev); }); };
                 const up = function () { self.dragging = null; window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); self.stopAutoScroll(); ed.focus(); };
                 window.addEventListener('mousemove', move);
                 window.addEventListener('mouseup', up);
@@ -1690,7 +1702,7 @@
                 };
                 setCols(h.c);
                 this.dragging = 'cols';
-                const move = function (ev) { const q = self.localXY(ev); const hh = self.hit(q.x, Math.max(q.y, self.headerH + 1)); self.sel.ranges.pop(); const rect = { r1: 0, c1: Math.min(startC, hh.c), r2: X.ROWS() - 1, c2: Math.max(startC, hh.c) }; self.sel.ranges.push(rect); app.onSelectionChange(); self.requestRender(); self.autoScroll(q); };
+                const move = function (ev) { const q = self.localXY(ev); const hh = self.hit(q.x, Math.max(q.y, self.headerH + 1)); self.sel.ranges.pop(); const rect = { r1: 0, c1: Math.min(startC, hh.c), r2: X.ROWS() - 1, c2: Math.max(startC, hh.c) }; self.sel.ranges.push(rect); app.onSelectionChange(); self.requestRender(); self.autoScroll(q, function () { move(ev); }); };
                 const up = function () { self.dragging = null; window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); self.stopAutoScroll(); };
                 window.addEventListener('mousemove', move);
                 window.addEventListener('mouseup', up);
@@ -1710,7 +1722,7 @@
                 app.onSelectionChange();
                 this.requestRender();
                 this.dragging = 'rows';
-                const move = function (ev) { const q = self.localXY(ev); const hh = self.hit(Math.max(q.x, self.rowHeaderW + 1), q.y); self.sel.ranges.pop(); self.sel.ranges.push({ r1: Math.min(startR, hh.r), c1: 0, r2: Math.max(startR, hh.r), c2: X.MAX_COLS - 1 }); app.onSelectionChange(); self.requestRender(); self.autoScroll(q); };
+                const move = function (ev) { const q = self.localXY(ev); const hh = self.hit(Math.max(q.x, self.rowHeaderW + 1), q.y); self.sel.ranges.pop(); self.sel.ranges.push({ r1: Math.min(startR, hh.r), c1: 0, r2: Math.max(startR, hh.r), c2: X.MAX_COLS - 1 }); app.onSelectionChange(); self.requestRender(); self.autoScroll(q, function () { move(ev); }); };
                 const up = function () { self.dragging = null; window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); self.stopAutoScroll(); };
                 window.addEventListener('mousemove', move);
                 window.addEventListener('mouseup', up);
@@ -1722,33 +1734,72 @@
                 const q = self.localXY(ev);
                 const hh = self.hit(Math.max(q.x, self.rowHeaderW + 1), Math.max(q.y, self.headerH + 1));
                 self.select(hh.r, hh.c, true);
-                self.autoScroll(q);
+                self.autoScroll(q, function () { move(ev); });
             };
-            const up = function () { self.dragging = null; window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); self.stopAutoScroll(); };
+            // the Name Box shows "3R x 2C" during the drag and the active cell again after it (as Excel's does)
+            const up = function () { self.dragging = null; window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); self.stopAutoScroll(); app.onSelectionChange(); };
             window.addEventListener('mousemove', move);
             window.addEventListener('mouseup', up);
         }
-        autoScroll(q) {
+        /**
+         * While a drag is held past an edge of the grid, scrolls once per display frame, by more the further past the
+         * edge the pointer is (as Excel speeds up), and redoes the drag's move (tick) after each step so the selection,
+         * fill or move follows the scrolling even when the mouse stays still.
+         */
+        autoScroll(q, tick) {
             const self = this;
-            const dx = q.x > this.scroller.clientWidth - 10 ? 20 : (q.x < this.rowHeaderW + this.frozenW && this.scroller.scrollLeft > 0 ? -20 : 0);
-            const dy = q.y > this.scroller.clientHeight - 10 ? 20 : (q.y < this.headerH + this.frozenH && this.scrollY > 0 ? -20 : 0);
-            this.stopAutoScroll();
-            if (dx || dy)
-                this.autoTimer = setInterval(function () { self.scroller.scrollLeft += dx; self.scrollY += dy; }, 40);
+            const speed = function (over) { return Math.min(90, 4 + over * 0.5); };
+            const right = this.scroller.clientWidth - 10, bottom = this.scroller.clientHeight - 10;
+            const left = this.rowHeaderW + this.frozenW, top = this.headerH + this.frozenH;
+            const dx = q.x > right ? speed(q.x - right) : (q.x < left && this.scroller.scrollLeft > 0 ? -speed(left - q.x) : 0);
+            const dy = q.y > bottom ? speed(q.y - bottom) : (q.y < top && this.scrollY > 0 ? -speed(top - q.y) : 0);
+            if (!dx && !dy) {
+                this.stopAutoScroll();
+                return;
+            }
+            this.autoState = { dx: dx, dy: dy, tick: tick || null };
+            if (this.autoRaf)
+                return;
+            const step = function () {
+                const s = self.autoState;
+                if (!s) {
+                    self.autoRaf = 0;
+                    return;
+                }
+                self.scroller.scrollLeft += s.dx;
+                self.scrollY = self.scrollY + s.dy;
+                self.autoRaf = requestAnimationFrame(step);
+                if (s.tick)
+                    s.tick();
+            };
+            this.autoRaf = requestAnimationFrame(step);
         }
-        stopAutoScroll() { if (this.autoTimer) {
-            clearInterval(this.autoTimer);
-            this.autoTimer = null;
+        stopAutoScroll() { this.autoState = null; if (this.autoRaf) {
+            cancelAnimationFrame(this.autoRaf);
+            this.autoRaf = 0;
         } }
         firstVisibleRow() { this.ensureAxes(); return this.rowAxis.indexAt(this.rowY(this.sheet.freezeRows) + this.scrollY); }
         firstVisibleCol() { this.ensureAxes(); return this.colAxis.indexAt(this.colX(this.sheet.freezeCols) + this.scroller.scrollLeft); }
         visibleRowCount() { this.ensureAxes(); return Math.max(1, Math.floor((this.cssH - this.headerH - this.frozenH) / (this.rowAxis.def || 20)) - 1); }
+        /**
+         * Drags a column's or row's border: the column (row), and every other selected whole column (row) with it,
+         * takes the new size as the pointer moves, as in Excel; the size is set (one undo step) when the button goes
+         * up. A size of 0 hides them.
+         */
         startResize(rt, _p, e) {
             const self = this, app = this.app;
             this.dragging = 'resize';
-            const guide = document.createElement('div');
-            guide.className = 'resize-guide ' + rt.axis;
-            this.host.appendChild(guide);
+            // the columns (rows) that resize together: the selected whole columns (rows), if this one is among them
+            let targets = [rt.index];
+            const selR = this.sel.ranges.find(function (x) {
+                return rt.axis === 'col' ? x.r1 === 0 && x.r2 === X.ROWS() - 1 && rt.index >= x.c1 && rt.index <= x.c2 : x.c1 === 0 && x.c2 === X.MAX_COLS - 1 && rt.index >= x.r1 && rt.index <= x.r2;
+            });
+            if (selR) {
+                targets = [];
+                const a = rt.axis === 'col' ? selR.c1 : selR.r1, b = rt.axis === 'col' ? selR.c2 : selR.r2;
+                for (let i = a; i <= b; i++)
+                    targets.push(i);
+            }
             const tip = document.createElement('div');
             tip.className = 'resize-tip';
             this.host.appendChild(tip);
@@ -1758,17 +1809,22 @@
                 const q = self.localXY(ev);
                 if (rt.axis === 'col') {
                     size = Math.max(0, q.x - rt.start);
-                    guide.style.left = q.x + 'px';
                     tip.textContent = 'Width: ' + (Math.max(0, (size / z - 5) / 7)).toFixed(2) + ' (' + Math.round(size / z) + ' pixels)';
                     tip.style.left = (q.x + 8) + 'px';
                     tip.style.top = '2px';
                 }
                 else {
                     size = Math.max(0, q.y - rt.start);
-                    guide.style.top = q.y + 'px';
                     tip.textContent = 'Height: ' + (size / z * 0.75).toFixed(2) + ' (' + Math.round(size / z) + ' pixels)';
                     tip.style.left = '4px';
                     tip.style.top = (q.y + 8) + 'px';
+                }
+                // the grid redraws at the new size (not for a drag that unhides a hidden one: the tip shows the size). A
+                // selection of thousands of columns or rows (Select All, say) previews the dragged one only, as the axes
+                // are rebuilt every frame.
+                if (!rt.hidden) {
+                    self.live = { axis: rt.axis, targets: targets.length > 256 ? [rt.index] : targets, size: Math.max(1, Math.round(size / z)) };
+                    self.requestRender();
                 }
             };
             move(e);
@@ -1776,24 +1832,18 @@
                 self.dragging = null;
                 window.removeEventListener('mousemove', move);
                 window.removeEventListener('mouseup', up);
-                guide.remove();
                 tip.remove();
                 const s = Math.round(size / z);
-                // apply to all selected full columns/rows if the resized one is part of the selection
-                let targets = [rt.index];
-                const sel = self.sel.ranges;
+                const done = function () { self.live = null; self.axisKey = null; self.requestRender(); };
                 if (rt.axis === 'col') {
-                    const r = sel.find(function (x) { return x.r1 === 0 && x.r2 === X.ROWS() - 1 && rt.index >= x.c1 && rt.index <= x.c2; });
-                    if (r) {
-                        targets = [];
-                        for (let c = r.c1; c <= r.c2; c++)
-                            targets.push(c);
-                    }
                     if (X.BigUI && X.BigUI.isBig(app.sheet)) {
+                        if (self.live)
+                            self.live.size = Math.max(16, s);
                         targets.forEach(function (c) { app.sheet.t.setColumnProps(c, { width: Math.max(16, s) }); });
-                        setTimeout(function () { app.sheet.refreshInfo(); }, 30);
+                        setTimeout(function () { Promise.resolve(app.sheet.refreshInfo()).then(done, done); }, 30);
                         return;
                     }
+                    done();
                     if (s === 0)
                         X.Ops.hide(app.wb, app.sheet, 'col', targets[0], targets[targets.length - 1], true);
                     else {
@@ -1802,12 +1852,7 @@
                     }
                 }
                 else {
-                    const r = sel.find(function (x) { return x.c1 === 0 && x.c2 === X.MAX_COLS - 1 && rt.index >= x.r1 && rt.index <= x.r2; });
-                    if (r) {
-                        targets = [];
-                        for (let i = r.r1; i <= r.r2; i++)
-                            targets.push(i);
-                    }
+                    done();
                     if (s === 0)
                         X.Ops.hide(app.wb, app.sheet, 'row', targets[0], targets[targets.length - 1], true);
                     else {
@@ -1842,7 +1887,7 @@
                     target = dc > 0 ? { r1: src.r1, c1: src.c1, r2: src.r2, c2: h.c } : { r1: src.r1, c1: h.c, r2: src.r2, c2: src.c2 };
                 self.fillPreview = target;
                 self.requestRender();
-                self.autoScroll(q);
+                self.autoScroll(q, function () { move(ev); });
             };
             const up = function (ev) {
                 self.dragging = null;
@@ -1877,7 +1922,7 @@
                 dest = { r1: r1, c1: c1, r2: r1 + src.r2 - src.r1, c2: c1 + src.c2 - src.c1 };
                 self.movePreview = dest;
                 self.requestRender();
-                self.autoScroll(q);
+                self.autoScroll(q, function () { move(ev); });
             };
             const up = function (ev) {
                 self.dragging = null;
