@@ -64,6 +64,8 @@
     queries: 0,
     /** Whether the synchronous channel is available. */
     sync: false,
+    /** Data tables that changed and were read again by the formulas reading them. */
+    tablesChanged: 0,
     /** Workbooks handed to Rust in the background (v0 calculating meanwhile): done, and attempts given up
      *  because the workbook was edited while its snapshot went over. */
     handovers: 0, handoverRetries: 0,
@@ -152,8 +154,8 @@
     wb.names.forEach(function (n: Any) { names.push({ name: n.name, f: '=' + X.Formula.toString(n.ast), scope: n.sheet || null }); });
     return {
       sheets: wb.sheets.map(function (sh: Any) {
-        // a data table's cells are in its own store: formulas read it as an empty sheet, in v0 as in Rust
-        if (sh.kind === 'table') return { name: sh.name, cells: [], merges: [], hiddenRows: [], hiddenCols: [], filterHidden: [], rowStyles: [], colStyles: [], colWidths: [], rowHeights: [], freeze: [0, 0], condFormats: [], validations: [], tables: [], autoFilter: null, charts: [] };
+        // a data table's cells are in its own store: the Rust workbook reads them from there (`dataTable`)
+        if (sh.kind === 'table') return { name: sh.name, dataTable: sh.tableId || null, cells: [], merges: [], hiddenRows: [], hiddenCols: [], filterHidden: [], rowStyles: [], colStyles: [], colWidths: [], rowHeights: [], freeze: [0, 0], condFormats: [], validations: [], tables: [], autoFilter: null, charts: [] };
         const cells: Any[] = [];
         sh.cells.forEach(function (cell: Any, k: number) { cells.push([Math.floor(k / 16384), k % 16384, cellJson(cell)]); });
         const pairs = function (m: Map<number, unknown>): Any[] { return Array.from(m.entries()); };
@@ -572,8 +574,20 @@
       return { vals: vals, spills: spills };
     };
     const rust = read(), rustCirc = wb.circular.length;
+    // v0 reads a sheet's own cells, and a data table's are in its store: for the check, the rows the page
+    // has loaded are put in as cells (all of them, or the check fails), and taken out again after
+    const lent: Any[] = [];
+    wb.sheets.forEach(function (sh: Any) {
+      if (sh.kind !== 'table' || !sh.info || typeof sh.isLoaded !== 'function' || sh.cells.size) return;
+      if (sh.info.rows > 200000 || !sh.isLoaded(sh.info.rows)) return;
+      for (let r = 0; r <= sh.info.rows; r++) for (let c = 0; c < sh.ncols; c++) {
+        const v = sh.getValue(r, c);
+        if (v !== null && v !== undefined && v !== '') sh.cells.set(r * 16384 + c, { v: v });
+      }
+      lent.push(sh);
+    });
     fallback++;
-    try { wb._lastFullPass = 0; origRecalc.call(wb); } finally { fallback--; }
+    try { wb._lastFullPass = 0; origRecalc.call(wb); } finally { fallback--; for (const sh of lent) sh.cells.clear(); }
     const v0 = read();
     const out: string[] = [];
     if (rustCirc || wb.circular.length) return out; // values under a circular reference depend on the order
@@ -903,6 +917,31 @@
     if (s < 0 || sheet.kind === 'table' || rule !== X.Ops.validationAt(sheet, r, c)) return list0.apply(this, arguments);
     try { stats.queries++; return query(wb, { kind: 'list', s: s, r: r, c: c }); } catch (e) { return list0.apply(this, arguments); }
   };
+
+  // a data table changed (edited, sorted, filtered, columns added): formulas reading it calculate again
+  const BS = X.BigSheet;
+  const tableChanged = function (sh: Any): void {
+    const wb = sh && sh.wb;
+    if (!wb || !loaded.has(wb) || !owns(wb)) return;
+    const s = idx(wb, sh);
+    if (s < 0) return;
+    setTimeout(function () {
+      if (!loaded.has(wb) || !owns(wb) || deferring > 0 || depth > 0 || wb._tx) { if (loaded.has(wb)) { loaded.delete(wb); owns(wb); } return; }
+      try {
+        const res = callSync('calc_apply', { id: idOf(wb), steps: [{ op: 'tablechanged', s: s }], opts: { tz: tz(), calc: wb.calcMode !== 'manual', full: false, fresh: [], spills: false } }) as Result;
+        stats.tablesChanged++;
+        if (res.changes) applyChanges(wb, res.changes, true);
+        else wb._needsCalc = true;
+        const A = X.app;
+        if (A && A.wb === wb) { A.grid.requestRender(); A.updateFormulaBar(); A.updateStatus(); }
+      } catch (e) { loaded.delete(wb); say('error: ' + (e instanceof Error ? e.message : String(e))); }
+    }, 0);
+  };
+  if (BS && BS.prototype) {
+    const setInfo0 = BS.prototype.setInfo, reload0 = BS.prototype.reloadRow;
+    BS.prototype.setInfo = function (this: Any) { const r = setInfo0.apply(this, arguments); tableChanged(this); return r; };
+    BS.prototype.reloadRow = function (this: Any) { const r = reload0.apply(this, arguments); tableChanged(this); return r; };
+  }
 
   install();
   // the IPC key, from the request `invoke` makes (the synchronous channel sends it as `invoke` does)

@@ -59,11 +59,28 @@ fn check() -> Result<(), String> {
 /// Replaces (or starts) the Rust workbook `id` with one built from a snapshot of the page's; the next answer
 /// reports every formula's value.
 #[tauri::command]
-pub fn calc_load(state: State<'_, Calc>, webview: tauri::Webview, id: u64, snapshot: Value, tz: Option<i32>) -> Result<f64, String> {
+pub fn calc_load(
+    app: tauri::AppHandle,
+    engine: State<'_, crate::engine::Engine>,
+    state: State<'_, Calc>,
+    webview: tauri::Webview,
+    id: u64,
+    snapshot: Value,
+    tz: Option<i32>,
+) -> Result<f64, String> {
     check()?;
     let t0 = std::time::Instant::now();
     let mut book = steps::load(&snapshot);
     book.set_utc_offset(tz.unwrap_or(0));
+    // data tables shown as sheets: their cells are read from the table (only ids the engine knows)
+    for (s, sh) in snapshot["sheets"].as_array().map(Vec::as_slice).unwrap_or_default().iter().enumerate() {
+        if let Some(tid) = sh["dataTable"].as_str() {
+            // a table no longer stored reads as an empty sheet, as in the page
+            if let Ok(t) = engine.table(&app, tid) {
+                book.set_external(s, Some(std::sync::Arc::new(crate::engine::TableRows(t))));
+            }
+        }
+    }
     let mut all = state.0.lock().map_err(|_| "calc lock")?;
     let win = all.entry(webview.label().to_string()).or_default();
     // the states kept for undo stay: they are states the page's workbook had

@@ -259,6 +259,8 @@ fn apply_sheet(b: &mut Book, s: usize, st: &Json) {
     match text(&st["op"]) {
         "cf" => b.sheets[s].cond_formats.push(RangeRule::from_json(&st["rule"])),
         "dv" => b.sheets[s].validations.push(RangeRule::from_json(&st["rule"])),
+        // the data table shown as this sheet changed
+        "tablechanged" => b.external_changed(s),
         // a sheet's conditional formats or validations replaced (`kind`: "cf" or "dv")
         "rules" => {
             let list: Vec<RangeRule> = st["rules"].as_array().map(|l| l.iter().map(RangeRule::from_json).collect()).unwrap_or_default();
@@ -556,7 +558,7 @@ fn apply_step(b: &mut Book, st: &Json) {
             }
         }
         "rename" | "resheet" | "movesheet" | "movesheetto" | "addsheet" | "removesheet" | "note" | "borders" | "cf"
-        | "dv" | "rules" | "colwidth" | "rowheight" | "freeze" => apply_sheet(b, s, st),
+        | "dv" | "rules" | "tablechanged" | "colwidth" | "rowheight" | "freeze" => apply_sheet(b, s, st),
         "copytext" | "pastetext" | "pasterows" => apply_text(b, s, st),
         "merge" => b.merge(s, rect(st)),
         "unmerge" => b.unmerge(s, rect(st)),

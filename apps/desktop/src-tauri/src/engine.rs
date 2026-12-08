@@ -61,7 +61,7 @@ impl Engine {
         r.clone().ok_or_else(|| "no data folder".into())
     }
 
-    fn table(&self, app: &AppHandle, id: &str) -> Res<Arc<RwLock<Table>>> {
+    pub(crate) fn table(&self, app: &AppHandle, id: &str) -> Res<Arc<RwLock<Table>>> {
         if !valid_id(id) {
             return Err(format!("unknown data table {id}"));
         }
@@ -690,6 +690,58 @@ pub async fn native_delete(app: AppHandle, engine: State<'_, Engine>, id: String
     fs::remove_dir_all(engine.root(&app)?.join(&id)).map_err(err)
 }
 
+/// A data table as the cells of a sheet, for formulas the Rust workbook calculates (`calc.rs`): row 0 the
+/// column names, then the rows as the table shows them (sorted, filtered), edits included.
+pub(crate) struct TableRows(pub(crate) Arc<RwLock<Table>>);
+
+impl model::book::external::Rows for TableRows {
+    fn shape(&self) -> (u64, u32) {
+        self.0.read().map_or((0, 0), |t| (t.display_rows(), u32::try_from(t.meta.cols.len()).unwrap_or(0)))
+    }
+    fn header(&self, col: u32) -> calc::Value {
+        self.0
+            .read()
+            .ok()
+            .and_then(|t| t.meta.cols.get(col as usize).map(|c| calc::Value::text(&c.name)))
+            .unwrap_or(calc::Value::Blank)
+    }
+    fn column(&self, col: u32, row0: u64, count: usize) -> Vec<calc::Value> {
+        use model::colstore::{T_BOOL, T_ERR, T_TEXT};
+        let Ok(table) = self.0.read() else { return Vec::new() };
+        let mut out = Vec::with_capacity(count);
+        // in pieces: native_rows' limit
+        let mut at = row0;
+        while out.len() < count {
+            let want = (count - out.len()).min(10_000);
+            let Ok(p) = table.get_rows(at, want, col as usize, col as usize) else { break };
+            let Some(cp) = p.cols.into_iter().next() else { break };
+            if p.count == 0 {
+                break;
+            }
+            for i in 0..p.count {
+                let num = cp.v.get(i).copied().unwrap_or(0.0);
+                out.push(match cp.t.get(i).copied().unwrap_or(0) {
+                    T_NUM => calc::Value::Num(num),
+                    T_TEXT => calc::Value::text(cp.s.as_ref().and_then(|s| s.get(i)).and_then(Option::as_deref).unwrap_or("")),
+                    T_BOOL => calc::Value::Bool(num != 0.0),
+                    T_ERR => calc::Value::Err(
+                        model::colview::ERRORS
+                            .iter()
+                            .zip(0u8..)
+                            .find(|x| (f64::from(x.1) - num).abs() < 0.5)
+                            .map(|x| *x.0)
+                            .and_then(calc::ErrCode::from_text)
+                            .unwrap_or(calc::ErrCode::Value),
+                    ),
+                    _ => calc::Value::Blank,
+                });
+            }
+            at += p.count as u64;
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -702,3 +754,4 @@ mod tests {
         }
     }
 }
+

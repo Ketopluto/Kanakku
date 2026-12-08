@@ -24,6 +24,7 @@ use numfmt::input::Input;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value as Json;
 
+pub mod external;
 mod filter;
 mod incr;
 pub mod mirror;
@@ -171,6 +172,8 @@ pub struct Sheet {
     spill: RefCell<FxHashMap<u64, (u64, u64)>>,
     /// The previous pass's spills, while a full pass runs.
     prev_spill: RefCell<Option<FxHashMap<u64, (u64, u64)>>>,
+    /// Cells that live elsewhere (a data table shown as this sheet): read from there, the sheet's own empty.
+    pub(crate) external: Option<Arc<external::External>>,
 }
 
 impl Sheet {
@@ -467,6 +470,24 @@ impl Book {
         }
         self.edited.clear();
         self.edited_set.clear();
+    }
+
+    /// Makes a sheet show cells that live elsewhere (a data table), or its own again (`None`). Formulas
+    /// reading it are calculated again.
+    pub fn set_external(&mut self, sheet: usize, rows: Option<Arc<dyn external::Rows>>) {
+        if let Some(sh) = self.sheets.get_mut(sheet) {
+            sh.external = rows.map(|r| Arc::new(external::External::new(r)));
+            self.structure_changed();
+        }
+    }
+
+    /// The outside cells of a sheet changed (the data table was edited, sorted, filtered): formulas reading
+    /// them are calculated again.
+    pub fn external_changed(&mut self, sheet: usize) {
+        if let Some(x) = self.sheets.get(sheet).and_then(|s| s.external.as_ref()) {
+            x.changed();
+            self.structure_changed();
+        }
     }
 
     /// Something other than cells changed (v0 records an operation): the next recalculation is a full one.
@@ -2254,6 +2275,9 @@ fn uses_subtotal(n: &Node) -> bool {
 impl Host for Book {
     fn cell_value(&self, sheet: usize, r: u32, c: u32) -> Value {
         let Some(sh) = self.sheets.get(sheet) else { return Value::Blank };
+        if let Some(x) = &sh.external {
+            return x.value(r, c);
+        }
         let k = key(r, c);
         if let Some((_, cell)) = sh.cells.get(&k) {
             match &cell.content {
@@ -2271,6 +2295,9 @@ impl Host for Book {
         self.sheet_by_name(name)
     }
     fn used_extent(&self, sheet: usize) -> (u32, u32) {
+        if let Some(x) = self.sheets.get(sheet).and_then(|s| s.external.as_ref()) {
+            return x.extent();
+        }
         self.sheets.get(sheet).and_then(Sheet::used_extent).unwrap_or((0, 0))
     }
     fn lookup_name(&self, name: &str, sheet: usize) -> Option<(Arc<Node>, usize)> {
