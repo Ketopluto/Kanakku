@@ -184,6 +184,11 @@
    * header} or {error}.
    */
   FF.plan = function (sheet, r, c) {
+    const g = FF.gather(sheet, r, c);
+    return g.error ? g : FF.planFrom(g);
+  };
+  /** The sheet part of plan: examples [{r, inputs, output, num}], blanks [{r, inputs}], inputCols, col, names. */
+  FF.gather = function (sheet, r, c) {
     let rect = OX.Ops.currentRegion(sheet, r, c);
     const t = OX.Tables && OX.Tables.at(sheet, r, c);
     let header = -1;
@@ -213,6 +218,12 @@
     }
     if (!examples.length) return { error: 'Type an example of the result you want in the column first, then use Flash Fill.' };
     if (!blanks.length) return { error: 'There are no blank cells below or beside your examples to fill.' };
+    const names = cols.map(function (cc) { return header >= 0 ? text(header, cc) : OX.colToName(cc); });
+    return { examples: examples, blanks: blanks, inputCols: cols, col: c, names: names };
+  };
+  /** The learning part of plan (in Rust in the desktop app): {program, rows: [{r, value, inputs}], ...} | {error}. */
+  FF.planFrom = function (g) {
+    const examples = g.examples, blanks = g.blanks;
     const learned = FF.learn(examples, blanks.map(function (b) { return b.inputs; }));
     if (!learned) return { error: 'Flash Fill didn\'t recognize a pattern. Type one or two more examples and try again.' };
     const isNum = examples.every(function (e) { return e.num; });
@@ -222,13 +233,13 @@
       if (v !== null) rows.push({ r: b.r, value: v, inputs: b.inputs });
     });
     if (!rows.length) return { error: 'Flash Fill didn\'t recognize a pattern. Type one or two more examples and try again.' };
-    const names = cols.map(function (cc) { return header >= 0 ? text(header, cc) : OX.colToName(cc); });
-    return { program: learned.program, rows: rows, examples: examples, inputCols: cols, col: c, numeric: isNum, describe: FF.describe(learned.program, names) };
+    return { program: learned.program, rows: rows, examples: examples, inputCols: g.inputCols, col: g.col, numeric: isNum, describe: FF.describe(learned.program, g.names) };
   };
   FF.fill = function (wb, sheet, plan) {
     wb.tx('Flash Fill', function () {
       plan.rows.forEach(function (x) {
-        const n = plan.numeric ? OX.parseNumberLike(x.value) : null;
+        // rows the Rust engine planned carry their number (x.num)
+        const n = plan.numeric ? (x.num !== undefined ? x.num : OX.parseNumberLike(x.value)) : null;
         wb.putCell(sheet, x.r, plan.col, { v: n !== null ? n : x.value, f: undefined, q: undefined });
       });
     });
@@ -369,15 +380,37 @@
     sentence: sentence
   };
   /** Apply a text transform to constant text cells in rect. Returns number of cells changed. */
+  /** Text cells (constants) of rect: [{r, c, cell}]. */
+  function textCells(sheet, rect) {
+    const out = [];
+    sheet.cells.forEach(function (cell, k) {
+      const r = Math.floor(k / 16384), c = k % 16384;
+      if (r < rect.r1 || r > rect.r2 || c < rect.c1 || c > rect.c2 || cell.f || typeof cell.v !== 'string') return;
+      out.push({ r: r, c: c, cell: cell });
+    });
+    return out;
+  }
+  /** A transform of many texts at once (in Rust in the desktop app). */
+  DT.transformTexts = function (kind, texts) { return texts.map(DT.TRANSFORMS[kind]); };
+  /** Numbers stored as text, read as typed input: [{value, fmt} | null] (in Rust in the desktop app). */
+  DT.parseNumbers = function (texts) {
+    return texts.map(function (t) {
+      const s = t.trim().replace(/^'/, '');
+      if (s === '') return null;
+      const p = OX.NumFmt.parseInput(s);
+      return p && typeof p.value === 'number' ? { value: p.value, fmt: p.fmt || null } : null;
+    });
+  };
+  /** Split many texts (in Rust in the desktop app). */
+  DT.splitTexts = function (texts, opts) { return texts.map(function (s) { return DT.split(s, opts); }); };
   DT.transform = function (wb, sheet, rect, kind) {
-    const fn = DT.TRANSFORMS[kind];
     let n = 0;
     wb.tx(kind === 'trim' ? 'Trim Spaces' : kind === 'clean' ? 'Clean' : 'Change Case', function () {
-      sheet.cells.forEach(function (cell, k) {
-        const r = Math.floor(k / 16384), c = k % 16384;
-        if (r < rect.r1 || r > rect.r2 || c < rect.c1 || c > rect.c2 || cell.f || typeof cell.v !== 'string') return;
-        const nv = fn(cell.v);
-        if (nv !== cell.v) { wb.putCell(sheet, r, c, { v: nv, f: undefined, q: cell.q }); n++; }
+      const cells = textCells(sheet, rect);
+      const out = DT.transformTexts(kind, cells.map(function (x) { return x.cell.v; }));
+      cells.forEach(function (x, i) {
+        const nv = out[i];
+        if (nv !== x.cell.v) { wb.putCell(sheet, x.r, x.c, { v: nv, f: undefined, q: x.cell.q }); n++; }
       });
     });
     return n;
@@ -386,13 +419,11 @@
   DT.textToNumbers = function (wb, sheet, rect) {
     let n = 0;
     wb.tx('Convert to Number', function () {
-      sheet.cells.forEach(function (cell, k) {
-        const r = Math.floor(k / 16384), c = k % 16384;
-        if (r < rect.r1 || r > rect.r2 || c < rect.c1 || c > rect.c2 || cell.f || typeof cell.v !== 'string') return;
-        const s = cell.v.trim().replace(/^'/, '');
-        if (s === '') return;
-        const p = OX.NumFmt.parseInput(s);
-        if (!p || typeof p.value !== 'number') return;
+      const cells = textCells(sheet, rect);
+      const parsed = DT.parseNumbers(cells.map(function (x) { return x.cell.v; }));
+      cells.forEach(function (x, i) {
+        const r = x.r, c = x.c, cell = x.cell, p = parsed[i];
+        if (!p) return;
         let st = cell.s;
         if (st && st.nf === '@') st = OX.Style.merge(st, { nf: null });
         if (p.fmt && !(st && st.nf)) st = OX.Style.merge(st, { nf: p.fmt });
@@ -463,11 +494,25 @@
   DT.splitColumn = function (wb, sheet, rect, opts, dest) {
     const d = dest || { r: rect.r1, c: rect.c1 };
     let maxCols = 0;
+    // the texts are split at once unless the output lands on source cells not yet read (below, from the column on)
+    const batch = d.r <= rect.r1 || d.c > rect.c1;
     wb.tx('Text to Columns', function () {
+      let pre = null;
+      if (batch) {
+        const at = [], texts = [];
+        for (let r = rect.r1; r <= rect.r2; r++) if (sheet.getValue(r, rect.c1) !== null) { at.push(r); texts.push(OX.Ops.displayText(sheet, r, rect.c1)); }
+        const out = DT.splitTexts(texts, opts);
+        pre = new Map();
+        at.forEach(function (r, i) { pre.set(r, out[i]); });
+      }
       for (let r = rect.r1; r <= rect.r2; r++) {
-        const v = sheet.getValue(r, rect.c1);
-        if (v === null) continue;
-        const parts = DT.split(OX.Ops.displayText(sheet, r, rect.c1), opts);
+        let parts;
+        if (pre) { parts = pre.get(r); if (!parts) continue; }
+        else {
+          const v = sheet.getValue(r, rect.c1);
+          if (v === null) continue;
+          parts = DT.split(OX.Ops.displayText(sheet, r, rect.c1), opts);
+        }
         maxCols = Math.max(maxCols, parts.length);
         parts.forEach(function (p, j) {
           if (opts.skip && opts.skip[j]) return;

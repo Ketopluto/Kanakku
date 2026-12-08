@@ -576,6 +576,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "datatools"
+version = "0.1.0"
+dependencies = [
+ "calc",
+ "icu_collator",
+ "numfmt",
+ "rustc-hash",
+ "serde_json",
+]
+
+[[package]]
 name = "dbus"
 version = "0.9.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -621,6 +632,7 @@ name = "desktop"
 version = "0.1.0"
 dependencies = [
  "calc",
+ "datatools",
  "io-csv",
  "mimalloc",
  "model",

@@ -76,48 +76,67 @@
     return OX.NumFmt ? OX.NumFmt.format(v, nf || null).text : String(v);
   }
 
-  /** Read the source into field descriptors and row arrays. */
-  function readSource(wb, text, contextSheet) {
+  /** Read the source cells: headings (values and number formats), the non-blank rows, and each column's first
+   *  number format on a number. typeSource types the fields from these (in Rust in the desktop app). */
+  function readRaw(wb, text, contextSheet) {
     const src = resolveSource(wb, text, contextSheet);
     if (src.error) return src;
     const sh = src.sheet, rect = src.rect;
     if (rect.r2 <= rect.r1) return { error: 'The PivotTable source needs a header row and at least one row of data.' };
+    const headers = [], hnfs = [], cols = [];
+    for (let c = rect.c1; c <= rect.c2; c++) { headers.push(sh.getValue(rect.r1, c)); hnfs.push((sh.styleAt(rect.r1, c) || {}).nf || null); cols.push(c); }
+    const rows = [], srcRows = [];
+    const W = cols.length;
+    for (let r = rect.r1 + 1; r <= rect.r2; r++) {
+      const row = new Array(W);
+      let any = false;
+      for (let j = 0; j < W; j++) { const v = sh.getValue(r, cols[j]); row[j] = v === '' ? null : v; if (row[j] !== null) any = true; }
+      if (!any) continue;
+      rows.push(row); srcRows.push(r);
+    }
+    const nfs = cols.map(function (c, j) {
+      for (let i = 0; i < rows.length; i++) if (typeof rows[i][j] === 'number') { const st = sh.styleAt(srcRows[i], c); if (st && st.nf) return st.nf; }
+      return null;
+    });
+    return { headers: headers, hnfs: hnfs, cols: cols, nfs: nfs, rows: rows, srcRows: srcRows, sheet: sh, rect: rect, table: src.table || null };
+  }
+
+  /** Field descriptors from the cells readRaw read: {fields, rows, srcRows, sheet, rect, table} | {error}. */
+  function typeSource(raw) {
     const fields = [], seen = {};
-    for (let c = rect.c1; c <= rect.c2; c++) {
-      let name = displayText(sh.getValue(rect.r1, c), (sh.styleAt(rect.r1, c) || {}).nf).trim();
+    for (let j = 0; j < raw.cols.length; j++) {
+      const c = raw.cols[j];
+      let name = displayText(raw.headers[j], raw.hnfs[j]).trim();
       if (!name) return { error: 'The PivotTable field name is not valid. Every column of the source needs a heading (column ' + (OX.colToName ? OX.colToName(c) : c + 1) + ' is blank).' };
       let n = name, i = 2;
       while (seen[n.toLowerCase()]) n = name + i++;
       seen[n.toLowerCase()] = true;
       fields.push({ name: n, col: c, nf: null, date: false, numeric: false, text: 0, nums: 0, distinct: 0 });
     }
-    const rows = [], srcRows = [];
-    const W = fields.length;
-    for (let r = rect.r1 + 1; r <= rect.r2; r++) {
-      const row = new Array(W);
-      let any = false;
-      for (let j = 0; j < W; j++) { const v = sh.getValue(r, fields[j].col); row[j] = v === '' ? null : v; if (row[j] !== null) any = true; }
-      if (!any) continue;
-      rows.push(row); srcRows.push(r);
-    }
+    const rows = raw.rows;
     // field typing
     fields.forEach(function (f, j) {
       const keys = new Set();
       let dates = 0;
       for (let i = 0; i < rows.length; i++) {
         const v = rows[i][j];
-        if (typeof v === 'number') {
-          f.nums++;
-          if (!f.nf) { const st = sh.styleAt(srcRows[i], f.col); if (st && st.nf) f.nf = st.nf; }
-        } else if (typeof v === 'string') f.text++;
+        if (typeof v === 'number') f.nums++;
+        else if (typeof v === 'string') f.text++;
         if (keys.size < 100000) keys.add(itemKey(v));
       }
+      f.nf = raw.nfs[j] || null;
       if (f.nf && OX.NumFmt && OX.NumFmt.isDateFormat(f.nf)) dates = f.nums;
       f.distinct = keys.size;
       f.numeric = f.nums > 0 && f.nums >= f.text;
       f.date = dates > 0 && dates >= f.text;
     });
-    return { fields: fields, rows: rows, srcRows: srcRows, sheet: sh, rect: rect, table: src.table || null };
+    return { fields: fields, rows: rows, srcRows: raw.srcRows, sheet: raw.sheet, rect: raw.rect, table: raw.table };
+  }
+
+  /** Read the source into field descriptors and row arrays. */
+  function readSource(wb, text, contextSheet) {
+    const raw = readRaw(wb, text, contextSheet);
+    return raw.error ? raw : Pivot.typeSource(raw);
   }
 
   /** Build a data object from plain arrays (tests, recommendations): headers + rows. */
@@ -719,7 +738,7 @@
   const Pivot = OX.Pivot = {
     AGGS: AGGS, AGG_LABEL: AGG_LABEL, SHOW_AS: SHOW_AS, LABEL_OPS: LABEL_OPS, VALUE_OPS: VALUE_OPS, DATE_PARTS: DATE_PARTS, BLANK_LABEL: BLANK_LABEL,
     sourceResolvers: [],
-    resolveSource: resolveSource, readSource: readSource, fromArrays: fromArrays, compute: compute, drillRows: drillRows,
+    resolveSource: resolveSource, readRaw: readRaw, typeSource: typeSource, readSource: readSource, fromArrays: fromArrays, compute: compute, drillRows: drillRows,
     fieldItems: fieldItems, suggest: suggest, normalize: normalize, defaultConfig: defaultConfig, valueName: valueName, itemKey: itemKey,
     displayText: displayText, finish: finish, Acc: Acc
   };

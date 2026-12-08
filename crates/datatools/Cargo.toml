@@ -1,0 +1,18 @@
+[package]
+name = "datatools"
+description = "Data tools engines: PivotTables, Flash Fill, Advanced Filter criteria, cleanup and split (v0 pivot.js, flashfill.js)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+calc = { path = "../calc" }
+icu_collator = "2.1.2"
+numfmt = { path = "../numfmt" }
+rustc-hash = "2"
+serde_json = "1"
+
+[lints]
+workspace = true

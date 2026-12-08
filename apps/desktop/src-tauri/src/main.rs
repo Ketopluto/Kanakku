@@ -21,6 +21,7 @@ mod engine;
 mod files;
 mod recent;
 mod calc;
+mod datatools;
 mod shadow;
 mod spell;
 
@@ -292,6 +293,7 @@ fn main() {
         .manage(shadow::Shadow::default())
         .manage(calc::Calc::default())
         .manage(recent::Recent::default())
+        .manage(datatools::DataTools::default())
         .invoke_handler(tauri::generate_handler![
             bench_log,
             shadow::shadow_enabled,
@@ -309,6 +311,8 @@ fn main() {
             recent::recent_clear,
             spell::spell_check,
             spell::spell_add,
+            datatools::datatools_ready,
+            datatools::datatools,
             take_pending_opens,
             app_quit_ready,
             window_control,
