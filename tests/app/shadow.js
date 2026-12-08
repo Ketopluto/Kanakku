@@ -2,6 +2,8 @@
 // app and matches its values after each, Excel tables and filters included. Works on a fresh workbook of the
 // test profile (shadow mode skips workbooks with data tables). Then makes v0 diverge on purpose, to show a
 // difference is caught.
+// With KANAKKU_RUST_CALC=1 the Rust engine calculates and v0 doesn't: at each checkpoint v0 recalculates the
+// workbook from scratch and every value shown must be what Rust had calculated.
 await table(); // the test file's import is done: it won't add a data table to the workbook below
 for (let i = 0; i < 100 && !(window.__kanakkuShadow && window.__kanakkuShadow.on); i++) await sleep(50);
 const S = window.__kanakkuShadow;
@@ -11,7 +13,19 @@ app.setWorkbook(OX.Workbook.create(2));
 const wb = app.wb, s1 = wb.sheets[0], s2 = wb.sheets[1];
 const R = (a) => { const r = OX.parseRange(a); return { r1: r.r1, c1: r.c1, r2: r.r2, c2: r.c2 }; };
 const put = (sh, cells) => wb.tx('Typing', () => cells.forEach(([a, t]) => { const p = OX.parseAddr(a); wb.setInput(sh, p.r, p.c, t); }));
-const settle = async (what) => { await S.idle(); log(what + ': checked ' + S.checked + ', mismatches ' + S.mismatches); };
+const calc = S.mode === 'calc';
+let verified = 0;
+const settle = async (what) => {
+  await S.idle();
+  if (calc) {
+    if (S.v0calc) throw new Error('v0 calculated ' + S.v0calc + ' cells of a workbook Rust calculates');
+    if (S.failed) throw new Error('the Rust engine failed: ' + S.log.filter(m => /error/.test(m)).join(' || ').slice(0, 2000));
+    const d = S.verify();
+    verified++;
+    if (d.length) throw new Error('after ' + what + ', the values shown are not v0\'s: ' + d.join('; '));
+    log(what + ': exchanged ' + S.checked + ', values written ' + S.written + ', cells asked for afresh ' + S.fresh + '; all agree with v0');
+  } else log(what + ': checked ' + S.checked + ', mismatches ' + S.mismatches);
+};
 
 // typing: constants, formulas, arrays, another sheet, a name
 put(s1, [['A1', '10'], ['A2', '20'], ['A3', '30'], ['A4', 'x'], ['B1', '=A1*2'], ['B2', '=SUM(A1:A3)'], ['B3', '=COUNTA(A:A)']]);
@@ -99,21 +113,21 @@ const ok = S.mismatches;
 if (ok) throw new Error('mismatches: ' + S.log.filter(m => /MISMATCH/.test(m)).join(' || ').slice(0, 3000));
 log('edits sent as steps: ' + S.mirrored + '; snapshots: ' + S.loads + ' ' + JSON.stringify(S.resyncs));
 log('incrementally recalculated in Rust: ' + S.incremental + ' of ' + S.checked);
-if (S.mode === 'calc') {
-  // calculation authority (KANAKKU_RUST_CALC=1): Rust's values were written over v0's, and agreed with them
-  log('calc: change sets applied ' + S.applied + ', values written ' + S.written + ', disagreements ' + S.disagree + ', spill maps ' + S.spillDisagree);
+if (calc) {
+  // the Rust engine calculated (KANAKKU_RUST_CALC=1): its values were shown, and v0 agreed at every checkpoint
+  log('calc: change sets applied ' + S.applied + ', values written ' + S.written + ', checkpoints verified ' + verified + ', v0 cells calculated ' + S.v0calc);
   if (!S.applied || !S.written) throw new Error('no change set was applied');
-  if (S.disagree || S.spillDisagree) throw new Error('Rust and v0 calculated differently: ' + S.log.filter(m => /DISAGREE/.test(m)).join(' || ').slice(0, 2000));
+} else {
+  // a divergence is caught: change a v0 cell behind the shadow's back, then edit something it reads
+  const k = 0 * 16384 + 60; // BI1, away from the table (undo and redo brought it back)
+  s1.cells.set(k, { v: 1000 });
+  put(s1, [['BJ1', '=BI1+1']]);
+  await S.idle();
+  if (S.mismatches !== 1) throw new Error('a divergence was not caught: ' + S.mismatches);
+  log('a divergence is caught: ' + S.log.filter(m => /MISMATCH/.test(m))[0].slice(0, 300));
+  // and reported once: the next edit sends a snapshot and they agree again
+  put(s1, [['BJ2', '=BJ1*2']]);
+  await S.idle();
+  if (S.mismatches !== 1) throw new Error('mismatches after the snapshot: ' + S.mismatches);
 }
-// a divergence is caught: change a v0 cell behind the shadow's back, then edit something it reads
-const k = 0 * 16384 + 60; // BI1, away from the table (undo and redo brought it back)
-s1.cells.set(k, { v: 1000 });
-put(s1, [['BJ1', '=BI1+1']]);
-await S.idle();
-if (S.mismatches !== 1) throw new Error('a divergence was not caught: ' + S.mismatches);
-log('a divergence is caught: ' + S.log.filter(m => /MISMATCH/.test(m))[0].slice(0, 300));
-// and reported once: the next edit sends a snapshot and they agree again
-put(s1, [['BJ2', '=BJ1*2']]);
-await S.idle();
-if (S.mismatches !== 1) throw new Error('mismatches after the snapshot: ' + S.mismatches);
 log('DONE');

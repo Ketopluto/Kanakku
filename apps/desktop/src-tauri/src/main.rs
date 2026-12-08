@@ -20,6 +20,7 @@
 mod engine;
 mod files;
 mod recent;
+mod calc;
 mod shadow;
 mod spell;
 
@@ -260,6 +261,11 @@ fn window_event(win: &tauri::Window, ev: &WindowEvent) {
         WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
             deliver_paths(win.app_handle(), paths.iter().map(|p| p.display().to_string()).collect());
         }
+        WindowEvent::Destroyed => {
+            if let Some(c) = win.try_state::<calc::Calc>() {
+                calc::window_closed(&c, win.label());
+            }
+        }
         _ => {}
     }
 }
@@ -284,6 +290,7 @@ fn main() {
         .manage(PendingOpens::default())
         .manage(files::FileAccess::default())
         .manage(shadow::Shadow::default())
+        .manage(calc::Calc::default())
         .manage(recent::Recent::default())
         .invoke_handler(tauri::generate_handler![
             bench_log,
@@ -291,6 +298,9 @@ fn main() {
             shadow::shadow_mode,
             shadow::shadow_load,
             shadow::shadow_apply,
+            calc::calc_load,
+            calc::calc_apply,
+            calc::calc_drop,
             recent::recent_list,
             recent::recent_note,
             recent::recent_open,

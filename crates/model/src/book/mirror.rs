@@ -78,6 +78,13 @@ impl Mirror {
     /// `{full, sheets: [{s, vals: [[key, value]...], arrs: [[key, rows, cols, [value...]]...], noarr: [key...],
     /// spill: null | [[key, anchor]...]}...], circular: null | [...]}` (keys are v0's `r * 16384 + c`).
     pub fn changes(&mut self, b: &Book) -> Json {
+        self.changes_with(b, &[], false)
+    }
+
+    /// [`Mirror::changes`], with cells the page has replaced or moved (`fresh`: `(sheet, key)`; their value and
+    /// array are reported whatever was reported before at that key), and with every sheet's spill map when
+    /// `all_spills` (an operation may have moved the page's).
+    pub fn changes_with(&mut self, b: &Book, fresh: &[(usize, u64)], all_spills: bool) -> Json {
         let names: Vec<String> = b.sheets.iter().map(|s| s.name.clone()).collect();
         let (touched, edited) = b.take_touched();
         let full = names != self.names;
@@ -103,7 +110,7 @@ impl Mirror {
                 }
             }
         }
-        for (s, k) in edited {
+        for (s, k) in edited.into_iter().chain(fresh.iter().copied()) {
             if let Some(l) = look.get_mut(s) {
                 l.push((k, true));
             }
@@ -113,7 +120,7 @@ impl Mirror {
             let seen = &mut self.sheets[i];
             let computed = sh.computed.borrow();
             let (mut vals, mut arrs, mut noarr) = (Vec::new(), Vec::new(), Vec::new());
-            let mut arrays = full;
+            let mut arrays = full || all_spills;
             look[i].sort_unstable();
             look[i].dedup_by(|a, b| {
                 let dup = a.0 == b.0;
@@ -134,8 +141,8 @@ impl Mirror {
                     vals.push(json!([k, value_json(&val)]));
                 }
                 let had = prev.and_then(|p| p.1.as_ref());
-                if (edited && (had.is_some() || arr.is_some())) || !same_arr(had, arr.as_ref()) {
-                    arrays = true;
+                // an edited cell's array is told either way: the page's cell there may have one
+                if edited || !same_arr(had, arr.as_ref()) {
                     match &arr {
                         Some(m) => arrs.push(json!([k, m.rows, m.cols, m.cells.iter().map(value_json).collect::<Vec<_>>()])),
                         None => noarr.push(json!(k)),
@@ -148,7 +155,7 @@ impl Mirror {
             let mut spill_out = Json::Null;
             if arrays {
                 let spill: FxHashMap<u64, u64> = sh.spill.borrow().iter().map(|(k, (a, _))| (*k, *a)).collect();
-                if spill != seen.spill || full {
+                if spill != seen.spill || full || all_spills {
                     let mut v: Vec<(u64, u64)> = spill.iter().map(|(k, a)| (*k, *a)).collect();
                     v.sort_unstable();
                     spill_out = json!(v);
@@ -215,5 +222,21 @@ mod tests {
         b.set_input(0, 1, 0, "-1").expect("set");
         b.recalc();
         assert_eq!(m.changes(&b)["sheets"], json!([{ "s": 0, "vals": [[16385, false]], "arrs": [], "noarr": [], "spill": null }]));
+    }
+
+    #[test]
+    fn reports_cells_the_page_asks_for() {
+        let mut b = Book::new(1);
+        b.set_input(0, 0, 0, "=1+1").expect("set");
+        b.set_input(0, 1, 0, "=SEQUENCE(2)").expect("set");
+        b.recalc();
+        let mut m = Mirror::new();
+        m.changes(&b);
+        // nothing changed, but the page replaced A1 and moved things: A1 is told, and the spill map
+        let next = m.changes_with(&b, &[(0, 0)], true);
+        assert_eq!(next["sheets"], json!([{ "s": 0, "vals": [[0, 2.0]], "arrs": [], "noarr": [0], "spill": [[32768, 16384]] }]));
+        // a fresh cell with an array gets its array again
+        let again = m.changes_with(&b, &[(0, 16384)], false);
+        assert_eq!(again["sheets"][0]["arrs"], json!([[16384, 2, 1, [1.0, 2.0]]]));
     }
 }

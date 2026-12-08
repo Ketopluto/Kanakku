@@ -26,9 +26,15 @@ app.grid.select(0, 0);
 const S = window.__kanakkuShadow;
 if (S && S.on) {
   await S.idle();
-  log('shadow (' + S.mode + '): checked ' + S.checked + ', mismatches ' + S.mismatches + ', change sets applied ' + S.applied + ', disagreements ' + (S.disagree + S.spillDisagree));
-  if (S.mismatches || S.disagree || S.spillDisagree) throw new Error('Rust and v0 differ: ' + S.log.filter(m => /MISMATCH|DISAGREE/.test(m)).join(' || ').slice(0, 2000));
-  // with Rust's values written over v0's, the page still shows the right ones
-  if (val('A3') !== 3 || val('C2') !== 12 || val('E5') !== 13) throw new Error('after Rust\'s values: A3 ' + val('A3') + ', C2 ' + val('C2') + ', E5 ' + val('E5'));
+  if (S.mode === 'calc') {
+    // the Rust engine calculated: v0 had calculated nothing, and recalculating now agrees with what was shown
+    const d = S.verify();
+    log('calc: change sets applied ' + S.applied + ', values written ' + S.written + ', v0 cells calculated ' + S.v0calc + ', differences ' + d.length);
+    if (S.v0calc || S.failed || d.length || !S.applied) throw new Error('calc: ' + d.join('; ') + ' ' + S.log.slice(-5).join(' || '));
+  } else {
+    log('shadow: checked ' + S.checked + ', mismatches ' + S.mismatches);
+    if (S.mismatches) throw new Error('Rust and v0 differ: ' + S.log.filter(m => /MISMATCH/.test(m)).join(' || ').slice(0, 2000));
+  }
+  if (val('A3') !== 3 || val('C2') !== 12 || val('E5') !== 13) throw new Error('after the check: A3 ' + val('A3') + ', C2 ' + val('C2') + ', E5 ' + val('E5'));
 }
 log('DONE');

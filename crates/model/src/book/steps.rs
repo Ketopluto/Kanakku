@@ -210,6 +210,19 @@ impl Replay {
         Self { book, clips: FxHashMap::default() }
     }
 
+    /// Gives the replay the clipboard copied in another workbook (the app's clipboard is the window's).
+    pub fn set_clip(&mut self, clip: Option<(u64, Clip)>) {
+        self.clips.clear();
+        if let Some((id, c)) = clip {
+            self.clips.insert(id, c);
+        }
+    }
+
+    /// Takes the clipboard back (see [`Replay::set_clip`]).
+    pub fn take_clip(&mut self) -> Option<(u64, Clip)> {
+        self.clips.drain().next()
+    }
+
     /// Applies one step (not recalculated). Besides [`apply`]'s steps: `copy` `{id, s, rect, cut}` keeps a
     /// clipboard, `pasteclip` `{id, ts, target, mode}` pastes it.
     pub fn apply(&mut self, st: &Json) {
