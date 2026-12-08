@@ -7,7 +7,11 @@
   OX.MAX_COLS = 16384;
 
   // ---------- Addressing (all indices are 0-based internally) ----------
+  const colNames = [];
   OX.colToName = function (c) {
+    const hit = colNames[c];
+    if (hit !== undefined) return hit;
+    const c0 = c;
     let s = '';
     c = c + 1;
     while (c > 0) {
@@ -15,6 +19,7 @@
       s = String.fromCharCode(65 + m) + s;
       c = Math.floor((c - 1) / 26);
     }
+    if (c0 >= 0 && c0 < 16384 && c0 === Math.floor(c0)) colNames[c0] = s; // formulas name the same columns again and again
     return s;
   };
 
@@ -126,6 +131,8 @@
   OX.numToString = function (n) {
     if (!isFinite(n)) return '#NUM!';
     if (n === 0) return '0';
+    // whole numbers of up to 15 digits print as they are (rounding to 15 significant digits keeps them)
+    if (Number.isInteger(n) && n < 1e15 && n > -1e15) return String(n);
     const r = OX.round15(n);
     const abs = Math.abs(r);
     if (abs >= 1e15 || abs < 1e-9) return formatExp(r);

@@ -357,12 +357,12 @@
   // ---------- Serializer ----------
   function refToString(n) {
     const sh = n.sheet ? OX.quoteSheetName(n.sheet) + '!' : '';
-    const cAbs = function (b) { return b ? '$' : ''; };
-    if (n.kind === 'cols') return sh + cAbs(n.a[1]) + OX.colToName(n.c1) + ':' + cAbs(n.a[3]) + OX.colToName(n.c2);
-    if (n.kind === 'rows') return sh + cAbs(n.a[0]) + (n.r1 + 1) + ':' + cAbs(n.a[2]) + (n.r2 + 1);
-    const p1 = cAbs(n.a[1]) + OX.colToName(n.c1) + cAbs(n.a[0]) + (n.r1 + 1);
+    const a = n.a;
+    if (n.kind === 'cols') return sh + (a[1] ? '$' : '') + OX.colToName(n.c1) + ':' + (a[3] ? '$' : '') + OX.colToName(n.c2);
+    if (n.kind === 'rows') return sh + (a[0] ? '$' : '') + (n.r1 + 1) + ':' + (a[2] ? '$' : '') + (n.r2 + 1);
+    const p1 = (a[1] ? '$' : '') + OX.colToName(n.c1) + (a[0] ? '$' : '') + (n.r1 + 1);
     if (n.kind === 'cell') return sh + p1;
-    return sh + p1 + ':' + cAbs(n.a[3]) + OX.colToName(n.c2) + cAbs(n.a[2]) + (n.r2 + 1);
+    return sh + p1 + ':' + (a[3] ? '$' : '') + OX.colToName(n.c2) + (a[2] ? '$' : '') + (n.r2 + 1);
   }
 
   function toString(n) {

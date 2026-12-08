@@ -47,8 +47,13 @@
         /** Calculation in Rust: change sets applied, values written, formula cells asked for afresh, errors (v0
          *  calculated instead), and cells v0 calculated in a workbook Rust calculates (must stay 0). */
         applied: 0, written: 0, fresh: 0, failed: 0, v0calc: 0,
+        /** Operations undone or redone by going back to a state the Rust workbook kept (no snapshot sent). */
+        restored: 0,
         /** Whether the synchronous channel is available. */
         sync: false,
+        /** Milliseconds spent: listing fresh cells, building snapshots, in the backend (as it measured), on the
+         *  channel and parsing, writing values. */
+        time: { fresh: 0, snapshot: 0, load: 0, backend: 0, channel: 0, write: 0 },
         /** Resolves once every comparison sent so far has come back. */
         idle: function () { return queue; },
         /** Calculation in Rust, for checks: v0 recalculates the open workbook from scratch, and every value shown
@@ -303,6 +308,11 @@
         setFilter: T('tfilter', function (a) { return { off: a[3], filter: a[4] || null }; }),
         clearFilters: T('tclear')
     };
+    function keptState(wb, tx, which) {
+        if (!tx || !tx.ops.length || !tx._rust || !owns(wb) || tx._rust.id !== ids.get(wb))
+            return null;
+        return [{ op: 'restore', token: tx._rust.token, which: which }];
+    }
     function putBack(wb, tx) {
         if (!tx || tx.ops.length)
             return null;
@@ -325,9 +335,10 @@
         removeSheet: function (wb, a) { const s = idx(wb, a[0]); return function () { return [{ op: 'removesheet', s: s }]; }; },
         renameSheet: function (wb, a) { const s = idx(wb, a[0]); return function () { return [{ op: 'rename', s: s, name: a[1] }]; }; },
         moveSheet: function (wb, a) { const s = idx(wb, a[0]); return function () { return [{ op: 'movesheetto', s: s, to: idx(wb, a[0]) }]; }; },
-        // undo and redo put cells back: as those cells; anything else they replay (operations) as a snapshot
-        undo: function (wb) { return function (tx) { return putBack(wb, tx); }; },
-        redo: function (wb) { return function (tx) { return putBack(wb, tx); }; }
+        // undo and redo put cells back: as those cells. An operation: as the state the Rust workbook kept before or
+        // after it (calculation in Rust), or as a snapshot
+        undo: function (wb) { return function (tx) { return keptState(wb, tx, 'before') || putBack(wb, tx); }; },
+        redo: function (wb) { return function (tx) { return keptState(wb, tx, 'after') || putBack(wb, tx); }; }
     };
     // ----- comparing -----
     const MAX_PROBES = 20000;
@@ -441,7 +452,7 @@
         x.setRequestHeader('Tauri-Callback', '0');
         x.setRequestHeader('Tauri-Error', '1');
         x.setRequestHeader('Tauri-Invoke-Key', ipcKey);
-        x.send(JSON.stringify(args));
+        x.send(typeof args === 'string' ? args : JSON.stringify(args));
         const body = x.responseText ? JSON.parse(x.responseText) : null;
         if (x.status !== 200 || x.getResponseHeader('Tauri-Response') !== 'ok')
             throw new Error(cmd + ': ' + (typeof body === 'string' ? body : 'status ' + x.status));
@@ -460,6 +471,7 @@
     let queued = []; // change events held until the values are in
     let txs = []; // transactions committed since the last exchange
     let fallback = 0; // v0 calculating because the Rust engine failed
+    let saveSeq = 0; // tokens of the operations the Rust workbook keeps states for
     function idOf(wb) {
         let id = ids.get(wb);
         if (!id) {
@@ -485,7 +497,9 @@
         return true;
     }
     const decode = function (v) { return v && typeof v === 'object' ? X.err(v.e) : v; };
-    function applyChanges(wb, ch) {
+    /** Writes a change set into the cells. `fresh`: after a full pass or a direct recalculation, which in v0 start
+     *  a new pass (caches keyed by it are dropped) and measure every sheet's extent again. */
+    function applyChanges(wb, ch, fresh) {
         for (const sc of ch.sheets) {
             const sh = wb.sheets[sc.s];
             if (!sh)
@@ -520,16 +534,19 @@
                 sh.spillMap.clear();
                 for (const [k, a] of sc.spill)
                     sh.spillMap.set(k, a);
+                sh._extent = null;
             }
         }
         if (ch.circular)
             wb.circular = ch.circular.slice();
-        // what v0's recalculation leaves behind: a new pass (caches keyed by it), names read, extents measured afresh
-        wb.pass++;
+        // what v0's recalculation leaves behind: names read; after a full pass, a new pass and extents measured afresh
         wb.namesVersion = wb._namesVer || 0;
         wb._needsCalc = false;
-        for (const sh of wb.sheets)
-            sh._extent = null;
+        if (fresh) {
+            wb.pass++;
+            for (const sh of wb.sheets)
+                sh._extent = null;
+        }
         stats.applied++;
         if (stats.applied === 1 || stats.applied % 50 === 0)
             say('calc: change sets applied ' + stats.applied + ', values written ' + stats.written + ', cells asked for afresh ' + stats.fresh);
@@ -599,13 +616,25 @@
         return out;
     }
     /** Sends what happened to the Rust workbook and writes the values it answers into the page's cells. */
-    function exchangeSync(wb, p, full) {
+    function exchangeSync(wb, p, full, direct) {
         const id = idOf(wb);
         const load = !loaded.has(wb) || !!(p && p.unknown);
-        const steps = load || !p ? [] : p.steps;
+        let steps = load || !p ? [] : p.steps;
         // an operation (anything but cells typed or put) may have moved cells and spill areas
         const moved = !load && (steps.some(function (st) { return st.op !== 'put'; }) || txs.some(function (tx) { return tx.ops.length > 0; }));
+        // undo or redo of an operation: the Rust workbook goes back to the state it kept
+        let restore = null;
+        for (const st of steps)
+            if (st.op === 'restore')
+                restore = [st.token, st.which];
+        if (restore)
+            steps = steps.filter(function (st) { return st.op !== 'restore'; });
+        // an operation in one transaction: the Rust workbook keeps its state before and after, for undo and redo
+        const saveTx = moved && !restore && txs.length === 1 && txs[0].ops.length > 0 ? txs[0] : null;
+        const token = saveTx ? ++saveSeq : 0;
+        let t0 = performance.now();
         const fresh = load ? [] : freshCells(wb, moved);
+        stats.time.fresh += performance.now() - t0;
         txs = [];
         const manual = wb.calcMode === 'manual' && !wb._forceCalc;
         try {
@@ -613,13 +642,30 @@
                 stats.loads++;
                 const w = !loaded.has(wb) ? 'another workbook' : p.unknown;
                 stats.resyncs[w] = (stats.resyncs[w] || 0) + 1;
-                callSync('calc_load', { id: id, snapshot: snapshot(wb), tz: tz() });
+                t0 = performance.now();
+                const snap = snapshot(wb);
+                stats.time.snapshot += performance.now() - t0;
+                t0 = performance.now();
+                const body = JSON.stringify({ id: id, snapshot: snap, tz: tz() });
+                stats.time.snapshot += performance.now() - t0;
+                t0 = performance.now();
+                const ms = callSync('calc_load', body);
+                stats.time.channel += performance.now() - t0 - ms;
+                stats.time.load = (stats.time.load || 0) + ms;
                 loaded.add(wb);
             }
             else
                 stats.mirrored++;
             stats.fresh += fresh.length;
-            const res = callSync('calc_apply', { id: id, steps: steps, opts: { tz: tz(), calc: !manual, full: full, fresh: fresh, spills: moved } });
+            t0 = performance.now();
+            const opts = { tz: tz(), calc: !manual, full: full, fresh: fresh, spills: moved, save: token || null, restore: restore };
+            const res = callSync('calc_apply', { id: id, steps: steps, opts: opts });
+            if (saveTx)
+                saveTx._rust = { id: id, token: token };
+            if (restore)
+                stats.restored++;
+            stats.time.channel += performance.now() - t0 - (res.ms || 0);
+            stats.time.backend += res.ms || 0;
             stats.checked++;
             if (res.recalc === 'Incremental')
                 stats.incremental++;
@@ -627,15 +673,24 @@
             if (!load && JSON.stringify(res.sheets) !== JSON.stringify(wb.sheets.map(function (sh) { return sh.name; }))) {
                 loaded.delete(wb);
                 stats.resyncs['the sheets changed outside an edit'] = (stats.resyncs['the sheets changed outside an edit'] || 0) + 1;
-                exchangeSync(wb, null, full);
+                exchangeSync(wb, null, full, direct);
                 return;
             }
+            t0 = performance.now();
             if (res.changes)
-                applyChanges(wb, res.changes);
+                applyChanges(wb, res.changes, direct || res.recalc !== 'Incremental');
             else if (manual)
                 wb._needsCalc = true;
+            stats.time.write += performance.now() - t0;
         }
         catch (e) {
+            if (restore && e instanceof Error && /no saved state/.test(e.message)) {
+                // an operation undone long ago: the page's workbook as it is now goes over
+                loaded.delete(wb);
+                stats.resyncs['an operation the Rust workbook no longer keeps'] = (stats.resyncs['an operation the Rust workbook no longer keeps'] || 0) + 1;
+                exchangeSync(wb, null, full, direct);
+                return;
+            }
             // v0 calculates this time; the next edit sends a snapshot
             loaded.delete(wb);
             stats.failed++;
@@ -651,11 +706,11 @@
         }
     }
     /** The steps so far go over, then the change events held meanwhile go out (their listeners may edit again). */
-    function flushOwned(wb, full) {
+    function flushOwned(wb, full, direct) {
         const p = pend && pend.wb === wb ? pend : null;
         if (p)
             pend = null;
-        exchangeSync(wb, p, full);
+        exchangeSync(wb, p, full, !!direct);
         drain();
     }
     function drain() {
@@ -819,7 +874,7 @@
         if (deferring > 0 || depth > 0)
             return;
         // called directly (a workbook opened, Calculate Now, volatile functions ticking, a plugin)
-        flushOwned(this, !!this._forceCalc);
+        flushOwned(this, !!this._forceCalc, true);
     };
     proto0.emit = function (evt) {
         if ((deferring > 0 || depth > 0) && owns(this)) {

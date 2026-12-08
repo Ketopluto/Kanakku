@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use calc::{ErrCode, Value};
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use serde_json::Value as Json;
 
@@ -133,9 +134,16 @@ pub fn load(snap: &Json) -> Book {
         let _ = b.rename_sheet(i, text(&sh["name"]));
     }
     for (i, sh) in sheets.iter().enumerate() {
-        for x in sh["cells"].as_array().unwrap_or(&empty) {
-            if let Some(cell) = cell_of(&x[2]) {
-                b.put(i, num(&x[0]), num(&x[1]), Some(cell));
+        // formulas are parsed in parallel, cells put in order (the order decides results)
+        let cells: Vec<(u32, u32, Option<Cell>)> = sh["cells"]
+            .as_array()
+            .unwrap_or(&empty)
+            .par_iter()
+            .map(|x| (num(&x[0]), num(&x[1]), cell_of(&x[2])))
+            .collect();
+        for (r, c, cell) in cells {
+            if let Some(cell) = cell {
+                b.put_loaded(i, r, c, cell);
             }
         }
         for m in sh["merges"].as_array().unwrap_or(&empty) {

@@ -130,7 +130,7 @@ impl Default for Computed {
 }
 
 /// A sheet.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Sheet {
     /// Its name (renamed through [`Book::rename_sheet`], which rewrites references to it).
     pub(crate) name: String,
@@ -314,6 +314,14 @@ pub struct DefinedName {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputError(pub String);
 
+/// A copy of a workbook's content ([`Book::save`]).
+#[derive(Debug, Clone)]
+pub struct Saved {
+    sheets: Vec<Sheet>,
+    names: FxHashMap<String, DefinedName>,
+    seq: u64,
+}
+
 /// A workbook.
 #[derive(Debug)]
 pub struct Book {
@@ -411,6 +419,22 @@ impl Book {
         sh.computed.borrow_mut().remove(&k);
     }
 
+    /// Puts a cell into a workbook being built (loading a snapshot): not logged as an edit, since the first
+    /// recalculation of a workbook is a full one. A cell already there is replaced.
+    pub(crate) fn put_loaded(&mut self, sheet: usize, r: u32, c: u32, cell: Cell) {
+        if cell.is_empty() {
+            return;
+        }
+        let k = key(r, c);
+        match self.sheets[sheet].cells.entry(k) {
+            Entry::Occupied(mut e) => e.get_mut().1 = cell,
+            Entry::Vacant(e) => {
+                self.seq += 1;
+                e.insert((self.seq, cell));
+            }
+        }
+    }
+
     /// Logs a write to a cell for the next recalculation, with the shape of the array it spills now (the
     /// first write of the cell since the last recalculation counts, as in v0's transactions).
     fn touch(&mut self, sheet: usize, k: u64) {
@@ -448,6 +472,36 @@ impl Book {
     /// Something other than cells changed (v0 records an operation): the next recalculation is a full one.
     pub(crate) fn structure_changed(&mut self) {
         self.pending.get_mut().full = true;
+    }
+
+    /// A copy of the workbook's content (cells, sheets and their settings, names), without what calculation
+    /// keeps, to go back to (undoing an operation: v0 restores its snapshot of the cells).
+    #[must_use]
+    pub fn save(&self) -> Saved {
+        let sheets = self
+            .sheets
+            .iter()
+            .map(|s| {
+                // calculated state isn't copied: a restored workbook is calculated afresh
+                let (comp, spill, prev) = (s.computed.take(), s.spill.take(), s.prev_spill.take());
+                let copy = s.clone();
+                s.computed.replace(comp);
+                s.spill.replace(spill);
+                s.prev_spill.replace(prev);
+                copy
+            })
+            .collect();
+        Saved { sheets, names: self.names.clone(), seq: self.seq }
+    }
+
+    /// Goes back to a copy made by [`Book::save`]; the next recalculation is a full one.
+    pub fn restore(&mut self, saved: &Saved) {
+        self.sheets.clone_from(&saved.sheets);
+        self.names.clone_from(&saved.names);
+        self.seq = saved.seq;
+        self.edited.clear();
+        self.edited_set.clear();
+        self.structure_changed();
     }
 
     /// What the user typed into (r, c) (v0 `setInput`): a formula, a number (the format the text implies
@@ -2282,6 +2336,33 @@ impl Host for Book {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restore_goes_back_to_a_saved_copy() {
+        let mut b = Book::new(1);
+        b.set_input(0, 0, 0, "2").expect("set");
+        b.set_input(0, 0, 1, "=A1*3").expect("set");
+        b.set_input(0, 1, 0, "=SUM(A1:B1)").expect("set");
+        b.define_name("Two", "=Sheet1!$A$1", None).expect("name");
+        b.recalc();
+        let saved = b.save();
+        b.shift(0, Axis::Rows, 0, 1).expect("insert");
+        b.delete_name("Two", None);
+        b.recalc();
+        assert_eq!(b.value(0, 1, 1), Value::Num(6.0));
+        b.restore(&saved);
+        b.recalc();
+        assert_eq!(b.value(0, 0, 1), Value::Num(6.0));
+        assert_eq!(b.value(0, 1, 0), Value::Num(8.0));
+        assert_eq!(b.value(0, 2, 0), Value::Blank);
+        assert_eq!(b.evaluate("=Two", 0, 5, 5), Value::Num(2.0));
+        // the copy stays usable: a later restore goes back again
+        b.set_input(0, 0, 0, "10").expect("set");
+        b.recalc();
+        b.restore(&saved);
+        b.recalc();
+        assert_eq!(b.value(0, 1, 0), Value::Num(8.0));
+    }
 
     fn num(book: &Book, sheet: usize, addr: &str) -> Value {
         let (row, col) = formula::refs::parse_addr(addr).expect("address");
