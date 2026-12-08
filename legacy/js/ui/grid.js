@@ -72,6 +72,216 @@
         return (st && st.i ? 'italic ' : '') + (st && st.b ? 'bold ' : '') + (sz * 4 / 3 * zoom).toFixed(2) + 'px ' + fam;
     }
     X.fontCss = fontCss;
+    /** fontCss for a style object, remembered per style (styles are interned, so equal styles share one entry). */
+    const fontMemo = new WeakMap();
+    const plainFont = new Map();
+    function fontFor(st, zoom) {
+        const m = st ? (fontMemo.get(st) || (fontMemo.set(st, new Map()), fontMemo.get(st))) : plainFont;
+        let f = m.get(zoom);
+        if (f === undefined) {
+            f = fontCss(st, zoom);
+            m.set(zoom, f);
+        }
+        return f;
+    }
+    /** A cell style with a conditional format's style over it, one object per pair (so caches keyed by style hit). */
+    const cfMerged = new WeakMap();
+    function withCf(st, cfStyle) {
+        let m = cfMerged.get(cfStyle);
+        if (!m) {
+            m = new Map();
+            cfMerged.set(cfStyle, m);
+        }
+        let s = m.get(st);
+        if (!s) {
+            s = Object.assign({}, st || {}, cfStyle);
+            m.set(st, s);
+        }
+        return s;
+    }
+    /** Text width measurement on a canvas of its own, so measuring never changes the grid canvas's font. */
+    const measureCtx = document.createElement('canvas').getContext('2d');
+    let measureFont = '';
+    let holder = null;
+    /** Hidden element holding the atlas pages. */
+    function atlasHolder() {
+        if (!holder || !holder.isConnected) {
+            holder = document.createElement('div');
+            holder.className = 'grid-text-atlas';
+            holder.setAttribute('aria-hidden', 'true');
+            holder.style.cssText = 'display:none';
+            document.body.appendChild(holder);
+        }
+        return holder;
+    }
+    const rgbMemo = new Map();
+    /** A CSS colour as [r, g, b], or [r, g, b, a] when translucent. */
+    function rgbOf(color) {
+        let v = rgbMemo.get(color);
+        if (!v) {
+            measureCtx.fillStyle = '#000';
+            measureCtx.fillStyle = color;
+            const n = String(measureCtx.fillStyle); // normalized: #rrggbb or rgba(...)
+            if (n[0] === '#')
+                v = [parseInt(n.slice(1, 3), 16), parseInt(n.slice(3, 5), 16), parseInt(n.slice(5, 7), 16)];
+            else {
+                const m = /(\d+)\D+(\d+)\D+(\d+)(\D+([\d.]+))?/.exec(n);
+                v = m ? (m[5] !== undefined ? [+m[1], +m[2], +m[3], +m[5]] : [+m[1], +m[2], +m[3]]) : [0, 0, 0, 0];
+            }
+            rgbMemo.set(color, v);
+        }
+        return v;
+    }
+    const opMemo = new Map();
+    /** How a run of `color` text on `bg` is copied: 'darken', 'lighten', or null (draw it with fillText). */
+    function copyOp(color, bg) {
+        const k = color + '|' + bg;
+        let op = opMemo.get(k);
+        if (op === undefined) {
+            const c = rgbOf(color), b = rgbOf(bg);
+            if (c.length > 3 || b.length > 3)
+                op = null; // translucent
+            else if (c[0] <= b[0] && c[1] <= b[1] && c[2] <= b[2])
+                op = 'darken';
+            else if (c[0] >= b[0] && c[1] >= b[1] && c[2] >= b[2])
+                op = 'lighten';
+            else
+                op = null;
+            opMemo.set(k, op);
+        }
+        return op;
+    }
+    class TextAtlas {
+        constructor(dpr) {
+            this.pages = [];
+            this.cur = -1;
+            this.runs = new Map();
+            this.seen = new Set(); // missed once
+            this.queued = new Map();
+            this.dpr = dpr;
+        }
+        /** The run, or null when it has to be drawn with fillText (for now: a miss is queued, see flush). */
+        run(text, font, color, bg, mode, fx, fy) {
+            const key = mode + fx + ',' + fy + font + '\u0001' + color + '\u0001' + bg + '\u0001' + text;
+            const hit = this.runs.get(key);
+            if (hit !== undefined)
+                return hit;
+            if (this.queued.has(key))
+                return null;
+            const op = copyOp(color, bg);
+            if (!op) {
+                this.runs.set(key, null);
+                return null;
+            }
+            if (!this.seen.has(key)) {
+                if (this.seen.size > 200000)
+                    this.seen.clear();
+                this.seen.add(key);
+                return null;
+            }
+            this.seen.delete(key);
+            this.queued.set(key, { key: key, text: text, font: font, color: color, bg: bg, mode: mode, fx: fx, fy: fy, op: op });
+            return null;
+        }
+        /** Writes the queued runs; called at the start of a paint, before any run is copied. */
+        flush() {
+            if (!this.queued.size)
+                return;
+            let n = 0;
+            for (const q of this.queued.values()) {
+                if (n++ >= TextAtlas.PER_FLUSH)
+                    break;
+                this.write(q);
+            }
+            this.queued.clear();
+        }
+        write(q) {
+            const { key, text, font, color, bg, mode, fx, fy, op } = q;
+            const dpr = this.dpr;
+            const mc = measureCtx;
+            if (measureFont !== font) {
+                mc.font = font;
+                measureFont = font;
+            }
+            mc.textBaseline = mode === 'm' ? 'middle' : 'alphabetic';
+            const m = mc.measureText(text);
+            mc.textBaseline = 'alphabetic';
+            // ink box around the pen origin (device px), with a margin for antialiasing and the subpixel phase
+            const lx = Math.ceil(Math.max(0, m.actualBoundingBoxLeft || 0) * dpr) + 2;
+            const rx = Math.ceil(Math.max(0, m.actualBoundingBoxRight || m.width) * dpr) + 3;
+            const ay = Math.ceil(Math.max(0, m.actualBoundingBoxAscent || 0) * dpr) + 2;
+            const dy = Math.ceil(Math.max(0, m.actualBoundingBoxDescent || 0) * dpr) + 3;
+            const sw = lx + rx, sh = ay + dy;
+            if (sw > TextAtlas.SIZE || sh > 256) {
+                this.runs.set(key, null);
+                return;
+            }
+            const at = this.alloc(sw, sh);
+            const p = at.page;
+            const c = p.ctx;
+            c.setTransform(1, 0, 0, 1, 0, 0);
+            c.fillStyle = bg;
+            c.fillRect(at.x, at.y, sw, sh);
+            c.setTransform(dpr, 0, 0, dpr, at.x + lx + fx, at.y + ay + fy);
+            c.font = font;
+            c.fillStyle = color;
+            c.textBaseline = mode === 'm' ? 'middle' : 'alphabetic';
+            c.fillText(text, 0, 0);
+            const r = { page: p.canvas, op: op, sx: at.x, sy: at.y, sw: sw, sh: sh, lx: lx, ay: ay };
+            p.keys.push(key);
+            this.runs.set(key, r);
+        }
+        alloc(w, h) {
+            const S = TextAtlas.SIZE;
+            const hh = (h + 3) & ~3;
+            for (let attempt = 0; attempt < 2; attempt++) {
+                const p = this.pages[this.cur];
+                if (p) {
+                    for (let i = p.shelves.length - 1; i >= 0; i--) {
+                        const s = p.shelves[i];
+                        if (s.h >= hh && s.h <= hh + 8 && s.x + w <= S) {
+                            const x = s.x;
+                            s.x += w + 1;
+                            return { page: p, x: x, y: s.y };
+                        }
+                    }
+                    if (p.nextY + hh <= S) {
+                        const s = { x: w + 1, y: p.nextY, h: hh };
+                        p.shelves.push(s);
+                        p.nextY += hh + 1;
+                        return { page: p, x: 0, y: s.y };
+                    }
+                }
+                this.nextPage();
+            }
+            throw new Error('text atlas: run does not fit');
+        }
+        nextPage() {
+            this.cur = (this.cur + 1) % TextAtlas.MAX_PAGES;
+            const p = this.pages[this.cur];
+            if (!p) {
+                const canvas = document.createElement('canvas');
+                canvas.width = canvas.height = TextAtlas.SIZE;
+                atlasHolder().appendChild(canvas);
+                this.pages[this.cur] = { canvas: canvas, ctx: canvas.getContext('2d'), shelves: [], nextY: 0, keys: [] };
+                return;
+            }
+            // all pages used: wipe the oldest one and reuse it
+            for (const k of p.keys)
+                this.runs.delete(k);
+            p.keys = [];
+            p.shelves = [];
+            p.nextY = 0;
+        }
+        /** Lets the pages go (the atlas is being replaced). */
+        dispose() { for (const p of this.pages) {
+            p.canvas.width = p.canvas.height = 0;
+            p.canvas.remove();
+        } this.pages = []; this.runs.clear(); this.queued.clear(); this.seen.clear(); }
+    }
+    TextAtlas.SIZE = 1024;
+    TextAtlas.MAX_PAGES = 32; // up to 32 x 4 MB
+    TextAtlas.PER_FLUSH = 400; // runs written at the start of a paint, at most
     class Grid {
         constructor(app, host) {
             this.cssW = 1;
@@ -122,6 +332,7 @@
             this.dirty = true;
             this.axisVer = -1;
             this.antsOffset = 0;
+            this.hotInit();
             this.bindEvents();
             const self = this;
             this.ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(function () { self.resize(); }) : null;
@@ -134,6 +345,100 @@
                 self.antsOffset = (self.antsOffset + 1) % 8;
                 self.requestRender();
             } }, 120);
+        }
+        /** The caches' initial state (also run when a test swaps a newer Grid in under a live grid). */
+        hotInit() {
+            this.atlas = null;
+            this.texts = new Map();
+            this.textKey = '';
+            const self = this;
+            // a font arriving late would leave runs measured and drawn with the fallback font
+            const fonts = document.fonts;
+            if (fonts && fonts.addEventListener)
+                fonts.addEventListener('loadingdone', function () { self.atlas = null; self.texts.clear(); self.textCache.clear(); self.requestRender(); });
+        }
+        /** The text atlas for the current device pixel ratio. */
+        textAtlas() {
+            if (!this.atlas || this.atlas.dpr !== this.dpr) {
+                if (this.atlas)
+                    this.atlas.dispose();
+                this.atlas = new TextAtlas(this.dpr);
+            }
+            return this.atlas;
+        }
+        /**
+         * Draws a text run at pen position (x, y) (css px; y is the baseline, or the middle with mode 'm'; align 'c'
+         * centres the run on x) on background colour bg ('' when not uniform), cropped to the box (x1, y1)-(x2, y2):
+         * the same pixels as fillText inside that clip.
+         */
+        drawRun(text, font, color, bg, x, y, mode, align, x1, y1, x2, y2) {
+            const dpr = this.dpr;
+            if (align === 'c')
+                x -= this.measure(font, text) / 2;
+            // whole device pixels plus a phase in 1024ths: Core Graphics places glyphs at fine subpixel positions
+            const X = x * dpr, Y = y * dpr;
+            let ix = Math.floor(X), iy = Math.floor(Y);
+            let fx = Math.round((X - ix) * 1024) / 1024, fy = Math.round((Y - iy) * 1024) / 1024;
+            if (fx === 1) {
+                ix++;
+                fx = 0;
+            }
+            if (fy === 1) {
+                iy++;
+                fy = 0;
+            }
+            const r = bg ? this.textAtlas().run(text, font, color, bg, mode, fx, fy) : null;
+            const ctx = this.ctx;
+            if (!r) {
+                // too large for the atlas, or colours it can't copy exactly: draw it directly
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(x1, y1, x2 - x1, y2 - y1);
+                ctx.clip();
+                ctx.font = font;
+                ctx.fillStyle = color;
+                ctx.textBaseline = mode === 'm' ? 'middle' : 'alphabetic';
+                ctx.fillText(text, x, y);
+                ctx.restore();
+                return;
+            }
+            let dx = ix - r.lx, dy = iy - r.ay, sx = r.sx, sy = r.sy, sw = r.sw, sh = r.sh;
+            const kx1 = Math.round(x1 * dpr), kx2 = Math.round(x2 * dpr), ky1 = Math.round(y1 * dpr), ky2 = Math.round(y2 * dpr);
+            if (dx < kx1) {
+                sx += kx1 - dx;
+                sw -= kx1 - dx;
+                dx = kx1;
+            }
+            if (dx + sw > kx2)
+                sw = kx2 - dx;
+            if (dy < ky1) {
+                sy += ky1 - dy;
+                sh -= ky1 - dy;
+                dy = ky1;
+            }
+            if (dy + sh > ky2)
+                sh = ky2 - dy;
+            if (sw <= 0 || sh <= 0)
+                return;
+            ctx.globalCompositeOperation = r.op;
+            ctx.drawImage(r.page, sx, sy, sw, sh, dx / dpr, dy / dpr, sw / dpr, sh / dpr);
+            ctx.globalCompositeOperation = 'source-over';
+        }
+        /** What cell (r, c) shows for value v in style st at width w, remembered until any of them changes. */
+        cellText(r, c, v, st, w) {
+            const k = r * 16384 + c;
+            const f = this.showFormulas ? (this.sheet.getCell(r, c) || {}).f : undefined;
+            const e = this.texts.get(k);
+            if (e && e.v === v && e.st === st && e.w === w && e.f === f)
+                return e;
+            const d = this.displayFor(r, c, v, st, w);
+            const font = fontFor(st, this.zoom);
+            const flat = String(d.text).replace(/\r?\n/g, ' ');
+            const n = { v: v, st: st, w: w, f: f, text: d.text, flat: flat, color: d.color, font: font, tw: this.measure(font, flat), lines: null, linesW: -1 };
+            if (this.texts.size > 300000)
+                this.texts.clear();
+            this.texts.set(k, n);
+            return n;
         }
         get sheet() { return this.app.sheet; }
         get wb() { return this.app.wb; }
@@ -387,6 +692,13 @@
             ctx.fillStyle = theme.cellBg;
             ctx.fillRect(0, 0, this.cssW, this.cssH);
             this.cf = X.Ops.condFormatEvaluator(this.wb, sh);
+            const tk = sh.id + ':' + this.wb.version + ':' + this.zoom + ':' + this.showFormulas;
+            if (tk !== this.textKey) {
+                this.textKey = tk;
+                this.texts.clear();
+            }
+            this.textAtlas().flush(); // runs queued by the last paint, written before this one copies any
+            ctx.imageSmoothingEnabled = false; // text runs are copied pixel for pixel
             const X0 = this.rowHeaderW, Y0 = this.headerH;
             const sl = this.scroller.scrollLeft, st = this.scrollY;
             // visible column / row lists for frozen + scrolled parts
@@ -459,6 +771,7 @@
                 }
                 ctx.stroke();
             }
+            ctx.imageSmoothingEnabled = true;
             // feature decorators (trace arrows, highlights, ...) draw over the cells, under the headers
             const decorators = X.gridDecorators;
             if (decorators && decorators.length) {
@@ -533,8 +846,11 @@
             const key = font + '\u0000' + text;
             let w = this.textCache.get(key);
             if (w === undefined) {
-                this.ctx.font = font;
-                w = this.ctx.measureText(text).width;
+                if (measureFont !== font) {
+                    measureCtx.font = font;
+                    measureFont = font;
+                }
+                w = measureCtx.measureText(text).width;
                 if (this.textCache.size > 20000)
                     this.textCache.clear();
                 this.textCache.set(key, w);
@@ -747,16 +1063,15 @@
             const cf = t.cf;
             if (v === null || v === undefined)
                 return;
-            let st = t.st;
-            if (cf && cf.style)
-                st = Object.assign({}, st || {}, cf.style);
-            const disp = this.displayFor(t.r, t.c, v, st, t.w);
-            let text = disp.text;
-            if (text === '')
+            const st = cf && cf.style ? withCf(t.st, cf.style) : t.st;
+            const d = this.cellText(t.r, t.c, v, st, t.w);
+            if (d.text === '')
                 return;
-            const font = fontCss(st, z);
-            ctx.font = font;
-            const color = (cf && cf.style && cf.style.color) || disp.color || (st && st.color) || this.app.theme.text;
+            const font = d.font;
+            const theme = this.app.theme;
+            const color = (cf && cf.style && cf.style.color) || d.color || (st && st.color) || theme.text;
+            // the colour under the text (as the backgrounds pass fills the cell); '' where it isn't one colour
+            let bg = (cf && cf.bar) ? '' : this.fillAt(t.st, cf);
             let ha = st && st.ha;
             if (!ha || ha === 'general') {
                 if (typeof v === 'number' && !this.showFormulas)
@@ -783,11 +1098,19 @@
                 iconW = 14 * z;
             }
             if (st && st.rot && !this.showFormulas && this.drawRotatedText && !t.offscreen) {
-                this.drawRotatedText(t, text, font, fontPx, color, ha, va, st);
+                this.drawRotatedText(t, d.text, font, fontPx, color, ha, va, st);
                 return;
             } // text orientation (cellstyles.js)
+            const deco = st && (st.u || st.st);
             if (st && st.wrap && !t.offscreen) {
-                const lines = this.wrapLines(String(text), font, w - pad * 2 - indent - iconW);
+                if (iconW)
+                    bg = '';
+                const maxW = w - pad * 2 - indent - iconW;
+                if (!d.lines || d.linesW !== maxW) {
+                    d.lines = this.wrapLines(String(d.text), font, maxW);
+                    d.linesW = maxW;
+                }
+                const lines = d.lines;
                 const lh = fontPx * 1.2;
                 const total = lines.length * lh;
                 let y;
@@ -797,23 +1120,25 @@
                     y = t.y + (t.h - total) / 2 + fontPx * 0.95;
                 else
                     y = t.y + t.h - total - pad + fontPx;
-                ctx.save();
-                ctx.beginPath();
-                ctx.rect(t.x, t.y, t.w - 1, t.h - 1);
-                ctx.clip();
-                ctx.fillStyle = color;
+                if (deco) {
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.rect(t.x, t.y, t.w - 1, t.h - 1);
+                    ctx.clip();
+                }
                 for (let i = 0; i < lines.length; i++) {
                     const lw = this.measure(font, lines[i]);
                     const x = ha === 'right' ? t.x + t.w - pad - lw : (ha === 'center' ? t.x + (t.w - lw) / 2 : t.x + pad + indent + iconW);
-                    ctx.fillText(lines[i], x, y + i * lh);
-                    if (st.u || st.st)
+                    this.drawRun(lines[i], font, color, bg, x, y + i * lh, 'a', 'l', t.x, t.y, t.x + t.w - 1, t.y + t.h - 1);
+                    if (deco)
                         this.decorate(st, x, y + i * lh, lw, fontPx, color);
                 }
-                ctx.restore();
+                if (deco)
+                    ctx.restore();
                 return;
             }
-            text = String(text).replace(/\r?\n/g, ' ');
-            const tw = this.measure(font, text);
+            const text = d.flat;
+            const tw = d.tw;
             // overflow extents for text
             let clipX1 = t.x, clipX2 = t.x + t.w;
             if (typeof v === 'string' && !t.merged && tw + pad * 2 + indent > t.w) {
@@ -854,13 +1179,9 @@
                 y = t.y + t.h / 2 + fontPx * 0.35;
             else
                 y = t.y + t.h - Math.max(3, 4 * z);
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(clipX1, t.y, clipX2 - clipX1 - 1, t.h);
-            ctx.clip();
             if (clipX2 > t.x + t.w && !(t.st && t.st.fill)) {
                 // hide gridlines under overflowing text
-                ctx.fillStyle = this.app.theme.cellBg;
+                ctx.fillStyle = theme.cellBg;
                 for (let c = t.c + 1, xx = t.x + t.w; xx < clipX2; c++) {
                     const cw = this.colAxis.sizeOf(c);
                     const st2 = sh.displayStyle(t.r, c);
@@ -871,17 +1192,43 @@
                 }
             }
             if (clipX1 < t.x) {
-                ctx.fillStyle = this.app.theme.cellBg;
+                ctx.fillStyle = theme.cellBg;
                 for (let c = t.c - 1, xx = t.x; xx > clipX1; c--) {
                     ctx.fillRect(xx - 1, t.y, 1, t.h - 1);
                     xx -= this.colAxis.sizeOf(c);
                 }
             }
-            ctx.fillStyle = color;
-            ctx.fillText(text, x, y);
-            if (st && (st.u || st.st))
+            // text reaching over an icon is drawn directly (the icon isn't the cell's colour)
+            if (iconW && x - 2 < t.x + 4 + 10 * z + 1)
+                bg = '';
+            // overflowing text keeps the run copy only where every cell it crosses shows the same colour (and no gridline)
+            if (bg && (clipX2 > t.x + t.w || clipX1 < t.x)) {
+                if (bg !== theme.cellBg || (t.st && t.st.fill))
+                    bg = '';
+                for (let c = t.c + 1, xx = t.x + t.w; bg && xx < clipX2; c++) {
+                    if (this.fillAt(sh.displayStyle(t.r, c), this.cf ? this.cf(t.r, c) : null) !== bg)
+                        bg = '';
+                    xx += this.colAxis.sizeOf(c);
+                }
+                for (let c = t.c - 1, xx = t.x; bg && xx > clipX1; c--) {
+                    if (this.fillAt(sh.displayStyle(t.r, c), this.cf ? this.cf(t.r, c) : null) !== bg)
+                        bg = '';
+                    xx -= this.colAxis.sizeOf(c);
+                }
+            }
+            this.drawRun(text, font, color, bg, x, y, 'a', 'l', clipX1, t.y, clipX2 - 1, t.y + t.h);
+            if (deco) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(clipX1, t.y, clipX2 - clipX1 - 1, t.h);
+                ctx.clip();
                 this.decorate(st, x, y, tw, fontPx, color);
-            ctx.restore();
+                ctx.restore();
+            }
+        }
+        /** The colour a cell is filled with: a conditional format's fill or colour scale, the cell's fill, or white. */
+        fillAt(st, cf) {
+            return (cf && cf.style && cf.style.fill) || (cf && cf.scale) || (st && st.fill) || this.app.theme.cellBg;
         }
         decorate(st, x, y, w, fontPx, color) {
             const ctx = this.ctx;
@@ -1090,9 +1437,7 @@
             const rowSel = function (r) { return sel.some(function (x) { return r >= x.r1 && r <= x.r2; }); };
             const fullCol = function (c) { return sel.some(function (r) { return r.r1 === 0 && r.r2 === X.ROWS() - 1 && c >= r.c1 && c <= r.c2; }); };
             const fullRow = function (rr) { return sel.some(function (x) { return x.c1 === 0 && x.c2 === X.MAX_COLS - 1 && rr >= x.r1 && rr <= x.r2; }); };
-            ctx.font = HEADER_FONT;
-            ctx.textBaseline = 'middle';
-            ctx.textAlign = 'center';
+            ctx.imageSmoothingEnabled = false;
             // column header band
             ctx.fillStyle = theme.headerBg;
             ctx.fillRect(X0, 0, this.cssW - X0, Y0);
@@ -1101,17 +1446,13 @@
                 if (C.x + C.w < X0)
                     continue;
                 const s = colSel(C.c);
+                const hb = s ? (fullCol(C.c) ? theme.headerSelStrong : theme.headerSel) : theme.headerBg;
                 if (s) {
-                    ctx.fillStyle = fullCol(C.c) ? theme.headerSelStrong : theme.headerSel;
+                    ctx.fillStyle = hb;
                     ctx.fillRect(C.x, 0, C.w, Y0);
                 }
-                ctx.fillStyle = s ? theme.headerSelText : theme.headerText;
-                ctx.save();
-                ctx.beginPath();
-                ctx.rect(Math.max(C.x, X0), 0, C.w, Y0);
-                ctx.clip();
-                ctx.fillText(X.colToName(C.c), C.x + C.w / 2, Y0 / 2 + 1);
-                ctx.restore();
+                const left = Math.max(C.x, X0);
+                this.drawRun(X.colToName(C.c), HEADER_FONT, s ? theme.headerSelText : theme.headerText, hb, C.x + C.w / 2, Y0 / 2 + 1, 'm', 'c', left, 0, left + C.w, Y0);
                 ctx.strokeStyle = theme.headerLine;
                 ctx.lineWidth = 1;
                 ctx.beginPath();
@@ -1131,13 +1472,13 @@
                 if (R.y + R.h < Y0)
                     continue;
                 const s = rowSel(R.r);
+                const hb = s ? (fullRow(R.r) ? theme.headerSelStrong : theme.headerSel) : theme.headerBg;
                 if (s) {
-                    ctx.fillStyle = fullRow(R.r) ? theme.headerSelStrong : theme.headerSel;
+                    ctx.fillStyle = hb;
                     ctx.fillRect(0, R.y, X0, R.h);
                 }
-                ctx.fillStyle = s ? theme.headerSelText : theme.headerText;
                 if (R.h > 8)
-                    ctx.fillText(String(R.r + 1), X0 / 2, R.y + R.h / 2 + 1);
+                    this.drawRun(String(R.r + 1), HEADER_FONT, s ? theme.headerSelText : theme.headerText, hb, X0 / 2, R.y + R.h / 2 + 1, 'm', 'c', 0, 0, this.cssW, this.cssH);
                 ctx.strokeStyle = theme.headerLine;
                 ctx.beginPath();
                 ctx.moveTo(0, Math.round(R.y + R.h) - 0.5);
@@ -1168,7 +1509,7 @@
             ctx.fill();
             ctx.strokeStyle = theme.headerLine;
             ctx.strokeRect(-0.5, -0.5, X0, Y0);
-            ctx.textAlign = 'start';
+            ctx.imageSmoothingEnabled = true;
         }
         // ----- events -----
         bindEvents() {
