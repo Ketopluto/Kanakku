@@ -15,13 +15,15 @@ fn field_text(v: &Value) -> String {
     }
 }
 
-/// `sheetToRows(sheet, {raw})`: every row and column up to the used extent, as text.
+/// `sheetToRows(sheet, {raw})`: every row and column up to the used extent, as text. Large sheets are formatted
+/// on several threads (rows are independent).
 pub fn sheet_to_rows(view: &View<'_>, raw: bool) -> Vec<Vec<String>> {
     let (r2, c2) = view.used_extent();
-    let mut rows = Vec::with_capacity(usize::try_from(r2 + 1).unwrap_or(0));
-    for r in 0..=r2 {
-        let mut row = Vec::with_capacity(usize::try_from(c2 + 1).unwrap_or(0));
-        for c in 0..=c2 {
+    let n = usize::try_from(r2 + 1).unwrap_or(0);
+    let width = usize::try_from(c2 + 1).unwrap_or(0);
+    let row_of = |r: usize| -> Vec<String> {
+        let mut row = Vec::with_capacity(width);
+        for c in 0..width {
             let (r, c) = (u32::try_from(r).unwrap_or(0), u32::try_from(c).unwrap_or(0));
             let text = match view.value(r, c) {
                 None => String::new(),
@@ -33,9 +35,26 @@ pub fn sheet_to_rows(view: &View<'_>, raw: bool) -> Vec<Vec<String>> {
             };
             row.push(text);
         }
-        rows.push(row);
+        row
+    };
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get).min(8);
+    if threads < 2 || n.saturating_mul(width) < 100_000 {
+        return (0..n).map(row_of).collect();
     }
-    rows
+    let per = n.div_ceil(threads);
+    std::thread::scope(|sc| {
+        let parts: Vec<_> = (0..threads)
+            .map(|t| {
+                let row_of = &row_of;
+                sc.spawn(move || (t * per..((t + 1) * per).min(n)).map(row_of).collect::<Vec<_>>())
+            })
+            .collect();
+        let mut rows = Vec::with_capacity(n);
+        for p in parts {
+            rows.extend(p.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+        }
+        rows
+    })
 }
 
 fn push_field(out: &mut Vec<u8>, s: &str, delim: &str) {

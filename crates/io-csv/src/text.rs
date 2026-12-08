@@ -8,6 +8,8 @@
 //! Unpaired UTF-16 surrogates, which a JavaScript string can hold, become U+FFFD.
 
 use std::collections::HashMap;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use io_native::book::{key, Book, Cell, CellStyle, Sheet, Value, MAX_COLS, MAX_ROWS};
@@ -368,22 +370,43 @@ static DAY_MONTH: LazyLock<Regex> =
     LazyLock::new(|| re(r"^([0-9]{1,2})[WS.-]*([A-Za-z]{3,9}\.?)[WS.,-]*([0-9]{2}|[0-9]{4})$"));
 static MONTH_DAY: LazyLock<Regex> =
     LazyLock::new(|| re(r"^([A-Za-z]{3,9}\.?)[WS.-]*([0-9]{1,2})(?:st|nd|rd|th)?,?[WS.-]*([0-9]{4})$"));
-static NUMBER_RES: LazyLock<std::sync::Mutex<HashMap<(String, String), Regex>>> = LazyLock::new(Default::default);
+/// This thread's copy of a pattern: the regex crate keeps its search caches fast for one thread only, and a
+/// clone starts with empty caches (so one copy per thread, made once).
+fn local(re: &'static LazyLock<Regex>) -> Rc<Regex> {
+    thread_local! {
+        static LOCAL: RefCell<Vec<(usize, Rc<Regex>)>> = const { RefCell::new(Vec::new()) };
+    }
+    let k = std::ptr::from_ref(re) as usize;
+    LOCAL.with(|l| {
+        let mut l = l.borrow_mut();
+        if let Some((_, r)) = l.iter().find(|x| x.0 == k) {
+            return Rc::clone(r);
+        }
+        let r = Rc::new(Regex::clone(re));
+        l.push((k, Rc::clone(&r)));
+        r
+    })
+}
 
-fn number_re(dec: &str, th: &str) -> Regex {
-    let k = (dec.to_string(), th.to_string());
-    let mut m = NUMBER_RES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    m.entry(k)
-        .or_insert_with(|| {
-            let d = regex::escape(dec);
-            let int = if th.is_empty() {
-                "[0-9]+".to_string()
-            } else {
-                format!("(?:[0-9]{{1,3}}(?:{}[0-9]{{3}})+|[0-9]+)", regex::escape(th))
-            };
-            Regex::new(&format!("^({int})?(?:{d}([0-9]*))?(?:[eE]([+-]?[0-9]+))?$")).expect("valid pattern")
-        })
-        .clone()
+fn number_re(dec: &str, th: &str) -> Rc<Regex> {
+    thread_local! {
+        static NUMBER_RES: RefCell<HashMap<(String, String), Rc<Regex>>> = RefCell::new(HashMap::new());
+    }
+    NUMBER_RES.with(|m| {
+        let mut m = m.borrow_mut();
+        if let Some(r) = m.get(&(dec.to_string(), th.to_string())) {
+            return Rc::clone(r);
+        }
+        let d = regex::escape(dec);
+        let int = if th.is_empty() {
+            "[0-9]+".to_string()
+        } else {
+            format!("(?:[0-9]{{1,3}}(?:{}[0-9]{{3}})+|[0-9]+)", regex::escape(th))
+        };
+        let r = Rc::new(Regex::new(&format!("^({int})?(?:{d}([0-9]*))?(?:[eE]([+-]?[0-9]+))?$")).expect("valid pattern"));
+        m.insert((dec.to_string(), th.to_string()), Rc::clone(&r));
+        r
+    })
 }
 
 fn has_digit(s: &str) -> bool {
@@ -402,6 +425,21 @@ fn parse_float(s: &str) -> f64 {
 
 /// `parseNumber(s, opts)`.
 pub fn parse_number(s: &str, o: &Conv) -> Option<Num> {
+    // fast path, the same result: plain digits (no leading zero, at most 15) with an optional `.` fraction
+    {
+        let b = s.as_bytes();
+        let dot = b.iter().position(|&c| c == b'.');
+        let (ip, fp) = dot.map_or((b, &b[..0]), |i| (&b[..i], &b[i + 1..]));
+        let point_ok = dot.is_none() || ((o.decimal.is_empty() || o.decimal == ".") && o.thousands != "." && !fp.is_empty());
+        if point_ok
+            && !ip.is_empty()
+            && ip.len() + fp.len() <= 15
+            && (ip.len() == 1 || ip[0] != b'0')
+            && ip.iter().chain(fp).all(u8::is_ascii_digit)
+        {
+            return Some(Num { v: s.parse().unwrap_or(f64::NAN), nf: None, flag: None, sec: false });
+        }
+    }
     let mut t: String = js_trim(s).to_string();
     if t.is_empty() {
         return None;
@@ -410,7 +448,7 @@ pub fn parse_number(s: &str, o: &Conv) -> Option<Num> {
     let th = o.thousands.as_str();
     let (mut neg, mut pct) = (false, false);
     let mut cur: Option<String> = None;
-    if let Some(m) = PAREN.captures(&t) {
+    if let Some(m) = local(&PAREN).captures(&t) {
         neg = true;
         t = js_trim(&m[1]).to_string();
     }
@@ -430,7 +468,7 @@ pub fn parse_number(s: &str, o: &Conv) -> Option<Num> {
             }
         }
     }
-    if let Some(cm) = CURRENCY.find(&t) {
+    if let Some(cm) = local(&CURRENCY).find(&t) {
         cur = Some(js_trim(cm.as_str()).to_string());
         let rest = if cm.start() == 0 { &t[cm.end()..] } else { &t[..cm.start()] };
         t = js_trim(rest).to_string();
@@ -509,7 +547,10 @@ fn num_of(s: &str) -> f64 {
 
 /// `parseTime(t)`.
 pub fn parse_time(t: &str) -> Option<Num> {
-    let m = TIME.captures(t)?;
+    if !t.contains(':') {
+        return None;
+    }
+    let m = local(&TIME).captures(t)?;
     let mut h = num_of(&m[1]);
     let mi = num_of(&m[2]);
     let s = m.get(3).map_or(0.0, |x| num_of(x.as_str()));
@@ -586,7 +627,7 @@ pub fn parse_date(s: &str, order: &str) -> Option<Num> {
     if t.is_empty() || t.encode_utf16().count() > 40 {
         return None;
     }
-    if let Some(m) = ISO.captures(&t) {
+    if let Some(m) = (t.as_bytes().get(4) == Some(&b'-')).then(|| local(&ISO).captures(&t)).flatten() {
         let (y, mo, d) = (num_of(&m[1]), num_of(&m[2]), num_of(&m[3]));
         if !valid_ymd(y, mo, d) {
             return None;
@@ -601,12 +642,12 @@ pub fn parse_date(s: &str, order: &str) -> Option<Num> {
         return Some(Num { v, nf: Some(nf), flag: None, sec: false });
     }
     let mut time = None;
-    if let Some(m) = DATE_TIME.captures(&t) {
+    if let Some(m) = t.contains(':').then(|| local(&DATE_TIME).captures(&t)).flatten() {
         time = Some(parse_time(&m[2])?);
         t = js_trim(&m[1]).to_string();
     }
     let (y, mo, d, nf);
-    if let Some(m) = NUMERIC_DATE.captures(&t).filter(|m| m[2] == m[4]) {
+    if let Some(m) = local(&NUMERIC_DATE).captures(&t).filter(|m| m[2] == m[4]) {
         let (a, b, c) = (&m[1], &m[3], &m[5]);
         if a.len() == 4 || order == "YMD" && a.len() != 4 && c.len() != 4 {
             y = full_year(num_of(a), a.len());
@@ -629,12 +670,12 @@ pub fn parse_date(s: &str, order: &str) -> Option<Num> {
             y = full_year(num_of(c), c.len());
             nf = "m/d/yyyy";
         }
-    } else if let Some(m) = DAY_MONTH.captures(&t) {
+    } else if let Some(m) = local(&DAY_MONTH).captures(&t) {
         d = num_of(&m[1]);
         mo = month_of(&m[2]);
         y = full_year(num_of(&m[3]), m[3].len());
         nf = "d-mmm-yyyy";
-    } else if let Some(m) = MONTH_DAY.captures(&t) {
+    } else if let Some(m) = local(&MONTH_DAY).captures(&t) {
         mo = month_of(&m[1]);
         d = num_of(&m[2]);
         y = num_of(&m[3]);
@@ -677,9 +718,11 @@ pub fn classify(s: &str, o: &Conv) -> Kind {
     if t.is_empty() {
         return Kind::Empty;
     }
-    let u = t.to_uppercase();
-    if u == "TRUE" || u == "FALSE" {
-        return Kind::Bool(u == "TRUE");
+    if t.len() <= 15 {
+        let u = t.to_uppercase();
+        if u == "TRUE" || u == "FALSE" {
+            return Kind::Bool(u == "TRUE");
+        }
     }
     if t.as_bytes()[0].is_ascii_digit()
         || t.starts_with(['-', '+', '(', '−', '$', '€', '£', '¥', '₹', '.', ','])
@@ -805,16 +848,52 @@ pub fn load_new(book: &mut Book, si: usize, rows: &[Vec<String>], o: &LoadOpts) 
     let cut_rows = rows.len() - n_rows;
     let mut failed: Vec<(usize, usize)> = Vec::new(); // (column, count), in first-failure order
     let (mut protected, mut formulas) = (0usize, 0usize);
-    let mut styles: HashMap<(Option<String>, bool), Option<usize>> = HashMap::new();
-    let mut cells: Vec<(u64, Cell)> = Vec::new();
-    for (i, row) in rows.iter().take(n_rows).enumerate() {
+    let mut styles: Vec<(Option<String>, bool, Option<usize>)> = Vec::new(); // few: a list beats hashing each cell
+    let mut cells: Vec<(u64, Cell)> = Vec::with_capacity(rows.iter().take(n_rows).map(Vec::len).sum());
+    // converting the fields (and the page's input check for text) is independent per row: several threads for
+    // large files; the cells are then made in order
+    let conv_row = |i: usize| -> Vec<(usize, Converted, bool)> {
         let header = o.has_header && i == 0;
-        for (j, text) in row.iter().enumerate() {
+        let mut out = Vec::new();
+        for (j, text) in rows[i].iter().enumerate() {
             let Some(&c) = map.get(j) else { continue };
             if c < 0 || text.is_empty() {
                 continue;
             }
             let res = if header { ok(V::Str(text.clone()), None) } else { convert(text, ty(j), &o.conv) };
+            let q = match &res.v {
+                V::Str(v) if res.nf.as_deref() != Some("@") => {
+                    v.starts_with('=') || !matches!(parse_input(v, year), Input::Text { value, apostrophe: false } if value == v.as_str())
+                }
+                _ => false,
+            };
+            out.push((j, res, q));
+        }
+        out
+    };
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get).min(8);
+    let converted: Vec<Vec<(usize, Converted, bool)>> = if threads < 2 || n_rows < 20_000 {
+        (0..n_rows).map(conv_row).collect()
+    } else {
+        let per = n_rows.div_ceil(threads);
+        std::thread::scope(|sc| {
+            let parts: Vec<_> = (0..threads)
+                .map(|t| {
+                    let conv_row = &conv_row;
+                    sc.spawn(move || (t * per..((t + 1) * per).min(n_rows)).map(conv_row).collect::<Vec<_>>())
+                })
+                .collect();
+            let mut all = Vec::with_capacity(n_rows);
+            for p in parts {
+                all.extend(p.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+            }
+            all
+        })
+    };
+    for (i, fields) in converted.into_iter().enumerate() {
+        let header = o.has_header && i == 0;
+        for (j, res, q) in fields {
+            let c = map[j];
             if !res.ok {
                 match failed.iter_mut().find(|f| f.0 == j) {
                     Some(f) => f.1 += 1,
@@ -829,7 +908,9 @@ pub fn load_new(book: &mut Book, si: usize, rows: &[Vec<String>], o: &LoadOpts) 
             let s = if res.nf.is_none() && !header {
                 None
             } else {
-                *styles.entry((res.nf.clone(), header)).or_insert_with(|| {
+                if let Some(x) = styles.iter().find(|x| x.1 == header && x.0 == res.nf) {
+                    x.2
+                } else {
                     let mut patch = Vec::new();
                     if header {
                         patch.push(("b".to_string(), J::Bool(true)));
@@ -837,14 +918,10 @@ pub fn load_new(book: &mut Book, si: usize, rows: &[Vec<String>], o: &LoadOpts) 
                     if let Some(nf) = &res.nf {
                         patch.push(("nf".to_string(), J::Str(nf.clone())));
                     }
-                    book.intern(patch)
-                })
-            };
-            let q = match &res.v {
-                V::Str(v) if res.nf.as_deref() != Some("@") => {
-                    v.starts_with('=') || !matches!(parse_input(v, year), Input::Text { value, apostrophe: false } if value == v.as_str())
+                    let id = book.intern(patch);
+                    styles.push((res.nf.clone(), header, id));
+                    id
                 }
-                _ => false,
             };
             let v = match res.v {
                 V::Null => None,

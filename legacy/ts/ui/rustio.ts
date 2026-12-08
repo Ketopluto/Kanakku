@@ -25,14 +25,17 @@
   };
 
   /** File › Open: extensions Rust reads. */
-  const OPEN = /^(json)$/;
+  const OPEN = /^(json|csv|tsv|txt|prn|tab)$/;
+  /** Delimited text: opened through the Import Text wizard (js/ui/import.js textDialog). */
+  const TEXT = /^(csv|tsv|txt|prn|tab)$/;
   /** Save As: formats Rust writes. */
-  const SAVE = /^(json)$/;
+  const SAVE = /^(json|csv|tsv)$/;
   const MIME: Record<string, string> = { json: 'application/json', csv: 'text/csv', tsv: 'text/csv', ods: 'application/vnd.oasis.opendocument.spreadsheet' };
   const WORKBOOK = /^(xlsx|osheet|ods)$/;
 
   interface Op { rust: number; js: number }
-  interface Last { op: string; fmt: string; path: string; ms: number; rustMs: number; bytes: number }
+  /** The last operation: ms in all, rustMs inside Rust, pageMs building the workbook from the document. */
+  interface Last { op: string; fmt: string; path: string; ms: number; rustMs: number; bytes: number; pageMs?: number }
   const stats = {
     open: { rust: 0, js: 0 } as Op, save: { rust: 0, js: 0 } as Op, import: { rust: 0, js: 0 } as Op,
     fallbacks: [] as string[], last: null as Last | null
@@ -41,8 +44,14 @@
 
   const now = function (): number { return performance.now(); };
   const errText = function (e: unknown): string { return String(e && (e as Error).message !== undefined ? (e as Error).message : e); };
-  const isUser = function (e: unknown): boolean { return /^user: /.test(errText(e)); };
+  // `user:` the file is wrong (shown as the JavaScript path shows it); `access:` it couldn't be read
+  const isUser = function (e: unknown): boolean { return /^(user|access): /.test(errText(e)); };
   const userText = function (e: unknown): string { return errText(e).replace(/^user: /, ''); };
+  /** The message for a failed open, as the JavaScript path words it. */
+  const openError = function (name: string, e: unknown): string {
+    const t = errText(e);
+    return /^access: /.test(t) ? 'Could not open ' + name + ': ' + t.slice(8) : userText(t);
+  };
   function fellBack(what: string, e: unknown): void {
     const msg = what + ': ' + errText(e);
     console.warn('Rust file I/O failed; using JavaScript instead —', msg);
@@ -65,27 +74,41 @@
     const name = String(path).split(/[\\/]/).pop() || '';
     const ext = (name.split('.').pop() || '').toLowerCase();
     if (!OPEN.test(ext)) return origOpenPath.apply(this, arguments);
-    const f: Any = new File([], name);
-    f[PATH] = path;
-    app.openFile(f, /^(xlsx|xlsm|osheet|ods)$/.test(ext) ? new X.BigUI.NativeFileHandle(path) : null);
+    const open = function (): void {
+      const f: Any = new File([], name);
+      f[PATH] = path;
+      app.openFile(f, /^(xlsx|xlsm|osheet|ods)$/.test(ext) ? new X.BigUI.NativeFileHandle(path) : null);
+    };
+    // very large delimited text still becomes a data table (big/native.js openPath)
+    if (ext === 'csv' || ext === 'tsv' || ext === 'txt') {
+      return invoke('native_file_size', { path: path }).then(function (size) {
+        const big = X.Import.shouldUseBigTable ? X.Import.shouldUseBigTable({ size: size }) : (size as number) > 64 * 1048576;
+        if (big) return X.BigUI.importPath(app, path);
+        open();
+        return null;
+      }).catch(function (e: unknown) { app.alert('Could not open ' + name + ': ' + errText(e)); return null; });
+    }
+    open();
     return Promise.resolve(null);
   };
   const origImportOpen = X.Import.openFile;
   X.Import.openFile = function (app: Any, file: Any, ext: string, done: Any, handle: Any): boolean {
     const path: string | undefined = file && file[PATH];
     if (!path || !OPEN.test(ext)) return origImportOpen.apply(this, arguments);
+    if (TEXT.test(ext)) { openText(app, file.name, path, done); return true; }
     const t0 = now();
     invoke('io_open', { path: path, fmt: ext }).then(function (buf) {
       const r = split(buf);
       app.run(function () {
+        const t1 = now();
         const wb = X.Native.deserialize(r.doc);
         if (r.meta.kind !== 'osheet') wb.importWarnings = (wb.importWarnings || []).concat(r.meta.notes || []);
         stats.open.rust++;
-        stats.last = { op: 'open', fmt: ext, path: path, ms: now() - t0, rustMs: r.meta.readMs + r.meta.parseMs, bytes: r.meta.bytes };
+        stats.last = { op: 'open', fmt: ext, path: path, ms: now() - t0, rustMs: r.meta.readMs + r.meta.parseMs, bytes: r.meta.bytes, pageMs: now() - t1 };
         done(wb, r.meta.kind);
       });
     }, function (e) {
-      if (isUser(e)) { app.alert(userText(e)); return; }
+      if (isUser(e)) { app.alert(openError(file.name, e)); return; }
       fellBack('open ' + file.name, e);
       stats.open.js++;
       invoke('native_read_file', { path: path }).then(function (bytes) {
@@ -94,6 +117,51 @@
     });
     return true;
   };
+
+  /** File › Open for delimited text: the Import Text wizard previews the first megabyte Rust read; Load runs in
+   *  Rust on the whole file. */
+  function openText(app: Any, name: string, path: string, done: Any): void {
+    invoke('io_text_head', { path: path }).then(function (buf) {
+      const h = split(buf);
+      const opts: Any = {
+        head: { size: h.meta.size, sniff: h.meta.sniff, prefix: h.doc }, name: name, dest: 'newWorkbook',
+        onLoad: function (wb: Any, out: Any) {
+          wb.recalc();
+          wb.importWarnings = (wb.importWarnings || []).concat(out.notes || []);
+          done(wb, 'csv');
+        },
+        rustLoad: function (settings: Any, jsLoad: (bytes: Uint8Array) => void) {
+          const t0 = now();
+          invoke('io_text_load', { path: path, settings: settings }).then(function (b) {
+            const r = split(b);
+            if (r.meta.tooMany) {
+              X.Dialogs.confirm('This file has ' + r.meta.tooMany.toLocaleString() + ' rows, more than a sheet can hold (' + X.MAX_ROWS.toLocaleString() + '). Open it as a data table instead (no row limit)?',
+                function () { X.BigUI.importPath(app, path); }, 'Large file', 'Open as Data Table');
+              return;
+            }
+            app.run(function () {
+              const t1 = now();
+              const wb = X.Native.deserialize(r.doc);
+              wb.importWarnings = (wb.importWarnings || []).concat(r.meta.notes || []);
+              stats.open.rust++;
+              stats.last = { op: 'open', fmt: 'text', path: path, ms: now() - t0, rustMs: r.meta.readMs + r.meta.parseMs, bytes: r.meta.bytes, pageMs: now() - t1 };
+              done(wb, 'csv');
+            });
+          }, function (e) {
+            if (isUser(e)) { app.alert(openError(name, e)); return; }
+            fellBack('open ' + name, e);
+            stats.open.js++;
+            invoke('native_read_file', { path: path }).then(function (bytes) {
+              const b = new Uint8Array(bytes as ArrayBuffer);
+              opts.file = new File([b], name);
+              app.run(function () { jsLoad(b); });
+            }, function (e2) { app.alert('Could not open ' + name + ': ' + errText(e2)); });
+          });
+        }
+      };
+      app.run(function () { X.Import.textDialog(app, opts); });
+    }, function (e) { app.alert(isUser(e) ? openError(name, e) : 'Could not open ' + name + ': ' + errText(e)); });
+  }
 
   // ----- Data › Get Data › From JSON -----
   function sheetNameFrom(name: string): string { return String(name || '').replace(/\.[^.]+$/, '').slice(0, 31).replace(/[\\/?*[\]:]/g, '_') || 'Sheet1'; }
@@ -112,7 +180,7 @@
         if (X.Persistence && r.meta.notes.length) X.Persistence.showNotes('Notes from importing ' + name + ':', r.meta.notes, 'the import');
       });
     }, function (e) {
-      if (isUser(e)) { app.alert(userText(e)); return; }
+      if (isUser(e)) { app.alert(openError(name, e)); return; }
       fellBack('import ' + name, e);
       stats.import.js++;
       // what the JavaScript command does with the file it picked (js/ui/import.js importJSONCmd)

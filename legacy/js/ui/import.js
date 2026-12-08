@@ -36,19 +36,23 @@
   const TYPES = [['general', 'General'], ['text', 'Text'], ['number', 'Number'], ['date', 'Date'], ['skip', 'Do not import']];
   /**
    * opts: {bytes | text, name, dest: 'newWorkbook' | 'sheet' (choose existing/new sheet) | 'paste',
-   *        target: {r, c}, onLoad(wb) for newWorkbook, onPlain() for paste fallback, file (for big-table routing)}
+   *        target: {r, c}, onLoad(wb) for newWorkbook, onPlain() for paste fallback, file (for big-table routing),
+   *        head: {size, sniff, prefix} instead of bytes (the desktop app reads the file in Rust: ts/ui/rustio.ts),
+   *        rustLoad(settings, jsLoad) for newWorkbook: Load in Rust; jsLoad(bytes) is the JavaScript Load}
    */
   function textDialog(app, opts) {
-    const bytes = opts.bytes ? OX.Zip.toBytes(opts.bytes) : null;
-    const sn = bytes ? TI.sniff(bytes) : { encoding: 'utf-8', note: null };
-    const prefix = bytes ? bytes.subarray(0, Math.min(bytes.length, PREVIEW_BYTES)) : null;
-    const complete = !bytes || bytes.length <= PREVIEW_BYTES;
+    const head = opts.head || null;
+    let bytes = head ? null : opts.bytes ? OX.Zip.toBytes(opts.bytes) : null;
+    const size = head ? head.size : bytes ? bytes.length : 0;
+    const sn = head ? head.sniff : bytes ? TI.sniff(bytes) : { encoding: 'utf-8', note: null };
+    const prefix = head ? head.prefix : bytes ? bytes.subarray(0, Math.min(bytes.length, PREVIEW_BYTES)) : null;
+    const complete = !prefix || size <= PREVIEW_BYTES;
     const locale = localeDateOrder();
     const st = { encoding: sn.encoding, delimiter: 'auto', custom: '', consecutive: false, qualifier: '"', startRow: 1, hasHeader: true,
       dateOrder: locale, decimal: '.', thousands: ',', types: [], dest: opts.dest === 'sheet' ? 'existing' : opts.dest };
     let text = '', det = null, rows = [], cols = [], more = false;
     const decodePreview = function () {
-      if (!bytes) { text = opts.text; return; }
+      if (!prefix) { text = opts.text; return; }
       text = TI.decode(prefix, st.encoding);
     };
     const effDelim = function () { return st.delimiter === 'auto' ? det.delimiter : st.delimiter === 'custom' ? (st.custom || ',') : st.delimiter; };
@@ -151,8 +155,8 @@
       else grid.appendChild(tbl);
       const dataRows = rows.length - (st.hasHeader ? 1 : 0);
       let est = '';
-      if (more && bytes) {
-        const frac = prefix.length / bytes.length;
+      if (more && prefix) {
+        const frac = prefix.length / size;
         const approx = Math.round(rows.length >= SAMPLE_ROWS ? (rows.length / Math.min(1, text.length ? TI.parse(text, popts(SAMPLE_ROWS)).rows.length / Math.max(1, rows.length) : 1)) / frac * (SAMPLE_ROWS / rows.length) : rows.length / frac);
         est = 'about ' + Math.max(rows.length, approx).toLocaleString() + ' rows';
       } else if (more) est = 'more than ' + SAMPLE_ROWS.toLocaleString() + ' rows';
@@ -188,7 +192,15 @@
     ];
     syncControls(); render();
     // ----- load -----
-    const doLoad = function () {
+    const doLoad = function (fullBytes) {
+      if (fullBytes) bytes = fullBytes;
+      // the desktop app loads a new workbook in Rust (the same result; JavaScript if Rust fails inside)
+      if (opts.rustLoad && opts.dest === 'newWorkbook' && !fullBytes) {
+        const columns = [];
+        for (let j = 0; j < cols.length; j++) columns.push(typeOf(j));
+        opts.rustLoad({ encoding: st.encoding, parse: popts(0), conv: { dateOrder: st.dateOrder, decimal: st.decimal, thousands: st.thousands }, hasHeader: st.hasHeader, columns: columns }, doLoad);
+        return;
+      }
       let full = text, res;
       if (bytes && !complete) full = TI.decode(bytes, st.encoding);
       res = TI.parse(full, popts(0));
@@ -229,7 +241,7 @@
     buttons.push({ label: opts.dest === 'paste' ? 'Import' : 'Load', primary: true, action: function () { doLoad(); } });
     const d = OX.Dialogs.dialog({ title: (opts.name ? opts.name + ' — ' : '') + 'Import Text', width: 900, body: body, buttons: buttons });
     d.box.classList.add('import-dialog');
-    OX.Import.current = { dialog: d, state: st, rows: function () { return rows; }, cols: function () { return cols; }, load: doLoad };
+    OX.Import.current = { dialog: d, state: st, rows: function () { return rows; }, cols: function () { return cols; }, load: function () { doLoad(); } };
     return d;
   }
 

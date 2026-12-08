@@ -8,8 +8,11 @@
 //! The page keeps the JavaScript readers and writers as a fallback, used only when these fail inside (never
 //! for errors in the file, which the user sees exactly as before); see legacy/ts/ui/rustio.ts.
 //!
-//! Errors start with `user: ` (a message for the user: the file is malformed, wasn't granted, can't be
+//! Errors start with `access: ` (the file can't be read), `user: ` (a message for the user: the file is malformed, can't be
 //! written) or `internal: ` (a bug here; the page falls back to JavaScript).
+
+// sizes, counts and milliseconds cross to the page as JSON numbers
+#![allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -25,6 +28,11 @@ type Res<T> = Result<T, String>;
 
 fn user(e: impl std::fmt::Display) -> String {
     format!("user: {e}")
+}
+
+/// The file couldn't be read (not granted, missing, too large): the page says "Could not open <name>: ...".
+fn access(e: impl std::fmt::Display) -> String {
+    format!("access: {e}")
 }
 
 fn internal(e: impl std::fmt::Display) -> String {
@@ -102,7 +110,7 @@ fn build(fmt: &str, payload: &[u8], _check: bool) -> Res<(Vec<u8>, Option<J>)> {
 #[tauri::command]
 pub async fn io_open(files: State<'_, FileAccess>, path: String, fmt: String) -> Res<tauri::ipc::Response> {
     let t = Instant::now();
-    let bytes = files::read_granted(&files, &path).map_err(user)?;
+    let bytes = files::read_granted(&files, &path).map_err(access)?;
     let read_ms = ms(t);
     let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let t = Instant::now();
@@ -180,10 +188,10 @@ pub async fn io_text_head(files: State<'_, FileAccess>, path: String) -> Res<tau
     use std::io::Read;
     const PREVIEW: usize = 1 << 20;
     const SNIFF: u64 = (4 << 20) + 16;
-    let p = files.check(&path).map_err(user)?;
-    let size = std::fs::metadata(&p).map_err(user)?.len();
+    let p = files.check(&path).map_err(access)?;
+    let size = std::fs::metadata(&p).map_err(access)?.len();
     let mut head = Vec::new();
-    std::fs::File::open(&p).and_then(|f| f.take(SNIFF).read_to_end(&mut head)).map_err(user)?;
+    std::fs::File::open(&p).and_then(|f| f.take(SNIFF).read_to_end(&mut head)).map_err(access)?;
     let sn = io_csv::text::sniff(&head);
     let meta = J::Obj(vec![
         ("size".into(), J::Num(size as f64)),
@@ -208,7 +216,7 @@ pub async fn io_text_head(files: State<'_, FileAccess>, path: String) -> Res<tau
 #[tauri::command]
 pub async fn io_text_load(files: State<'_, FileAccess>, path: String, settings: serde_json::Value) -> Res<tauri::ipc::Response> {
     let t = Instant::now();
-    let bytes = files::read_granted(&files, &path).map_err(user)?;
+    let bytes = files::read_granted(&files, &path).map_err(access)?;
     let read_ms = ms(t);
     let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let t = Instant::now();
