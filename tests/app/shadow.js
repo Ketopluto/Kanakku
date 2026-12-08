@@ -19,6 +19,7 @@ put(s1, [['D1', '=SEQUENCE(3,2,5)'], ['C5', '=D2+F1'], ['F1', '1/2/2024'], ['F2'
 put(s2, [['A1', '=Sheet1!B2*3'], ['A2', '=SUM(Sheet1!A:A)'], ['A3', '=TEXT(Sheet1!F1,"yyyy-mm-dd")']]);
 wb.tx('Name', () => wb.defineName('Rate', '=Sheet1!$A$2'));
 put(s1, [['G1', '=Rate*2'], ['G2', '=INDIRECT("A"&3)'], ['G3', '=SUBTOTAL(9,A1:A3)']]);
+put(s1, [['G4', '=TODAY()'], ['G5', '=WEEKDAY(TODAY())'], ['G6', '3 Mar']]); // the user's local day and year, not UTC's
 for (let i = 0; i < 20; i++) put(s1, [['A' + (1 + i % 3), String(i * 7 - 40)]]);
 await settle('typing');
 // structure: rows and columns inserted and deleted, cells shifted, merges

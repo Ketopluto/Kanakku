@@ -324,6 +324,9 @@ pub struct Book {
     pub circular: RefCell<Vec<String>>,
     /// The local year (dates typed without one).
     pub(crate) year: i32,
+    /// Minutes east of UTC of the user's clock (NOW, TODAY, the date filters, the year above); 0 until the
+    /// app says.
+    utc_offset: i32,
     /// Sequence for first writes and spills.
     seq: u64,
     /// The calculation pass.
@@ -354,7 +357,8 @@ impl Book {
             sheets: (1..=n.max(1)).map(|i| Sheet::new(&format!("Sheet{i}"))).collect(),
             names: FxHashMap::default(),
             circular: RefCell::new(Vec::new()),
-            year: this_year(),
+            year: this_year(0),
+            utc_offset: 0,
             seq: 0,
             pass: Flag::new(0),
             spill_seq: Flag::new(0),
@@ -364,6 +368,13 @@ impl Book {
             edited_set: FxHashSet::default(),
             quiet: false,
         }
+    }
+
+    /// Sets the user's clock: minutes east of UTC (IST is 330). NOW, TODAY, the date filters and dates typed
+    /// without a year follow it (v0 reads the page's local time).
+    pub fn set_utc_offset(&mut self, minutes: i32) {
+        self.utc_offset = minutes.clamp(-14 * 60, 14 * 60);
+        self.year = this_year(self.utc_offset);
     }
 
     /// The defined names, by key ("NAME", or "sheet!NAME" for a name local to a sheet).
@@ -1844,11 +1855,17 @@ impl Book {
     }
 }
 
-/// The current year (UTC), for dates typed without one.
-fn this_year() -> i32 {
-    let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400);
+/// Seconds since 1970 now (UTC).
+fn unix_secs() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// The current year at `offset` minutes east of UTC, for dates typed without one.
+#[allow(clippy::cast_possible_truncation)] // whole days since 1970
+fn this_year(offset: i32) -> i32 {
+    let days = ((unix_secs() + f64::from(offset) * 60.0) / 86_400.0).floor() as i64;
     // civil-from-days (H. Hinnant), year only
-    let z = i64::try_from(days).unwrap_or(0) + 719_468;
+    let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
@@ -2209,6 +2226,10 @@ impl Host for Book {
     fn current_year(&self) -> i32 {
         self.year
     }
+    fn now_serial(&self) -> f64 {
+        // 1970-01-01 is serial 25569
+        25569.0 + (unix_secs() + f64::from(self.utc_offset) * 60.0) / 86_400.0
+    }
     fn cell_formula(&self, sheet: usize, r: u32, c: u32) -> Option<Arc<Node>> {
         match &self.sheets.get(sheet)?.cell(r, c)?.content {
             Content::Formula(a) => Some(Arc::clone(a)),
@@ -2322,7 +2343,7 @@ mod tests {
         assert!(b.define_name("R1C1", "=1", None).is_err());
         assert!(b.define_name("RC", "=1", None).is_err());
         assert!(b.define_name("R", "=1", None).is_ok(), "as v0");
-        assert!((2026..2200).contains(&this_year()));
+        assert!((2026..2200).contains(&this_year(0)));
     }
 
     #[test]

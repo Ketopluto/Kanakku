@@ -55,6 +55,9 @@
   let held: Pending[] = [];
   const clipIds = new WeakMap<object, number>();
 
+  /** The page's clock, minutes east of UTC (TODAY and the date filters read local time). */
+  const tz = function (): number { return -new Date().getTimezoneOffset(); };
+
   function say(m: string): void {
     stats.log.push(m);
     if (stats.log.length > 200) stats.log.shift();
@@ -278,8 +281,8 @@
     queue = queue.then(async function () {
       // after a mismatch, edits already sent as steps are dropped until a snapshot puts the two in step
       if (diverged && !snap) { stats.dropped++; return; }
-      if (snap) { await tauri!.invoke('shadow_load', { snapshot: snap }); diverged = false; }
-      const res = await tauri!.invoke('shadow_apply', { steps: steps, probes: probes }) as Result;
+      if (snap) { await tauri!.invoke('shadow_load', { snapshot: snap, tz: tz() }); diverged = false; }
+      const res = await tauri!.invoke('shadow_apply', { steps: steps, probes: probes, tz: tz() }) as Result;
       stats.checked++;
       if (res.recalc === 'Incremental') stats.incremental++;
       const diffs: string[] = [];
@@ -312,7 +315,7 @@
         const id = ++clipSeq;
         clipIds.set(clip, id);
         const st = { op: 'copy', id: id, s: idx(wb, a[1]), rect: R(a[2]), cut: !!a[3] };
-        queue = queue.then(function () { return tauri!.invoke('shadow_apply', { steps: [st], probes: [] }).then(function () { /* kept */ }); })
+        queue = queue.then(function () { return tauri!.invoke('shadow_apply', { steps: [st], probes: [], tz: tz() }).then(function () { /* kept */ }); })
           .catch(function (e: unknown) { say('error: ' + String(e)); });
       }
       return clip;

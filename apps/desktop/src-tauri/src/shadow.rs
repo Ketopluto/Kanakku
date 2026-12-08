@@ -40,9 +40,10 @@ pub fn shadow_enabled() -> bool {
 
 /// Replaces the shadow workbook with one built from a snapshot of the page's.
 #[tauri::command]
-pub fn shadow_load(state: State<'_, Shadow>, snapshot: Value) -> Result<(), String> {
+pub fn shadow_load(state: State<'_, Shadow>, snapshot: Value, tz: Option<i32>) -> Result<(), String> {
     check()?;
-    let book = steps::load(&snapshot);
+    let mut book = steps::load(&snapshot);
+    book.set_utc_offset(tz.unwrap_or(0));
     *state.0.lock().map_err(|_| "shadow lock")? = Some(Replay::new(book));
     Ok(())
 }
@@ -50,10 +51,19 @@ pub fn shadow_load(state: State<'_, Shadow>, snapshot: Value) -> Result<(), Stri
 /// Applies steps, recalculates, and reads cells back: `probes` are `[sheet, row, column]`. Returns
 /// `{values: [canonical value...], circular: bool, recalc: "Incremental" | "Full(...)"}`.
 #[tauri::command]
-pub fn shadow_apply(state: State<'_, Shadow>, steps: Vec<Value>, probes: Vec<[u32; 3]>) -> Result<Value, String> {
+pub fn shadow_apply(
+    state: State<'_, Shadow>,
+    steps: Vec<Value>,
+    probes: Vec<[u32; 3]>,
+    tz: Option<i32>,
+) -> Result<Value, String> {
     check()?;
     let mut guard = state.0.lock().map_err(|_| "shadow lock")?;
     let Some(rep) = guard.as_mut() else { return Err("no shadow workbook".into()) };
+    // the page's clock: minutes east of UTC (it can change, with daylight saving)
+    if let Some(m) = tz {
+        rep.book.set_utc_offset(m);
+    }
     for st in &steps {
         rep.apply(st);
     }

@@ -373,4 +373,19 @@ mod tests {
         assert!(Book::dyn_test(&v(2025, 3, 9), "M3", today));
         assert!(!Book::dyn_test(&Value::text("x"), "today", today));
     }
+
+    #[test]
+    fn today_is_the_users_local_day() {
+        let mut b = Book::new(1);
+        let utc = b.now_serial();
+        b.set_utc_offset(330); // IST
+        let ist = b.now_serial();
+        assert!((ist - utc - 330.0 / 1440.0).abs() < 1e-3, "{ist} {utc}");
+        b.set_input(0, 0, 0, "=TODAY()").expect("set");
+        b.recalc();
+        assert_eq!(b.value(0, 0, 0), Value::Num(b.now_serial().floor()));
+        b.set_utc_offset(-100_000);
+        assert!((b.now_serial() - utc + 14.0 / 24.0).abs() < 1e-3, "clamped to UTC-14");
+    }
+
 }

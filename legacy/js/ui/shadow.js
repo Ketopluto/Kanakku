@@ -46,6 +46,8 @@
     let holding = 0;
     let held = [];
     const clipIds = new WeakMap();
+    /** The page's clock, minutes east of UTC (TODAY and the date filters read local time). */
+    const tz = function () { return -new Date().getTimezoneOffset(); };
     function say(m) {
         stats.log.push(m);
         if (stats.log.length > 200)
@@ -335,10 +337,10 @@
                 return;
             }
             if (snap) {
-                await tauri.invoke('shadow_load', { snapshot: snap });
+                await tauri.invoke('shadow_load', { snapshot: snap, tz: tz() });
                 diverged = false;
             }
-            const res = await tauri.invoke('shadow_apply', { steps: steps, probes: probes });
+            const res = await tauri.invoke('shadow_apply', { steps: steps, probes: probes, tz: tz() });
             stats.checked++;
             if (res.recalc === 'Incremental')
                 stats.incremental++;
@@ -379,7 +381,7 @@
                 const id = ++clipSeq;
                 clipIds.set(clip, id);
                 const st = { op: 'copy', id: id, s: idx(wb, a[1]), rect: R(a[2]), cut: !!a[3] };
-                queue = queue.then(function () { return tauri.invoke('shadow_apply', { steps: [st], probes: [] }).then(function () { }); })
+                queue = queue.then(function () { return tauri.invoke('shadow_apply', { steps: [st], probes: [], tz: tz() }).then(function () { }); })
                     .catch(function (e) { say('error: ' + String(e)); });
             }
             return clip;
