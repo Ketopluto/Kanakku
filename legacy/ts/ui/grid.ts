@@ -175,7 +175,7 @@
   class TextAtlas {
     static SIZE = 1024;
     static MAX_PAGES = 32;   // up to 32 x 4 MB
-    static PER_FLUSH = 400;  // runs written at the start of a paint, at most
+    static PER_FLUSH = 100;  // runs written at the start of a paint, at most (more can cost ~10 ms when a full atlas reuses its oldest page)
     dpr: number;
     pages: Page[] = [];
     cur = -1;
@@ -370,7 +370,7 @@
       const self = this;
       // a font arriving late would leave runs measured and drawn with the fallback font
       const fonts = (document as Any).fonts;
-      if (fonts && fonts.addEventListener) fonts.addEventListener('loadingdone', function () { self.atlas = null; self.texts.clear(); self.textCache.clear(); self.requestRender(); });
+      if (fonts && fonts.addEventListener) fonts.addEventListener('loadingdone', function () { if (self.atlas) self.atlas.dispose(); self.atlas = null; self.texts.clear(); self.textCache.clear(); self.requestRender(); });
     }
 
     /** The text atlas for the current device pixel ratio. */

@@ -281,7 +281,7 @@
     }
     TextAtlas.SIZE = 1024;
     TextAtlas.MAX_PAGES = 32; // up to 32 x 4 MB
-    TextAtlas.PER_FLUSH = 400; // runs written at the start of a paint, at most
+    TextAtlas.PER_FLUSH = 100; // runs written at the start of a paint, at most (more can cost ~10 ms when a full atlas reuses its oldest page)
     class Grid {
         constructor(app, host) {
             this.cssW = 1;
@@ -355,7 +355,8 @@
             // a font arriving late would leave runs measured and drawn with the fallback font
             const fonts = document.fonts;
             if (fonts && fonts.addEventListener)
-                fonts.addEventListener('loadingdone', function () { self.atlas = null; self.texts.clear(); self.textCache.clear(); self.requestRender(); });
+                fonts.addEventListener('loadingdone', function () { if (self.atlas)
+                    self.atlas.dispose(); self.atlas = null; self.texts.clear(); self.textCache.clear(); self.requestRender(); });
         }
         /** The text atlas for the current device pixel ratio. */
         textAtlas() {
