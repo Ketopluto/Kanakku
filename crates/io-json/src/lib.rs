@@ -27,6 +27,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
+use rustc_hash::FxHashMap;
+
 use io_native::json::{number_len, unicode_escape, write_str};
 use io_native::text::{decode_utf8, sheet_name_from, utf16_len};
 use io_native::{Book, Cell, CellStyle, Sheet, Value, View, J};
@@ -458,7 +460,7 @@ fn conv(v: &Jv, n: &mut Counts) -> Leaf {
     }
 }
 
-fn map_set<'v>(o: &mut Vec<(String, &'v Jv)>, pos: &mut HashMap<String, usize>, k: String, v: &'v Jv) {
+fn map_set<'v>(o: &mut Vec<(String, &'v Jv)>, pos: &mut FxHashMap<String, usize>, k: String, v: &'v Jv) {
     if let Some(&p) = pos.get(&k) {
         o[p].1 = v;
     } else {
@@ -468,10 +470,10 @@ fn map_set<'v>(o: &mut Vec<(String, &'v Jv)>, pos: &mut HashMap<String, usize>, 
 }
 
 /// `walk` in `parse`: nested non-empty objects become `a.b` paths.
-fn flatten<'v>(kv: &'v [(String, Jv)], prefix: &str, o: &mut Vec<(String, &'v Jv)>, pos: &mut HashMap<String, usize>) {
+fn flatten<'v>(kv: &'v [(String, Jv)], prefix: &str, o: &mut Vec<(String, &'v Jv)>, pos: &mut FxHashMap<String, usize>) {
     for i in keys(kv) {
         let (k, v) = (&kv[i].0, &kv[i].1);
-        let key = format!("{prefix}{k}");
+        let key = if prefix.is_empty() { k.clone() } else { format!("{prefix}{k}") };
         match v {
             Jv::Obj(inner, _) if !inner.is_empty() => flatten(inner, &format!("{key}."), o, pos),
             _ => map_set(o, pos, key, v),
@@ -530,12 +532,12 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, String> {
         rows = doc.iter().map(|r| if let Jv::Arr(a) = r { a.iter().map(|v| conv(v, &mut n)).collect() } else { Vec::new() }).collect();
     } else if doc.iter().any(is_plain) {
         let mut keys_seen: Vec<String> = Vec::new();
-        let mut index: HashMap<String, usize> = HashMap::new();
+        let mut index: FxHashMap<String, usize> = FxHashMap::default();
         let mut flat: Vec<Vec<(String, &Jv)>> = Vec::with_capacity(doc.len());
         for rec in &doc {
             // a Map in insertion order; a repeated path keeps its first place
             let mut o: Vec<(String, &Jv)> = Vec::new();
-            let mut pos: HashMap<String, usize> = HashMap::new();
+            let mut pos: FxHashMap<String, usize> = FxHashMap::default();
             if let Jv::Obj(kv, _) = rec {
                 flatten(kv, "", &mut o, &mut pos);
             } else {
@@ -637,6 +639,8 @@ pub fn to_sheet(book: &mut Book, si: usize, parsed: &Parsed) -> (usize, usize) {
     let mut styles: HashMap<&'static str, Option<usize>> = HashMap::new();
     let mut max_c = parsed.headers.as_ref().map_or(0, Vec::len);
     let mut r = 0usize;
+    let n: usize = parsed.rows.iter().map(Vec::len).sum::<usize>() + max_c;
+    book.sheets[si].cells.reserve(n);
     let put = |book: &mut Book, r: usize, c: usize, cell: Cell| {
         book.sheets[si].cells.insert(io_native::book::key(r as u32, c as u32), cell);
     };

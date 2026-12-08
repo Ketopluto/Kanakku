@@ -11,6 +11,7 @@ publish.workspace = true
 formula = { path = "../formula" }
 indexmap = "2"
 numfmt = { path = "../numfmt" }
+rustc-hash = "2"
 
 [lints]
 workspace = true

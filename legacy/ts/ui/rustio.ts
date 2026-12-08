@@ -18,7 +18,11 @@
   const X: Any = (globalThis as Any).OX;
   const T = (window as unknown as { __TAURI_INTERNALS__?: Tauri }).__TAURI_INTERNALS__;
   if (!T || !X || !X.BigUI || !X.Import || !X.FilePayload) return;
-  const invoke = function (cmd: string, args?: unknown, opts?: { headers?: Record<string, string> }): Promise<unknown> { return T.invoke(cmd, args || {}, opts); };
+  // OX.RustIO.failInside (checks only): Rust commands matching it fail as if Rust broke inside, to exercise the fallback
+  const invoke = function (cmd: string, args?: unknown, opts?: { headers?: Record<string, string> }): Promise<unknown> {
+    if (api.failInside && api.failInside.test(cmd)) return Promise.reject(new Error('internal: simulated failure'));
+    return T.invoke(cmd, args || {}, opts);
+  };
 
   /** File › Open: extensions Rust reads. */
   const OPEN = /^(json)$/;
@@ -33,7 +37,7 @@
     open: { rust: 0, js: 0 } as Op, save: { rust: 0, js: 0 } as Op, import: { rust: 0, js: 0 } as Op,
     fallbacks: [] as string[], last: null as Last | null
   };
-  const api: Any = X.RustIO = { stats: stats, open: OPEN, save: SAVE };
+  const api: Any = X.RustIO = { stats: stats, open: OPEN, save: SAVE, failInside: null };
 
   const now = function (): number { return performance.now(); };
   const errText = function (e: unknown): string { return String(e && (e as Error).message !== undefined ? (e as Error).message : e); };

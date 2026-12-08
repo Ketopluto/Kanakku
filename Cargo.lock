@@ -1664,6 +1664,7 @@ dependencies = [
  "formula",
  "io-native",
  "numfmt",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -1673,6 +1674,7 @@ dependencies = [
  "formula",
  "indexmap 2.14.2",
  "numfmt",
+ "rustc-hash",
 ]
 
 [[package]]

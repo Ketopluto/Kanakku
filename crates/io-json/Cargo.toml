@@ -11,6 +11,7 @@ publish.workspace = true
 formula = { path = "../formula" }
 io-native = { path = "../io-native" }
 numfmt = { path = "../numfmt" }
+rustc-hash = "2"
 
 [lints]
 workspace = true

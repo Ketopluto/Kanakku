@@ -28,7 +28,7 @@ pub mod book;
 pub mod json;
 pub mod text;
 
-pub use book::{parse_payload, Book, Cell, CellStyle, Computed, Key, Rect, Sheet, StyleId, Value, View};
+pub use book::{parse_payload, CellMap, Book, Cell, CellStyle, Computed, Key, Rect, Sheet, StyleId, Value, View};
 pub use json::J;
 
 /// The crate's version, as built.

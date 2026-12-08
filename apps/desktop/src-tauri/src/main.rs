@@ -332,6 +332,8 @@ fn main() {
             fileio::io_commit,
             fileio::io_discard,
             fileio::io_pick,
+            fileio::io_text_head,
+            fileio::io_text_load,
             engine::native_import_start,
             engine::native_import_poll,
             engine::native_import_cancel,

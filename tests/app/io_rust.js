@@ -11,6 +11,10 @@ const invoke = (cmd, args) => T.invoke(cmd, args || {});
 const expect = (what, ok) => { log((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) throw new Error(what); };
 const S = OX.RustIO && OX.RustIO.stats;
 expect('Rust file I/O is installed', !!S);
+{ const a = app.alert; app.alert = function (m) { log('alert: ' + m); return a.apply(this, arguments); }; }
+const opened = [];
+OX.events.on('saved', () => {});
+{ const set = app.setWorkbook; app.setWorkbook = function (wb) { opened.push(wb.sheets[0] && wb.sheets[0].name); return set.apply(this, arguments); }; }
 const byName = n => FILES.find(p => p.endsWith('/' + n));
 const REC = byName('records.json'), BIG = byName('big.json'), OUT = byName('out.json'), OUT2 = byName('out2.json');
 const base = p => p.split('/').pop();
@@ -32,12 +36,20 @@ const jsOpen = (bytes, name) => {
   wb.importWarnings = (wb.importWarnings || []).concat(parsed.notes || []);
   return wb;
 };
-const until = async (what, fn, ms) => { for (let i = 0; i < (ms || 60000) / 50; i++) { if (fn()) return; await sleep(50); } throw new Error('timed out: ' + what); };
+const until = async (what, fn, ms) => {
+  const end = Date.now() + (ms || 60000);
+  for (let i = 0; Date.now() < end; i++) {
+    if (fn()) return;
+    if (i % 40 === 39) log('waiting for ' + what + ': ' + JSON.stringify({ open: S.open, save: S.save, fallbacks: S.fallbacks, file: app.fileName, opened: opened }));
+    await sleep(50);
+  }
+  throw new Error('timed out: ' + what);
+};
 /** File › Open through openPath (as Finder, the Dock and File › Open do); resolves once the workbook is shown. */
 const openFile = async p => {
-  const n = S.open.rust + S.open.js, t0 = performance.now();
+  const n = S.open.rust + S.open.js, t0 = performance.now(), was = app.wb;
   await OX.BigUI.openPath(app, p);
-  await until('opening ' + base(p), () => S.open.rust + S.open.js > n && app.fileName === base(p).replace(/\.[^.]+$/, ''));
+  await until('opening ' + base(p), () => S.open.rust + S.open.js > n && app.wb !== was && app.fileName === base(p).replace(/\.[^.]+$/, ''));
   return performance.now() - t0;
 };
 
@@ -97,8 +109,7 @@ try { OX.JSONIO.parse(await bytesOf(OUT2)); } catch (e) { jsErr = e.message; }
 expect('a malformed file shows the JavaScript reader\'s message: ' + alerted, alerted === jsErr && S.open.rust === errs && S.fallbacks.length === 0);
 
 // ----- the fallback: when Rust fails inside, the JavaScript path runs (and is counted) -----
-const invokeWas = T.invoke;
-T.invoke = function (cmd) { return /^io_(open|prepare)$/.test(cmd) ? Promise.reject('internal: simulated failure') : invokeWas.apply(this, arguments); };
+OX.RustIO.failInside = /^io_(open|prepare)$/;
 try {
   const js0 = S.open.js;
   await openFile(REC);
@@ -108,7 +119,7 @@ try {
   const s0 = S.save.js;
   expect('Save used JavaScript', (await app.saveAs('json', 'out2', true)) === true && S.save.js === s0 + 1 && S.fallbacks.length === 2);
   expect('and wrote the same file', (await textOf(OUT2)) === OX.Utf8.decode(OX.JSONIO.toBytes(app.sheet, {})));
-} finally { T.invoke = invokeWas; }
+} finally { OX.RustIO.failInside = null; }
 log('fallbacks logged: ' + JSON.stringify(S.fallbacks));
 
 // ----- timings: a large file, Rust against JavaScript, end to end in the page -----

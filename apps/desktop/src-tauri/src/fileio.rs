@@ -89,6 +89,10 @@ fn build(fmt: &str, payload: &[u8], _check: bool) -> Res<(Vec<u8>, Option<J>)> {
     }
     match fmt {
         "json" => Ok((io_json::from_sheet(&book.view(0, &computed)).into_bytes(), None)),
+        "csv" | "tsv" => {
+            let rows = io_csv::export::sheet_to_rows(&book.view(0, &computed), false);
+            Ok((io_csv::export::to_bytes(&rows, if fmt == "tsv" { "\t" } else { "," }, true), None))
+        }
         _ => Err(internal(format!("no Rust writer for {fmt}"))),
     }
 }
@@ -167,6 +171,99 @@ pub fn io_discard(prepared: State<'_, Prepared>, token: u64) -> Res<()> {
         *slot = None;
     }
     Ok(())
+}
+
+/// What the Import Text wizard previews (js/ui/import.js `textDialog`, opts.head): `{size, sniff}` JSON, a NUL
+/// byte, then the file's first megabyte. The encoding guess looks at the first 4 MB, as the page's does.
+#[tauri::command]
+pub async fn io_text_head(files: State<'_, FileAccess>, path: String) -> Res<tauri::ipc::Response> {
+    use std::io::Read;
+    const PREVIEW: usize = 1 << 20;
+    const SNIFF: u64 = (4 << 20) + 16;
+    let p = files.check(&path).map_err(user)?;
+    let size = std::fs::metadata(&p).map_err(user)?.len();
+    let mut head = Vec::new();
+    std::fs::File::open(&p).and_then(|f| f.take(SNIFF).read_to_end(&mut head)).map_err(user)?;
+    let sn = io_csv::text::sniff(&head);
+    let meta = J::Obj(vec![
+        ("size".into(), J::Num(size as f64)),
+        (
+            "sniff".into(),
+            J::Obj(vec![
+                ("encoding".into(), J::Str(sn.encoding.into())),
+                ("bom".into(), J::Num(sn.bom as f64)),
+                ("note".into(), sn.note.map_or(J::Null, |s| J::Str(s.into()))),
+            ]),
+        ),
+    ]);
+    let mut out = meta.to_json().into_bytes();
+    out.push(0);
+    out.extend_from_slice(&head[..head.len().min(PREVIEW)]);
+    Ok(tauri::ipc::Response::new(out))
+}
+
+/// The wizard's Load for File › Open: `settings` as the wizard holds them (`{encoding, parse: {delimiter,
+/// consecutive, qualifier, startRow}, conv: {dateOrder, decimal, thousands}, hasHeader, columns: [type]}`).
+/// Gives what [`io_open`] gives, or meta `{tooMany: rows}` alone when the file has more rows than a sheet holds.
+#[tauri::command]
+pub async fn io_text_load(files: State<'_, FileAccess>, path: String, settings: serde_json::Value) -> Res<tauri::ipc::Response> {
+    let t = Instant::now();
+    let bytes = files::read_granted(&files, &path).map_err(user)?;
+    let read_ms = ms(t);
+    let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let t = Instant::now();
+    let res = guarded(|| {
+        let s = io_native::json::parse(&settings.to_string()).map_err(|e| internal(e.msg))?;
+        let (p, o) = text_settings(&s);
+        io_csv::text::open_text(&bytes, s.get("encoding").and_then(J::str).unwrap_or("utf-8"), &p, &o, &io_native::text::sheet_name_from(&name))
+            .map_err(user)
+    })?;
+    let (meta, doc) = match res {
+        Ok((doc, loaded)) => (
+            J::Obj(vec![
+                ("kind".into(), J::Str("csv".into())),
+                ("notes".into(), J::Arr(loaded.notes.into_iter().map(J::Str).collect())),
+                ("rows".into(), J::Num(loaded.rows as f64)),
+                ("bytes".into(), J::Num(bytes.len() as f64)),
+                ("readMs".into(), J::Num(read_ms)),
+                ("parseMs".into(), J::Num(ms(t))),
+            ]),
+            doc,
+        ),
+        Err(rows) => (J::Obj(vec![("tooMany".into(), J::Num(rows as f64))]), Vec::new()),
+    };
+    let mut out = meta.to_json().into_bytes();
+    out.push(0);
+    out.extend_from_slice(&doc);
+    Ok(tauri::ipc::Response::new(out))
+}
+
+fn text_settings(s: &J) -> (io_csv::text::ParseOpts, io_csv::text::LoadOpts) {
+    let st = |o: Option<&J>, k: &str| o.and_then(|o| o.get(k)).and_then(J::str).map(str::to_string);
+    let p = s.get("parse");
+    let mut po = io_csv::text::ParseOpts::default();
+    if let Some(d) = st(p, "delimiter") {
+        po.delimiter = d;
+    }
+    po.consecutive = p.and_then(|p| p.get("consecutive")).is_some_and(J::truthy);
+    if let Some(q) = p.and_then(|p| p.get("qualifier")) {
+        po.qualifier = q.str().and_then(|s| s.bytes().next());
+    }
+    po.start_row = p.and_then(|p| p.get("startRow")).and_then(J::num).map_or(0, |n| if n > 0.0 { n as usize } else { 0 });
+    let c = s.get("conv");
+    let mut lo = io_csv::text::LoadOpts::default();
+    if let Some(v) = st(c, "dateOrder") {
+        lo.conv.date_order = v;
+    }
+    if let Some(v) = st(c, "decimal") {
+        lo.conv.decimal = v;
+    }
+    if let Some(v) = st(c, "thousands") {
+        lo.conv.thousands = v;
+    }
+    lo.has_header = s.get("hasHeader").is_some_and(J::truthy);
+    lo.columns = s.get("columns").and_then(J::arr).map_or(Vec::new(), |a| a.iter().filter_map(J::str).map(str::to_string).collect());
+    (po, lo)
 }
 
 /// Open panel for Data › Get Data (`kind`: `json` or `text`); the chosen path is granted.

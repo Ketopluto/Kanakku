@@ -37,5 +37,5 @@ with open(os.path.join(d, 'big.json'), 'w') as f:
     f.write(']\n')
 for n in ('out.json', 'out2.json'):
     with open(os.path.join(d, n), 'w') as f:
-        f.write('[]\n')
+        f.write('[{"a": 1}]\n')
 print('wrote', d)

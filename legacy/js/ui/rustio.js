@@ -16,7 +16,12 @@
     const T = window.__TAURI_INTERNALS__;
     if (!T || !X || !X.BigUI || !X.Import || !X.FilePayload)
         return;
-    const invoke = function (cmd, args, opts) { return T.invoke(cmd, args || {}, opts); };
+    // OX.RustIO.failInside (checks only): Rust commands matching it fail as if Rust broke inside, to exercise the fallback
+    const invoke = function (cmd, args, opts) {
+        if (api.failInside && api.failInside.test(cmd))
+            return Promise.reject(new Error('internal: simulated failure'));
+        return T.invoke(cmd, args || {}, opts);
+    };
     /** File › Open: extensions Rust reads. */
     const OPEN = /^(json)$/;
     /** Save As: formats Rust writes. */
@@ -27,7 +32,7 @@
         open: { rust: 0, js: 0 }, save: { rust: 0, js: 0 }, import: { rust: 0, js: 0 },
         fallbacks: [], last: null
     };
-    const api = X.RustIO = { stats: stats, open: OPEN, save: SAVE };
+    const api = X.RustIO = { stats: stats, open: OPEN, save: SAVE, failInside: null };
     const now = function () { return performance.now(); };
     const errText = function (e) { return String(e && e.message !== undefined ? e.message : e); };
     const isUser = function (e) { return /^user: /.test(errText(e)); };

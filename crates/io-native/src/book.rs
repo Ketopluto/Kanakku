@@ -17,6 +17,15 @@ use crate::json::{self, write_num, write_str, J};
 /// A cell key: `row * 16384 + col`.
 pub type Key = u64;
 
+/// Fast hashing for cell keys (integers).
+pub type FxBuild = std::hash::BuildHasherDefault<rustc_hash::FxHasher>;
+/// A sheet's cells by key, in insertion order (a JavaScript Map).
+pub type CellMap = IndexMap<Key, Cell, FxBuild>;
+/// Values by cell key.
+pub type KeyMap<V> = HashMap<Key, V, FxBuild>;
+/// Values by cell key, in insertion order.
+pub type KeyIndexMap<V> = IndexMap<Key, V, FxBuild>;
+
 /// The key of (`r`, `c`).
 pub const fn key(r: u32, c: u32) -> Key {
     r as u64 * 16384 + c as u64
@@ -189,7 +198,7 @@ pub struct Sheet {
     /// Other properties read from a document, in order (not written by [`Book::emit`]).
     pub other: Vec<(String, J)>,
     /// Cells by key, in the order they were added.
-    pub cells: IndexMap<Key, Cell>,
+    pub cells: CellMap,
 }
 
 impl Sheet {
@@ -215,7 +224,7 @@ impl Sheet {
             hidden: None,
             page_setup: None,
             other: Vec::new(),
-            cells: IndexMap::new(),
+            cells: CellMap::default(),
         }
     }
 
@@ -401,12 +410,14 @@ impl Book {
     pub fn emit(&self) -> Vec<u8> {
         let mut out = String::with_capacity(1 << 16);
         let mut order: Vec<StyleId> = Vec::new();
-        let mut num: HashMap<StyleId, usize> = HashMap::new();
+        let mut num: Vec<usize> = vec![usize::MAX; self.styles.len()];
         let mut sid = |s: StyleId, order: &mut Vec<StyleId>| -> usize {
-            *num.entry(s).or_insert_with(|| {
+            let slot = &mut num[s];
+            if *slot == usize::MAX {
                 order.push(s);
-                order.len() - 1
-            })
+                *slot = order.len() - 1;
+            }
+            *slot
         };
         // sheets first: their style maps number styles before the cells do
         let mut sheets = String::new();
@@ -523,6 +534,7 @@ impl Book {
         out.push_str("],\"sheets\":[");
         out.push_str(&sheets);
         out.push_str("],\"chunks\":[");
+        out.reserve(self.sheets.iter().map(|sh| sh.cells.len() * 28).sum());
         let mut first = true;
         for (si, sh) in self.sheets.iter().enumerate() {
             let mut keys: Vec<Key> = sh.cells.keys().copied().collect();
@@ -540,9 +552,9 @@ impl Book {
                     let cell = &sh.cells[k];
                     let (r, c) = rc(*k);
                     out.push('[');
-                    out.push_str(&r.to_string());
+                    json::push_uint(&mut out, u64::from(r));
                     out.push(',');
-                    out.push_str(&c.to_string());
+                    json::push_uint(&mut out, u64::from(c));
                     out.push_str(",{");
                     let mut any = false;
                     let mut sep = |out: &mut String| {
@@ -569,7 +581,7 @@ impl Book {
                         CellStyle::Id(s) => {
                             sep(&mut out);
                             out.push_str("\"s\":");
-                            out.push_str(&num[&s].to_string());
+                            json::push_uint(&mut out, num[s] as u64);
                         }
                     }
                     if let Some(n) = cell.n.as_ref().filter(|n| !n.is_empty()) {
@@ -598,7 +610,7 @@ impl Book {
         let b = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
         let text = std::str::from_utf8(b).map_err(|e| format!("not UTF-8: {e}"))?;
         let nl = text.find('\n');
-        let (header, chunks): (J, Vec<J>) = match nl {
+        let (header, chunks): (J, Vec<Chunk>) = match nl {
             Some(n) if text[..n].trim_end_matches('\r').ends_with("\"chunks\":[") => {
                 let first = text[..n].trim_end_matches('\r');
                 let header = json::parse(&format!("{first}]}}")).map_err(|e| e.to_string())?;
@@ -609,13 +621,17 @@ impl Book {
                     if line.is_empty() || line == "]}" {
                         continue;
                     }
-                    chunks.push(json::parse(line).map_err(|e| e.to_string())?);
+                    chunks.push(match fast_chunk(line) {
+                        Some((si, cells)) => Chunk::Fast(si, cells),
+                        None => Chunk::Tree(json::parse(line).map_err(|e| e.to_string())?),
+                    });
                 }
                 (header, chunks)
             }
             _ => {
                 let doc = json::parse(text).map_err(|e| e.to_string())?;
                 let chunks = doc.get("chunks").and_then(J::arr).map(<[J]>::to_vec).unwrap_or_default();
+                let chunks = chunks.into_iter().map(Chunk::Tree).collect();
                 (doc, chunks)
             }
         };
@@ -714,7 +730,24 @@ impl Book {
         if !(book.active_sheet >= 0.0 && book.active_sheet < nsheets) {
             book.active_sheet = 0.0;
         }
-        for ch in &chunks {
+        for ch in chunks {
+            let ch = match ch {
+                Chunk::Fast(si, cells) => {
+                    let Some(sh) = book.sheets.get_mut(si) else { continue };
+                    sh.cells.reserve(cells.len());
+                    for (k, mut cell, s) in cells {
+                        if let Some(s) = s {
+                            cell.s = match style_of(&J::Num(s)) {
+                                Some(id) => CellStyle::Id(id),
+                                None => CellStyle::Null,
+                            };
+                        }
+                        sh.cells.insert(k, cell);
+                    }
+                    continue;
+                }
+                Chunk::Tree(j) => j,
+            };
             let Some(si) = ch.get("s").and_then(as_index) else { continue };
             let Some(sh) = book.sheets.get_mut(si as usize) else { continue };
             for c in ch.get("cells").and_then(J::arr).unwrap_or(&[]) {
@@ -828,9 +861,9 @@ fn write_set(out: &mut String, s: &IndexSet<u32>) {
 #[derive(Debug, Clone, Default)]
 pub struct Computed {
     /// Per sheet: formula cell key -> its value (`None` for no value yet).
-    pub formulas: Vec<HashMap<Key, Option<Value>>>,
+    pub formulas: Vec<KeyMap<Option<Value>>>,
     /// Per sheet: spilled cell key -> value.
-    pub spills: Vec<IndexMap<Key, Option<Value>>>,
+    pub spills: Vec<KeyIndexMap<Option<Value>>>,
 }
 
 impl Computed {
@@ -840,7 +873,7 @@ impl Computed {
     /// On malformed input.
     pub fn parse(text: &str, sheets: usize) -> Result<Computed, String> {
         let j = json::parse(text).map_err(|e| e.to_string())?;
-        let mut c = Computed { formulas: vec![HashMap::new(); sheets], spills: vec![IndexMap::new(); sheets] };
+        let mut c = Computed { formulas: vec![KeyMap::default(); sheets], spills: vec![KeyIndexMap::default(); sheets] };
         for (field, spill) in [("f", false), ("sp", true)] {
             for e in j.get(field).and_then(J::arr).unwrap_or(&[]) {
                 let a = e.arr().unwrap_or(&[]);
@@ -861,6 +894,97 @@ impl Computed {
         }
         Ok(c)
     }
+}
+
+/// A chunk of cells of a document: scanned directly, or (anything unusual) as a JSON tree.
+/// A cell as scanned: its key, the cell, and its style number.
+type ScannedCell = (Key, Cell, Option<f64>);
+
+enum Chunk {
+    Fast(usize, Vec<ScannedCell>),
+    Tree(J),
+}
+
+/// Scans a chunk line as `OX.Native` writes it (`{"s":i,"cells":[[r,c,{...}],...]}`) without building a tree;
+/// `None` for anything else (then the line is read as JSON). The style is left as its number.
+fn fast_chunk(line: &str) -> Option<(usize, Vec<ScannedCell>)> {
+    let b = line.as_bytes();
+    let lit = |i: usize, s: &[u8]| -> Option<usize> { b.get(i..i + s.len()).filter(|x| *x == s).map(|_| i + s.len()) };
+    let uint = |mut i: usize| -> Option<(u64, usize)> {
+        let start = i;
+        let mut n: u64 = 0;
+        while i < b.len() && b[i].is_ascii_digit() {
+            n = n.checked_mul(10)?.checked_add(u64::from(b[i] - b'0'))?;
+            i += 1;
+        }
+        (i > start && i - start < 16).then_some((n, i))
+    };
+    let mut i = lit(0, b"{\"s\":")?;
+    let (si, j) = uint(i)?;
+    i = lit(j, b",\"cells\":[")?;
+    let mut cells = Vec::new();
+    if b.get(i) == Some(&b']') {
+        return (lit(i, b"]}")? == b.len()).then_some((usize::try_from(si).ok()?, cells));
+    }
+    loop {
+        i = lit(i, b"[")?;
+        let (r, j) = uint(i)?;
+        i = lit(j, b",")?;
+        let (c, j) = uint(i)?;
+        i = lit(j, b",{")?;
+        let mut cell = Cell::default();
+        let mut style = None;
+        if b.get(i) != Some(&b'}') {
+            loop {
+                let k = *b.get(i + 1)?;
+                i = lit(i + 2, b"\":")?;
+                if b.get(i - 4) != Some(&b'"') {
+                    return None;
+                }
+                let (v, j) = json::parse_at(line, i).ok()?;
+                i = j;
+                match k {
+                    b'f' => match v {
+                        J::Str(f) => cell.f = Some(f),
+                        _ => return None,
+                    },
+                    b'v' => {
+                        cell.v = match v {
+                            J::Num(n) => Some(Value::Num(n)),
+                            J::Str(t) => Some(Value::Str(t)),
+                            J::Bool(x) => Some(Value::Bool(x)),
+                            J::Null => None,
+                            other => Value::from_json(&other),
+                        }
+                    }
+                    b's' => style = Some(v.num()?),
+                    b'n' => cell.n = v.str().filter(|n| !n.is_empty()).map(str::to_string),
+                    b'q' => cell.q = v.truthy(),
+                    _ => return None,
+                }
+                match b.get(i) {
+                    Some(b',') => i += 1,
+                    Some(b'}') => break,
+                    _ => return None,
+                }
+            }
+        }
+        if cell.f.is_some() {
+            cell.v = None;
+        }
+        i = lit(i, b"}]")?;
+        if r >= u64::from(MAX_ROWS) || c >= u64::from(MAX_COLS) {
+            return None;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        cells.push((key(r as u32, c as u32), cell, style));
+        match b.get(i) {
+            Some(b',') => i += 1,
+            Some(b']') => break,
+            _ => return None,
+        }
+    }
+    (lit(i, b"]}")? == b.len()).then_some((usize::try_from(si).ok()?, cells))
 }
 
 /// Reads what the page sends a file writer (`OX.FilePayload.build`): a document, a NUL byte, then the values
@@ -894,9 +1018,9 @@ pub struct View<'a> {
     /// The sheet.
     pub sheet: &'a Sheet,
     /// Formula values.
-    pub formulas: Option<&'a HashMap<Key, Option<Value>>>,
+    pub formulas: Option<&'a KeyMap<Option<Value>>>,
     /// Spilled values.
-    pub spills: Option<&'a IndexMap<Key, Option<Value>>>,
+    pub spills: Option<&'a KeyIndexMap<Option<Value>>>,
 }
 
 impl View<'_> {

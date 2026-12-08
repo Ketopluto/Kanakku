@@ -113,10 +113,36 @@ pub fn write_str(out: &mut String, s: &str) {
 
 /// Appends a number as `JSON.stringify` writes it (`null` when not finite).
 pub fn write_num(out: &mut String, n: f64) {
-    if n.is_finite() {
+    // whole numbers below 2^53 print as integers (`String(n)`), without the general algorithm
+    if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 {
+        if n < 0.0 {
+            out.push('-');
+        }
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        push_uint(out, n.abs() as u64);
+    } else if n.is_finite() {
         out.push_str(&numfmt::jsnum::js_string(n));
     } else {
         out.push_str("null");
+    }
+}
+
+/// Appends the decimal form of `n`.
+pub fn push_uint(out: &mut String, mut n: u64) {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        #[allow(clippy::cast_possible_truncation)]
+        let d = (n % 10) as u8;
+        buf[i] = b'0' + d;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    for &b in &buf[i..] {
+        out.push(char::from(b));
     }
 }
 
@@ -182,6 +208,16 @@ pub fn parse(src: &str) -> Result<J, JsonError> {
         return Err(p.err("unexpected text after the JSON value"));
     }
     Ok(v)
+}
+
+/// One JSON value starting at byte `i` of `src` (after optional whitespace) -> (value, end).
+///
+/// # Errors
+/// The first syntax error.
+pub fn parse_at(src: &str, i: usize) -> Result<(J, usize), JsonError> {
+    let mut p = Parser { b: src.as_bytes(), s: src, i };
+    let v = p.value(0)?;
+    Ok((v, p.i))
 }
 
 struct Parser<'a> {
