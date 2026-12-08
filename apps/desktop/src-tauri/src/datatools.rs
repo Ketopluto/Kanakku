@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde_json::Value;
+use tauri::ipc::Response;
 use tauri::State;
 
 /// Each window's PivotTable sources, by window label.
@@ -32,13 +33,14 @@ pub fn datatools_ready() -> bool {
     enabled()
 }
 
-/// Answers one request of the page (`datatools::api::call`).
+/// Answers one request of the page (`datatools::api::call_text`: the answer is sent as the JSON text the
+/// engine wrote).
 #[tauri::command]
-pub fn datatools(state: State<'_, DataTools>, webview: tauri::Webview, cmd: String, args: Value) -> Result<Value, String> {
+pub fn datatools(state: State<'_, DataTools>, webview: tauri::Webview, cmd: String, args: Value) -> Result<Response, String> {
     if !enabled() {
         return Err("the Rust data tools are off".into());
     }
     let mut all = state.0.lock().map_err(|_| "datatools: state poisoned".to_string())?;
     let store = all.entry(webview.label().to_string()).or_default();
-    datatools::api::call(store, &cmd, &args)
+    datatools::api::call_text(store, &cmd, &args).map(Response::new)
 }

@@ -27,6 +27,8 @@
         failed: 0,
         /** Sources sent again because the backend no longer held them. */
         resent: 0,
+        /** Sources read again with the rows the backend already held (not sent again). */
+        reused: 0,
         /** Milliseconds spent in requests to the Rust engine. */
         ms: 0,
         /** Whether the Rust engine is reachable ("rust") or not ("js"). */
@@ -107,7 +109,18 @@
     let nextId = 1;
     const dropped = [];
     const FR = G.FinalizationRegistry;
-    const finalizer = typeof FR === 'function' ? new FR(function (id) { dropped.push(id); }) : null;
+    // a source the backend holds serves every data object read with the same rows: dropped when none is left
+    const refs = new Map();
+    const finalizer = typeof FR === 'function' ? new FR(function (id) {
+        const n = (refs.get(id) || 1) - 1;
+        if (n > 0) {
+            refs.set(id, n);
+            return;
+        }
+        refs.delete(id);
+        forget(id);
+        dropped.push(id);
+    }) : null;
     function flushDrops() {
         while (dropped.length) {
             const id = dropped.pop();
@@ -117,8 +130,37 @@
             catch (e) { /* gone already */ }
         }
     }
-    function track(data, id) { ids.set(data, id); if (finalizer)
-        finalizer.register(data, id); }
+    function track(data, id) {
+        ids.set(data, id);
+        refs.set(id, (refs.get(id) || 0) + 1);
+        if (finalizer)
+            finalizer.register(data, id);
+    }
+    /** The sources sent lately, newest first: the UI reads its source again for every change of a PivotTable, and
+     *  rows equal to ones the backend holds needn't go again. */
+    const SENT_MAX = 4;
+    const sent = [];
+    function forget(id) { for (let i = sent.length - 1; i >= 0; i--)
+        if (sent[i].id === id)
+            sent.splice(i, 1); }
+    function same(a, b) {
+        if (a === b)
+            return a !== 0 || 1 / a === 1 / b;
+        return a !== null && b !== null && typeof a === 'object' && typeof b === 'object' && a instanceof X.FormulaError && b instanceof X.FormulaError && a.code === b.code;
+    }
+    function sameRows(a, b) {
+        if (a.length !== b.length)
+            return false;
+        for (let i = 0; i < a.length; i++) {
+            const x = a[i], y = b[i];
+            if (x.length !== y.length)
+                return false;
+            for (let j = 0; j < x.length; j++)
+                if (!same(x[j], y[j]))
+                    return false;
+        }
+        return true;
+    }
     /** The backend's id for a source, sending it when it isn't held. */
     function sourceId(data, again) {
         let id = ids.get(data);
@@ -156,13 +198,31 @@
     P.typeSource = function (raw) {
         return run('pivot.source', function () {
             flushDrops();
+            const made = function (id, fieldsText) {
+                const fields = JSON.parse(fieldsText).map(function (f, j) { f.col = raw.cols[j]; return f; });
+                const data = { fields: fields, rows: raw.rows, srcRows: raw.srcRows, sheet: raw.sheet, rect: raw.rect, table: raw.table };
+                track(data, id);
+                return data;
+            };
+            const meta = JSON.stringify([raw.headers, raw.hnfs, raw.cols, raw.nfs]);
+            for (let i = 0; i < sent.length; i++) {
+                const s = sent[i];
+                if (s.meta !== meta || !refs.has(s.id) || !sameRows(s.rows, raw.rows))
+                    continue;
+                sent.splice(i, 1);
+                sent.unshift(s);
+                stats.reused++;
+                return made(s.id, s.fields);
+            }
             const id = nextId++;
             const o = call('pivot.source', { id: id, headers: raw.headers, hnfs: raw.hnfs, cols: raw.cols, rows: raw.rows, nfs: raw.nfs });
             if (o.error)
                 return { error: o.error };
-            const fields = o.fields.map(function (f, j) { f.col = raw.cols[j]; return f; });
-            const data = { fields: fields, rows: raw.rows, srcRows: raw.srcRows, sheet: raw.sheet, rect: raw.rect, table: raw.table };
-            track(data, id);
+            const fieldsText = JSON.stringify(o.fields);
+            const data = made(id, fieldsText);
+            sent.unshift({ meta: meta, rows: raw.rows, id: id, fields: fieldsText });
+            if (sent.length > SENT_MAX)
+                sent.pop();
             return data;
         }, function () { return js.typeSource(raw); });
     };

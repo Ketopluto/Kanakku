@@ -137,7 +137,9 @@ pub fn read_source(
         fields.push(Field { name: n, nf: None, date: false, numeric: false, text: 0, nums: 0, distinct: 0 });
     }
     for (j, f) in fields.iter_mut().enumerate() {
-        let mut keys: FxHashSet<String> = FxHashSet::default();
+        // the item keys, as v0 counts them (at most 100000); a value seen before adds nothing new
+        let mut keys: FxHashSet<KeyOf> = FxHashSet::default();
+        let mut seen: FxHashSet<VKey> = FxHashSet::default();
         for row in &rows {
             let v = row.get(j).unwrap_or(&Value::Blank);
             match v {
@@ -145,8 +147,8 @@ pub fn read_source(
                 Value::Text(_) => f.text += 1,
                 _ => {}
             }
-            if keys.len() < 100_000 {
-                keys.insert(item_key(v));
+            if keys.len() < 100_000 && seen.insert(vkey(v)) {
+                keys.insert(key_of(v));
             }
         }
         f.nf = nfs.get(j).cloned().flatten().filter(|s| !s.is_empty());
@@ -173,6 +175,48 @@ pub fn item_key(v: &Value) -> String {
         Value::Bool(b) => format!("b:{b}"),
         Value::Err(e) => format!("e:{}", e.text()),
         _ => "blank".into(),
+    }
+}
+
+/// A cell value by identity, to look up what was already worked out for an equal value cheaply (equal
+/// values give equal items; -0 and 0 are distinct here, which only costs a second lookup).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum VKey<'a> {
+    Blank,
+    Num(u64),
+    Text(&'a str),
+    Bool(bool),
+    Err(ErrCode),
+}
+
+fn vkey(v: &Value) -> VKey<'_> {
+    match v {
+        Value::Num(x) => VKey::Num(x.to_bits()),
+        Value::Text(s) => VKey::Text(s),
+        Value::Bool(b) => VKey::Bool(*b),
+        Value::Err(e) => VKey::Err(*e),
+        _ => VKey::Blank,
+    }
+}
+
+/// [`item_key`] as a value to hash: equal exactly when the keys are equal.
+#[derive(PartialEq, Eq, Hash)]
+enum KeyOf {
+    Blank,
+    Num(u64),
+    Text(String),
+    Bool(bool),
+    Err(ErrCode),
+}
+
+fn key_of(v: &Value) -> KeyOf {
+    match v {
+        // String(x) is equal for equal numbers, and "0" for -0
+        Value::Num(x) => KeyOf::Num(if x.is_nan() { f64::NAN.to_bits() } else { (x + 0.0).to_bits() }),
+        Value::Text(s) if !s.is_empty() => KeyOf::Text(js::lower(s)),
+        Value::Bool(b) => KeyOf::Bool(*b),
+        Value::Err(e) => KeyOf::Err(*e),
+        _ => KeyOf::Blank,
     }
 }
 
@@ -318,6 +362,8 @@ impl LevelItems {
         let mut of_row = Vec::with_capacity(src.rows.len());
         // consecutive equal values are common (sorted sources): reuse the previous row's item
         let mut prev: Option<(&Value, u32)> = None;
+        // and an equal value seen before has the same item
+        let mut known: FxHashMap<VKey, u32> = FxHashMap::default();
         for row in &src.rows {
             let v = row.get(lv.fi).unwrap_or(&Value::Blank);
             if let Some((pv, id)) = prev {
@@ -325,6 +371,11 @@ impl LevelItems {
                     of_row.push(id);
                     continue;
                 }
+            }
+            if let Some(&id) = known.get(&vkey(v)) {
+                of_row.push(id);
+                prev = Some((v, id));
+                continue;
             }
             let it = lv.get(v);
             let id = if let Some(&id) = by_key.get(&it.key) {
@@ -335,6 +386,7 @@ impl LevelItems {
                 items.push(it);
                 id
             };
+            known.insert(vkey(v), id);
             of_row.push(id);
             prev = Some((v, id));
         }
@@ -739,7 +791,7 @@ impl Tree {
 struct Aggregated {
     row: Tree,
     col: Tree,
-    accs: FxHashMap<(u32, u32), u32>,
+    accs: AccIndex,
     store: Vec<Acc>,
     v: usize,
 }
@@ -762,33 +814,87 @@ fn node_label(lv_items: &LevelItems, item: u32, v: &Value) -> Value {
     }
 }
 
+/// Where each (row node, column node) pair's accumulators start in the store: a table when the pairs fit in
+/// one, a map otherwise.
+enum AccIndex {
+    Dense { cols: usize, at: Vec<u32> },
+    Sparse(FxHashMap<(u32, u32), u32>),
+}
+
+const NO_ACC: u32 = u32::MAX;
+/// The most pairs a table holds (16 MB of indexes).
+const DENSE_MAX: usize = 1 << 22;
+
+impl AccIndex {
+    fn new(rows: usize, cols: usize) -> Self {
+        if rows.saturating_mul(cols) <= DENSE_MAX {
+            Self::Dense { cols, at: vec![NO_ACC; rows * cols] }
+        } else {
+            Self::Sparse(FxHashMap::default())
+        }
+    }
+    fn get(&self, rn: u32, cn: u32) -> Option<u32> {
+        match self {
+            Self::Dense { cols, at } => at.get(rn as usize * cols + cn as usize).copied().filter(|&b| b != NO_ACC),
+            Self::Sparse(m) => m.get(&(rn, cn)).copied(),
+        }
+    }
+    /// The pair's start, made with `make` the first time.
+    fn get_or(&mut self, rn: u32, cn: u32, make: impl FnOnce() -> u32) -> u32 {
+        match self {
+            Self::Dense { cols, at } => {
+                let slot = &mut at[rn as usize * *cols + cn as usize];
+                if *slot == NO_ACC {
+                    *slot = make();
+                }
+                *slot
+            }
+            Self::Sparse(m) => *m.entry((rn, cn)).or_insert_with(make),
+        }
+    }
+}
+
 fn aggregate(src: &Source, cfg: &Cfg, ax: &Axes, include: &[bool]) -> Aggregated {
     let mut row = Tree::new();
     let mut col = Tree::new();
-    let mut accs: FxHashMap<(u32, u32), u32> = FxHashMap::default();
     let mut store: Vec<Acc> = Vec::new();
     let v = cfg.values.len();
     let vfi: Vec<Option<usize>> = cfg.values.iter().map(|d| field_index(src, &jstr(d.o.get("field")))).collect();
     let (r, m) = (ax.row.len(), ax.col.len());
-    let mut rn = vec![0u32; r + 1];
-    let mut cn = vec![0u32; m + 1];
+    // first the trees, and each row's nodes on both axes
+    let w = r + m + 2;
+    let mut paths: Vec<u32> = Vec::new();
     for (i, data_row) in src.rows.iter().enumerate() {
         if !include[i] {
             continue;
         }
+        let at = paths.len();
+        paths.resize(at + w, 0);
         for a in 0..r {
             let li = &ax.row_items[a];
             let it = li.of_row[i];
-            rn[a + 1] = row.child(rn[a], it, || node_label(li, it, data_row.get(ax.row[a].fi).unwrap_or(&Value::Blank)));
+            paths[at + a + 1] = row.child(paths[at + a], it, || node_label(li, it, data_row.get(ax.row[a].fi).unwrap_or(&Value::Blank)));
         }
+        let c0 = at + r + 1;
         for b in 0..m {
             let li = &ax.col_items[b];
             let it = li.of_row[i];
-            cn[b + 1] = col.child(cn[b], it, || node_label(li, it, data_row.get(ax.col[b].fi).unwrap_or(&Value::Blank)));
+            paths[c0 + b + 1] = col.child(paths[c0 + b], it, || node_label(li, it, data_row.get(ax.col[b].fi).unwrap_or(&Value::Blank)));
         }
-        for &rp in &rn {
-            for &cp in &cn {
-                let base = *accs.entry((rp, cp)).or_insert_with(|| {
+    }
+    // then the values, row by row as v0 adds them
+    let mut accs = AccIndex::new(row.nodes.len(), col.nodes.len());
+    let mut k = 0;
+    for (i, data_row) in src.rows.iter().enumerate() {
+        if !include[i] {
+            continue;
+        }
+        let p = &paths[k * w..(k + 1) * w];
+        k += 1;
+        let (rn, cn) = p.split_at(r + 1);
+        for &rp in rn {
+            for &cp in cn {
+                let base = accs.get_or(rp, cp, || {
                     let b = store.len() as u32;
                     store.extend(std::iter::repeat_n(Acc::NEW, v));
                     b
@@ -805,7 +911,7 @@ fn aggregate(src: &Source, cfg: &Cfg, ax: &Axes, include: &[bool]) -> Aggregated
 impl Aggregated {
     /// v0 `rawValue`: `vi` is `None` for an index with no value definition (reading it throws).
     fn raw(&self, cfg: &Cfg, rn: u32, cn: u32, vi: Option<usize>) -> Result<Option<Value>, Throw> {
-        let Some(&base) = self.accs.get(&(rn, cn)) else { return Ok(None) };
+        let Some(base) = self.accs.get(rn, cn) else { return Ok(None) };
         let vi = vi.ok_or_else(type_error)?;
         debug_assert!(vi < self.v);
         Ok(Some(self.store[base as usize + vi].finish(cfg.values[vi].agg)))
@@ -1129,10 +1235,11 @@ struct ColItem {
     ty: RowType,
 }
 
-/// A computed PivotTable: the result the page reads (`json`) and what drill-down needs.
+/// A computed PivotTable: the result the page reads ([`Computed::text`]) and what drill-down needs.
 pub struct Computed {
-    /// The result for the page.
-    pub json: J,
+    /// The result for the page but its cells.
+    json: J,
+    cells: Vec<Vec<Option<Cell>>>,
     include: Vec<bool>,
     row_refs: Vec<Option<RowRef>>,
     col_refs: Vec<Option<(usize, usize)>>,
@@ -1141,6 +1248,64 @@ pub struct Computed {
     col_tree: Tree,
     row_items: Vec<LevelItems>,
     col_items_lv: Vec<LevelItems>,
+}
+
+impl Computed {
+    /// The result for the page, as JSON text: `{cells: [[{v, k, l, nf, b?, d?, t?} | null]], width, …}`. The
+    /// cells are written straight out (a large PivotTable has hundreds of thousands).
+    pub fn text(&self) -> String {
+        let rest = self.json.to_string();
+        let mut out: Vec<u8> = Vec::with_capacity(rest.len() + self.cells.len() * self.cells.first().map_or(0, Vec::len) * 48);
+        out.extend_from_slice(b"{\"cells\":[");
+        for (r, row) in self.cells.iter().enumerate() {
+            if r > 0 {
+                out.push(b',');
+            }
+            out.push(b'[');
+            for (c, cell) in row.iter().enumerate() {
+                if c > 0 {
+                    out.push(b',');
+                }
+                let Some(cell) = cell else {
+                    out.extend_from_slice(b"null");
+                    continue;
+                };
+                out.extend_from_slice(b"{\"v\":");
+                write_json(&mut out, &cell.v);
+                out.extend_from_slice(b",\"k\":");
+                let _ = serde_json::to_writer(&mut out, cell.k);
+                out.extend_from_slice(b",\"l\":");
+                out.extend_from_slice(cell.l.to_string().as_bytes());
+                out.extend_from_slice(b",\"nf\":");
+                write_json(&mut out, &cell.nf);
+                if let Some(b) = cell.b {
+                    out.extend_from_slice(b",\"b\":");
+                    out.extend_from_slice(b.to_string().as_bytes());
+                }
+                if cell.d {
+                    out.extend_from_slice(b",\"d\":1");
+                }
+                if cell.t {
+                    out.extend_from_slice(b",\"t\":1");
+                }
+                out.push(b'}');
+            }
+            out.push(b']');
+        }
+        out.push(b']');
+        // the other members: `rest` is an object with members
+        out.push(b',');
+        out.extend_from_slice(&rest.as_bytes()[1..]);
+        String::from_utf8(out).unwrap_or_default()
+    }
+    /// The result for the page as a JSON value.
+    pub fn to_json(&self) -> J {
+        serde_json::from_str(&self.text()).unwrap_or(J::Null)
+    }
+}
+
+fn write_json(out: &mut Vec<u8>, v: &J) {
+    let _ = serde_json::to_writer(&mut *out, v);
 }
 
 /// Computes a PivotTable (v0 `compute`).
@@ -1557,36 +1722,6 @@ fn layout(src: &Source, cfg: &Cfg, agg: Aggregated, ax: Axes, include: Vec<bool>
         }
     }
     // ----- the result for the page -----
-    let cells: Vec<J> = g
-        .cells
-        .into_iter()
-        .map(|row| {
-            J::Array(
-                row.into_iter()
-                    .map(|c| match c {
-                        None => J::Null,
-                        Some(c) => {
-                            let mut o = Map::new();
-                            o.insert("v".into(), c.v);
-                            o.insert("k".into(), J::String(c.k.into()));
-                            o.insert("l".into(), json!(c.l));
-                            o.insert("nf".into(), c.nf);
-                            if let Some(b) = c.b {
-                                o.insert("b".into(), json!(b));
-                            }
-                            if c.d {
-                                o.insert("d".into(), json!(1));
-                            }
-                            if c.t {
-                                o.insert("t".into(), json!(1));
-                            }
-                            J::Object(o)
-                        }
-                    })
-                    .collect(),
-            )
-        })
-        .collect();
     let lv_json = |l: &[Level]| -> J {
         J::Array(l.iter().map(|x| json!({ "field": x.field, "fi": x.fi, "part": x.part.name(), "nf": nf_json(x.nf.as_deref()) })).collect())
     };
@@ -1605,7 +1740,6 @@ fn layout(src: &Source, cfg: &Cfg, agg: Aggregated, ax: Axes, include: Vec<bool>
         )
     };
     let json = json!({
-        "cells": cells,
         "width": width, "height": height, "bodyTop": body_top, "hdrRows": hdr_rows, "labelCols": label_cols,
         "dataTop": top + hdr_rows, "valueCount": v,
         "filterCells": filter_cells, "headerCells": header_cells,
@@ -1618,6 +1752,7 @@ fn layout(src: &Source, cfg: &Cfg, agg: Aggregated, ax: Axes, include: Vec<bool>
     let Aggregated { row, col, .. } = agg;
     Computed {
         json,
+        cells: g.cells,
         include,
         row_refs,
         col_refs,
@@ -1862,7 +1997,8 @@ mod tests {
     #[test]
     fn sums_by_region() {
         let res = compute(&src(), &json!({ "rows": ["Region"], "values": [{ "field": "Sales" }] })).unwrap();
-        let cells = res.json["cells"].as_array().unwrap();
+        let out = res.to_json();
+        let cells = out["cells"].as_array().unwrap();
         let col = |c: usize| cells.iter().map(|r| r[c]["v"].clone()).collect::<Vec<_>>();
         assert_eq!(col(0), vec![json!("Row Labels"), json!("East"), json!("West"), json!("(blank)"), json!("Grand Total")]);
         assert_eq!(col(1), vec![json!("Sum of Sales"), json!(400.0), json!(50.0), json!(25.0), json!(475.0)]);

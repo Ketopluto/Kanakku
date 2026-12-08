@@ -15,7 +15,7 @@
  *    grouping, report filters, empty text, banding): field typing, compute, drill-down, field items, suggestions.
  * 3. Random Flash Fill example sets (learn and plan), and the data tools (criteria matching, cleanup, numbers
  *    stored as text, split).
- * --perf times a 200k-row PivotTable source and Flash Fill over 100k rows, JavaScript vs Rust.
+ * --perf (or --perf-only, without the comparisons) times a 200k-row PivotTable source and Flash Fill over 100k rows, JavaScript vs Rust.
  * Needs `cargo build --release -p datatools --example datatools_serve`. Exits 1 on any difference. */
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm'), os = require('os'), cp = require('child_process');
@@ -26,7 +26,8 @@ const argv = process.argv.slice(2);
 const opt = function (name, dflt) { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : dflt; };
 const CASES = parseInt(opt('--cases', '3000'), 10);
 const SEED = parseInt(opt('--seed', '12345'), 10);
-const PERF = argv.indexOf('--perf') >= 0;
+const PERF = argv.indexOf('--perf') >= 0 || argv.indexOf('--perf-only') >= 0;
+const ONLY_PERF = argv.indexOf('--perf-only') >= 0;
 const BIN = opt('--bin', path.join(ROOT, 'target/release/examples/datatools_serve'));
 
 // ---------- the engine, as tests/run.sh loads it ----------
@@ -48,15 +49,21 @@ const wfd = fs.openSync(dir + '/in', 'w');
 const rfd = fs.openSync(dir + '/out', 'r');
 let pending = Buffer.alloc(0);
 let rustMs = 0;
+const chunk = Buffer.alloc(1 << 20);
 function readLine() {
-  const chunk = Buffer.alloc(1 << 20);
-  for (;;) {
-    const nl = pending.indexOf(10);
-    if (nl >= 0) { const line = pending.subarray(0, nl).toString('utf8'); pending = pending.subarray(nl + 1); return line; }
+  // a pipe read returns at most a pipe buffer: keep the pieces, look for the end of line only in each new one
+  const parts = [];
+  let nl = pending.indexOf(10);
+  while (nl < 0) {
+    parts.push(pending);
     const n = fs.readSync(rfd, chunk, 0, chunk.length, null);
     if (n === 0) throw new Error('the Rust engine exited');
-    pending = Buffer.concat([pending, chunk.subarray(0, n)]);
+    pending = Buffer.from(chunk.subarray(0, n));
+    nl = pending.indexOf(10);
   }
+  parts.push(pending.subarray(0, nl));
+  pending = pending.subarray(nl + 1);
+  return Buffer.concat(parts).toString('utf8');
 }
 function transport(cmd, args) {
   const buf = Buffer.from(JSON.stringify({ cmd: cmd, args: args }) + '\n', 'utf8');
@@ -299,6 +306,31 @@ function randomPivots(n) {
   console.log('random PivotTables: ' + n + ' sources, ' + computed + ' layouts computed, ' + thrown + ' configurations that throw (in both)');
 }
 
+// A source read again with equal rows isn't sent again; changed rows (a value, -0, an error's code) are.
+function reuseChecks(n) {
+  let reused = 0, sent = 0;
+  for (let k = 0; k < n; k++) {
+    const raw = genRaw();
+    if (!raw.rows.length) continue;
+    const first = P.typeSource(raw);
+    if (!first || first.error) continue;
+    const again = Object.assign({}, raw, { rows: raw.rows.map(function (r) { return r.slice(); }) });
+    const changed = Object.assign({}, raw, { rows: again.rows.map(function (r) { return r.slice(); }) });
+    const i = int(changed.rows.length), j = int(changed.rows[i].length), old = changed.rows[i][j];
+    changed.rows[i][j] = old === 0 ? -0 : old instanceof OX.FormulaError ? OX.err(old.code === '#N/A' ? '#REF!' : '#N/A') : typeof old === 'number' ? old + 1 : 'changed ' + k;
+    const r0 = RD.stats.reused;
+    [again, changed].forEach(function (rw, x) {
+      const cfg = genConfig(first);
+      const d = P.typeSource(rw);
+      if (x === 0 && RD.stats.reused !== r0 + 1) diffs.push('reuse: equal rows were sent again');
+      if (x === 1 && RD.stats.reused !== r0 + 1) diffs.push('reuse: changed rows were not sent');
+      cmp('reuse #' + k + '.' + x, function () { return P.compute(d, cfg); }, function () { return P.compute(P.typeSource(rw), cfg); }, canonRes, { raw: rw, cfg: cfg });
+    });
+    reused++; sent++;
+  }
+  console.log('sources read again: ' + reused + ' with equal rows (held), ' + sent + ' with a changed value (sent)');
+}
+
 // ---------- 3. Flash Fill and data tools ----------
 const FIRST = ['John', 'Mary', 'li', 'Ada', 'José', 'Zoë', "O'Neil", 'ÉMILE', 'anne-marie', 'Bob'];
 const LAST = ['Smith', 'Jones', 'Wei', 'Lovelace', 'García', 'Ångström', 'de la Cruz', 'MÜLLER', 'o\'brien', 'Lee'];
@@ -413,15 +445,24 @@ function perf() {
     raw.rows.push([pick(regions), pick(reps), 'P' + int(50), 40000 + int(2000), Math.round(R() * 100000) / 100, int(100)]);
     raw.srcRows.push(i + 1);
   }
-  console.log('perf: a ' + N + '-row source (6 fields), times in ms: JavaScript | Rust through the bridge (of which inside the engine)');
-  const line = function (what, rustFn, jsFn) {
-    const ms0 = rustMs;
-    const a = time(rustFn), inner = rustMs - ms0;
-    const b = time(function () { return oracle(jsFn); });
-    console.log('  ' + what + ': ' + b[1].toFixed(0) + ' | ' + a[1].toFixed(0) + ' (' + inner.toFixed(0) + ')  ' + (b[1] / a[1]).toFixed(1) + 'x');
+  console.log('perf: a ' + N + '-row source (6 fields), best of 3, times in ms: JavaScript | Rust through the bridge (of which inside the engine)');
+  // each timing after a collection, the best of `n` runs
+  const gc = (function () { try { require('v8').setFlagsFromString('--expose-gc'); return vm.runInNewContext('gc'); } catch (e) { return function () { /* none */ }; } })();
+  const best = function (fn, n, k) {
+    let v, ms = Infinity, inner = Infinity;
+    for (let i = 0; i < n; i++) { gc(); const ms0 = rustMs; const t = time(function () { return fn(i); }); v = t[0]; ms = Math.min(ms, t[1]); inner = Math.min(inner, rustMs - ms0); }
+    return [v, ms, inner];
+  };
+  const line = function (what, rustFn, jsFn, n) {
+    const a = best(rustFn, n || 3);
+    const b = best(function (i) { return oracle(function () { return jsFn(i); }); }, n || 3);
+    console.log('  ' + what + ': ' + b[1].toFixed(0) + ' | ' + a[1].toFixed(0) + ' (' + a[2].toFixed(0) + ')  ' + (b[1] / a[1]).toFixed(1) + 'x');
     return [a[0], b[0]];
   };
-  const d = line('read source (field typing)', function () { return P.typeSource(raw); }, function () { return P.typeSource(raw); });
+  // the first read sends the rows; reading them again (the UI reads its source for every change) finds them held
+  const variant = [0, 1, 2].map(function (k) { const rows = raw.rows.slice(); rows[0] = rows[0].slice(); rows[0][5] = 1000 + k; return Object.assign({}, raw, { rows: rows }); });
+  const d = line('read the source, the first time (sent to the engine)', function (i) { return P.typeSource(variant[i]); }, function (i) { return P.typeSource(variant[i]); });
+  line('read it again, as each change of the PivotTable does', function () { return P.typeSource(raw); }, function () { return P.typeSource(raw); });
   const data = d[0], jdata = d[1];
   const cfgs = [
     ['Region x sum', { rows: ['Region'], values: [{ field: 'Sales' }] }],
@@ -439,17 +480,20 @@ function perf() {
   for (let i = 0; i < 100000; i++) blanks.push({ r: i + 2, inputs: [pick(FIRST) + ' ' + pick(LAST), 'SKU-' + (2000 + int(30)) + '-' + pick(['RED', 'BLUE'])] });
   const g = { examples: [{ r: 0, inputs: ['John Smith', 'SKU-2024-RED'], output: 'smith, j (RED)', num: false }, { r: 1, inputs: ['Mary Ann Jones', 'SKU-2023-BLUE'], output: 'jones, m (BLUE)', num: false }], blanks: blanks, inputCols: [0, 1], col: 2, names: ['Name', 'Code'] };
   console.log('perf: Flash Fill over ' + blanks.length + ' rows');
-  const f = line('plan', function () { return FF.planFrom(g); }, function () { return FF.planFrom(g); });
+  const f = line('plan (one run)', function () { return FF.planFrom(g); }, function () { return FF.planFrom(g); }, 1);
   console.log('  pattern: ' + f[0].describe);
   check('perf flash fill', canonPlan(f[0]), canonPlan(f[1]), 'flash fill 100k');
 }
 
 // ---------- run ----------
 try {
+  if (!ONLY_PERF) {
   unitTests();
   randomPivots(CASES);
+  reuseChecks(Math.max(30, Math.round(CASES / 10)));
   randomFlashFill(Math.max(50, Math.round(CASES / 3)));
   randomTools(Math.max(50, Math.round(CASES / 10)));
+  }
   if (PERF) perf();
 } finally { close(); }
 const st = RD.stats;

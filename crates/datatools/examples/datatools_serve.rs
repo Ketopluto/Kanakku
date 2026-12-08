@@ -8,6 +8,10 @@ use std::io::{BufRead, Write};
 
 use serde_json::{json, Value as J};
 
+// the app's allocator (apps/desktop/src-tauri/src/main.rs)
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let time = std::env::args().any(|a| a == "--time");
     let mut store = datatools::api::Store::default();
@@ -18,22 +22,17 @@ fn main() {
         if line.trim().is_empty() {
             continue;
         }
+        // as the app answers: the request decoded, the answer as text (api::call_text)
         let t0 = std::time::Instant::now();
         let answer = match serde_json::from_str::<J>(&line) {
-            Ok(req) => {
-                let cmd = req["cmd"].as_str().unwrap_or("");
-                match datatools::api::call(&mut store, cmd, &req["args"]) {
-                    Ok(v) => json!({ "ok": v }),
-                    Err(e) => json!({ "err": e }),
-                }
-            }
-            Err(e) => json!({ "err": format!("bad request: {e}") }),
+            Ok(req) => datatools::api::call_text(&mut store, req["cmd"].as_str().unwrap_or(""), &req["args"]),
+            Err(e) => Err(format!("bad request: {e}")),
         };
-        let mut answer = answer;
-        if time {
-            answer["ms"] = json!(t0.elapsed().as_secs_f64() * 1000.0);
-        }
-        let _ = writeln!(out, "{answer}");
+        let ms = if time { format!(",\"ms\":{}", t0.elapsed().as_secs_f64() * 1000.0) } else { String::new() };
+        let _ = match answer {
+            Ok(text) => writeln!(out, "{{\"ok\":{text}{ms}}}"),
+            Err(e) => writeln!(out, "{{\"err\":{}{ms}}}", json!(e)),
+        };
         let _ = out.flush();
     }
 }

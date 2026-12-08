@@ -6,7 +6,10 @@
 //! [`UNKNOWN_SOURCE`] when a source is no longer held (the page sends it again). What the v0 engine would
 //! throw comes back as `{"throw": message}`, for the page to throw.
 
+use std::sync::Arc;
+
 use calc::Value;
+use rustc_hash::FxHashMap;
 use serde_json::{json, Value as J};
 
 use crate::flashfill::{self, Example, Inputs};
@@ -57,8 +60,21 @@ fn arr(j: &J) -> &[J] {
     j.as_array().map_or(&[], Vec::as_slice)
 }
 
+/// Source rows; equal texts share one allocation (a column of a large source repeats a few texts).
 fn rows_of(j: &J) -> Vec<Vec<Value>> {
-    arr(j).iter().map(|r| arr(r).iter().map(from_json).collect()).collect()
+    let mut texts: FxHashMap<&str, Arc<str>> = FxHashMap::default();
+    arr(j)
+        .iter()
+        .map(|r| {
+            arr(r)
+                .iter()
+                .map(|v| match v {
+                    J::String(s) => Value::Text(texts.entry(s.as_str()).or_insert_with(|| Arc::from(s.as_str())).clone()),
+                    _ => from_json(v),
+                })
+                .collect()
+        })
+        .collect()
 }
 
 fn opt_str(j: &J) -> Option<String> {
@@ -88,6 +104,22 @@ fn fields_json(src: &Source) -> J {
             })
             .collect(),
     )
+}
+
+/// Answers one request as JSON text: what [`call`] answers, with a PivotTable's cells written straight out
+/// (the page's transport; a large PivotTable has hundreds of thousands of cells).
+///
+/// # Errors
+/// As [`call`].
+pub fn call_text(store: &mut Store, cmd: &str, args: &J) -> Result<String, String> {
+    if cmd == "pivot.compute" {
+        let src = store.get(id_of(args)?)?;
+        return Ok(match pivot::compute(src, &args["cfg"]) {
+            Ok(res) => res.text(),
+            Err(t) => json!({ "throw": t.0 }).to_string(),
+        });
+    }
+    call(store, cmd, args).map(|j| j.to_string())
 }
 
 /// Answers one request.
@@ -137,7 +169,7 @@ pub fn call(store: &mut Store, cmd: &str, args: &J) -> Result<J, String> {
         "pivot.compute" => {
             let src = store.get(id_of(args)?)?;
             Ok(match pivot::compute(src, &args["cfg"]) {
-                Ok(res) => res.json,
+                Ok(res) => res.to_json(),
                 Err(t) => json!({ "throw": t.0 }),
             })
         }
