@@ -1933,16 +1933,35 @@
                 const d = dest;
                 if (d && (d.r1 !== src.r1 || d.c1 !== src.c1)) {
                     const copy = ev.altKey || ev.ctrlKey || ev.metaKey;
-                    app.run(function () {
-                        const clip = X.Ops.copy(app.wb, app.sheet, src, !copy);
-                        X.Ops.paste(app.wb, app.sheet, d, clip, 'all');
-                    });
-                    self.selectRect(d);
+                    const go = function () {
+                        app.run(function () {
+                            const clip = X.Ops.copy(app.wb, app.sheet, src, !copy);
+                            X.Ops.paste(app.wb, app.sheet, d, clip, 'all');
+                        });
+                        self.selectRect(d);
+                        self.requestRender();
+                    };
+                    // moving onto cells that hold something asks first, as Excel does (a copy just replaces them)
+                    if (!copy && self.holdsData(d, src))
+                        X.Dialogs.confirm('There\'s already data here. Do you want to replace it?', go, 'Move cells', 'OK');
+                    else
+                        go();
                 }
                 self.requestRender();
             };
             window.addEventListener('mousemove', move);
             window.addEventListener('mouseup', up);
+        }
+        /** Whether any cell of `r` outside `except` has a value or formula (sheet.cells holds styled empty cells too). */
+        holdsData(r, except) {
+            const sh = this.sheet;
+            const inside = function (x, row, col) { return row >= x.r1 && row <= x.r2 && col >= x.c1 && col <= x.c2; };
+            for (const k of sh.cells.keys()) {
+                const row = X.keyRow(k), col = k - row * 16384;
+                if (inside(r, row, col) && !inside(except, row, col) && sh.getInput(row, col) !== '')
+                    return true;
+            }
+            return false;
         }
         onDblClick(e) {
             const p = this.localXY(e);

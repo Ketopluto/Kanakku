@@ -120,6 +120,18 @@ await probe('fill and move', async () => {
   ok(sh().getValue(0, 0) === null && sh().getValue(tr, tc) === before, 'dragging the border moves the cells', A(tr, tc) + '=' + sh().getValue(tr, tc));
   key('z', { ctrlKey: !OX.isMac, metaKey: OX.isMac });
   ok(sh().getValue(0, 0) === before, 'the move undoes in one step');
+  // moving onto cells that hold data asks first; Cancel leaves both where they were
+  put(tr, tc, 'keep');
+  app.grid.selectRect({ r1: 0, c1: 0, r2: 1, c2: 1 }); await raf();
+  mouse(g.scroller, 'mousedown', edge);
+  mouse(window, 'mousemove', { x: dst.x, y: dst.y }); mouse(window, 'mouseup', dst);
+  await sleep(20);
+  const ask = document.querySelector('.dialog');
+  ok(ask && /already data here/.test(ask.textContent), 'moving onto data asks "There\'s already data here…"', ask && ask.textContent.slice(0, 80));
+  if (ask) { const cancel = Array.from(ask.querySelectorAll('.btn')).find(x => !x.classList.contains('primary')); if (cancel) cancel.click(); }
+  await sleep(20);
+  ok(sh().getValue(0, 0) === before && sh().getValue(tr, tc) === 'keep', 'Cancel leaves the cells where they were', A(tr, tc) + '=' + sh().getValue(tr, tc));
+  put(tr, tc, '');
 });
 
 // ---------------- context menus ----------------
