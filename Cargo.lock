@@ -1632,8 +1632,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "io-json"
+version = "0.1.0"
+dependencies = [
+ "formula",
+ "io-native",
+ "numfmt",
+]
+
+[[package]]
 name = "io-native"
 version = "0.1.0"
+dependencies = [
+ "formula",
+ "indexmap 2.14.2",
+ "numfmt",
+]
 
 [[package]]
 name = "io-ods"

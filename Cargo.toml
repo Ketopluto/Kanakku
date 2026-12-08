@@ -2,7 +2,7 @@
 resolver = "2"
 members = [
   "crates/model", "crates/formula", "crates/calc", "crates/ops", "crates/numfmt", "crates/datatools",
-  "crates/io-xlsx", "crates/io-xlsb", "crates/io-xls", "crates/io-csv", "crates/io-ods", "crates/io-native",
+  "crates/io-xlsx", "crates/io-xlsb", "crates/io-xls", "crates/io-csv", "crates/io-ods", "crates/io-native", "crates/io-json",
   "crates/bindings-wasm", "crates/bindings-py", "crates/bindings-node", "crates/bindings-c",
   "crates/cli", "crates/bench", "tools/benchgen", "apps/desktop/src-tauri",
 ]
