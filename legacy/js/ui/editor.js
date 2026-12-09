@@ -8,6 +8,7 @@
       this.active = false;
       this.mode = 'enter'; // 'enter' (arrows commit) | 'edit' (arrows move caret) | 'point'
       this.ta = document.createElement('textarea');
+      this.ta.rows = 1; // measured at height auto: two rows by default would make every edit two lines tall
       this.ta.className = 'cell-editor';
       this.ta.setAttribute('spellcheck', 'false');
       this.ta.setAttribute('autocomplete', 'off');
@@ -72,10 +73,13 @@
       ta.left = Math.max(grid.rowHeaderW, rc.x) + 'px';
       ta.top = Math.max(grid.headerH, rc.y) + 'px';
       ta.minWidth = Math.max(20, rc.w - 1) + 'px';
-      ta.minHeight = Math.max(10, rc.h - 1) + 'px';
+      // the box covers the cell and its gridlines (border-box, a 2 px border); the font shorthand resets
+      // line-height to "normal" (taller than a row), so the line is set to what the cell holds
+      ta.minHeight = Math.max(10, rc.h + 1) + 'px';
       ta.width = Math.max(20, rc.w - 1) + 'px';
-      ta.height = Math.max(10, rc.h - 1) + 'px';
+      ta.height = Math.max(10, rc.h + 1) + 'px';
       ta.font = OX.fontCss(st, z);
+      ta.lineHeight = Math.max(10, Math.min(Math.round((st.sz || 11) * 4 / 3 * z * 1.25), rc.h - 3)) + 'px';
       ta.color = st.color || '';
       ta.background = st.fill || '';
       ta.fontWeight = st.b ? 'bold' : 'normal';
@@ -99,7 +103,7 @@
       const base = this.baseRect;
       ta.style.width = Math.max(base.w - 1, Math.min(maxW, st.wrap ? base.w - 1 : w + 8)) + 'px';
       ta.style.height = 'auto';
-      ta.style.height = Math.max(base.h - 1, ta.scrollHeight) + 'px';
+      ta.style.height = Math.max(base.h + 1, ta.scrollHeight + 4) + 'px';
       if (OX.events) OX.events.emit('editor', this);
     }
 

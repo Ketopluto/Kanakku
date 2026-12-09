@@ -192,7 +192,7 @@ body.no-formula-bar #formula-bar { display: none; }
   animation: copy-ants .45s linear infinite; }
 @keyframes copy-ants { to { background-position: 8px 0, -8px 100%, 0 -8px, 100% 8px; } }
 @media (prefers-reduced-motion: reduce) { .copy-ants { animation: none; } }
-.cell-editor { position: absolute; z-index: 5; margin: 0; border: 2px solid var(--brand); outline: none; resize: none; padding: 1px 3px; background: #fff; color: #000; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,.15); line-height: 1.2; }
+.cell-editor { position: absolute; z-index: 5; margin: 0; border: 2px solid var(--brand); outline: none; resize: none; padding: 0 3px; box-sizing: border-box; background: #fff; color: #000; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,.15); line-height: 1.2; }
 .resize-guide { position: absolute; z-index: 6; background: var(--brand); pointer-events: none; }
 .resize-guide.col { top: 0; bottom: 0; width: 1px; }
 .resize-guide.row { left: 0; right: 0; height: 1px; }

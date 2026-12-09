@@ -89,4 +89,11 @@ expect('text and General numbers leave the column as it is', w('N') === std);
 Ops.setColWidth ? Ops.setColWidth(wb, sh, [OX.parseAddr('O1').c], 30) : wb.tx('Width', () => wb.setMapValue(sh.colWidths, OX.parseAddr('O1').c, 30));
 put('O1', '2026-09-30 13:45');
 expect('a width set by hand stays', w('O') === 30);
+
+// the cell editor is one row tall on a one-line cell (a textarea's two default rows made every edit two lines)
+app.grid.select(20, 0);
+app.editor.start('=SU', 'edit'); app.editor.autosize();
+const eh = app.editor.ta.offsetHeight;
+app.editor.cancel ? app.editor.cancel() : document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+expect('the cell editor covers one row (' + eh + ' px for a ' + h(21) + ' px row)', eh <= h(21) + 2);
 log('DONE');
