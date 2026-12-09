@@ -13,6 +13,9 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 io-csv = { path = "../../../crates/io-csv" }
+io-json = { path = "../../../crates/io-json" }
+io-ods = { path = "../../../crates/io-ods" }
+io-native = { path = "../../../crates/io-native" }
 calc = { path = "../../../crates/calc" }
 datatools = { path = "../../../crates/datatools" }
 model = { path = "../../../crates/model" }

@@ -17,6 +17,11 @@
 // Byte-level scanning uses short index names (i, j, k, n, s, e, q) by convention, as in the v0 source.
 #![allow(clippy::many_single_char_names)]
 
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss, clippy::cast_possible_wrap, clippy::too_many_lines, clippy::float_cmp, clippy::missing_panics_doc, clippy::question_mark)]
+pub mod export;
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss, clippy::cast_possible_wrap, clippy::too_many_lines, clippy::float_cmp, clippy::missing_panics_doc, clippy::question_mark)]
+pub mod text;
+
 use std::borrow::Cow;
 use std::fs::File;
 use std::io;

@@ -1,0 +1,17 @@
+[package]
+name = "io-json"
+description = "JSON import and export for normal sheets (a port of the page's OX.JSONIO)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+formula = { path = "../formula" }
+io-native = { path = "../io-native" }
+numfmt = { path = "../numfmt" }
+rustc-hash = "2"
+
+[lints]
+workspace = true

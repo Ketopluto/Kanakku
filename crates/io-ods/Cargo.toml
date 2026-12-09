@@ -9,3 +9,12 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+zip = { version = "7.3.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+flate2 = "1"
+io-native = { path = "../io-native" }
+formula = { path = "../formula" }
+numfmt = { path = "../numfmt" }
+indexmap = "2"
+regex = "1"

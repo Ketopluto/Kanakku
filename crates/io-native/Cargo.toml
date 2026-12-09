@@ -1,11 +1,17 @@
 [package]
 name = "io-native"
-description = "Native, git-friendly workbook format (ADR-0004) (M9)."
+description = "The app's own workbook document (.osheet): the interchange between the page and the Rust file readers and writers."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[dependencies]
+formula = { path = "../formula" }
+indexmap = "2"
+numfmt = { path = "../numfmt" }
+rustc-hash = "2"
 
 [lints]
 workspace = true
