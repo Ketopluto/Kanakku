@@ -257,7 +257,8 @@
 
   // ---------- ribbon: Cell Styles in Home › Styles, Orientation in Home › Alignment ----------
   OX.ICONS.cellStyles = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.5" y="3" width="6" height="4" fill="#C6EFCE" stroke="currentColor" stroke-width="1"/><rect x="8.5" y="3" width="6" height="4" fill="#FFC7CE" stroke="currentColor" stroke-width="1"/><rect x="1.5" y="9" width="6" height="4" fill="#FFEB9C" stroke="currentColor" stroke-width="1"/><rect x="8.5" y="9" width="6" height="4" fill="#4472C4" stroke="currentColor" stroke-width="1"/></svg>';
-  OX.ICONS.orientation = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><text x="2" y="13" font-size="8" font-family="Arial" font-weight="bold" fill="currentColor" transform="rotate(-40 6 10)">ab</text><path d="M10 13 L14 9" stroke="currentColor" stroke-width="1.3"/><path d="M14 9 l-3 .4 M14 9 l-.4 3" stroke="currentColor" stroke-width="1.2"/></svg>';
+  // "ab" set on a slant with an arrow along it (Excel's Orientation), drawn as strokes so it stays sharp
+  OX.ICONS.orientation = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 11.5 L4.2 5.5 L6.4 11.5 M2.9 9.2 H5.5"/><path d="M7.6 3.6 V11.5 M7.6 8.4 C7.6 6.8 10.6 6.8 10.6 9 C10.6 11.2 7.6 11.2 7.6 9.6"/><path d="M8.5 14 L14 8.5 M14 8.5 H11.4 M14 8.5 V11.1"/></g></svg>';
   const ORIENT = [[45, 'Angle Counterclockwise'], [-45, 'Angle Clockwise'], [255, 'Vertical Text'], [90, 'Rotate Text Up'], [-90, 'Rotate Text Down']];
   function orientMenu(app) {
     const cur = app.activeStyle().rot || 0;

@@ -62,6 +62,13 @@
         zoomSel: P('<circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/>' + L(10.5, 10.5, 14.5, 14.5, 1.8) + '<rect x="4.8" y="4.8" width="4.4" height="4.4" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="1.2 .8"/>'),
         theme: P('<circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 2.2 A5.8 5.8 0 0 1 8 13.8 Z" fill="currentColor"/>'),
         palette: P('<path d="M8 1.8 C4.4 1.8 1.8 4.5 1.8 7.8 C1.8 11.2 4.6 14.2 7.8 14.2 C9 14.2 9.4 13.4 9 12.6 C8.5 11.7 9.1 10.8 10.1 10.8 H11.6 C13.1 10.8 14.2 9.6 14.2 8 C14.2 4.6 11.4 1.8 8 1.8 Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><circle cx="5" cy="7.4" r="1.1" fill="#D13438"/><circle cx="7.2" cy="4.6" r="1.1" fill="#F2C811"/><circle cx="10.4" cy="5.2" r="1.1" fill="#2B88D8"/><circle cx="5.6" cy="10.6" r="1.1" fill="#21A366"/>'),
+        // Outline: rows bracketed into a group (Excel's Group / Ungroup), and its detail shown or hidden
+        olGroup: P('<path d="M4 3 H2.5 V13 H4" fill="none" stroke="currentColor" stroke-width="1.2"/>' + L(6, 4.5, 14, 4.5, 1.2) + L(6, 8, 14, 8, 1.2) + L(6, 11.5, 14, 11.5, 1.2)),
+        olUngroup: P('<path d="M4 3 H2.5 V6.5 M2.5 9.5 V13 H4" fill="none" stroke="currentColor" stroke-width="1.2"/>' + L(6, 4.5, 14, 4.5, 1.2) + L(6, 8, 14, 8, 1.2) + L(6, 11.5, 14, 11.5, 1.2)),
+        olClear: P('<path d="M4 3 H2.5 V13 H4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="1.5 1.3"/>' + L(7, 5, 13, 11, 1.3) + L(13, 5, 7, 11, 1.3)),
+        olShow: P('<rect x="2" y="2" width="12" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/>' + L(5, 8, 11, 8, 1.4) + L(8, 5, 8, 11, 1.4)),
+        olHide: P('<rect x="2" y="2" width="12" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/>' + L(5, 8, 11, 8, 1.4)),
+        groupFold: P('<rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="2" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="9" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/>'),
         grid: P('<rect x="2" y="2" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1"/>' + L(2, 6, 14, 6, 1) + L(2, 10, 14, 10, 1) + L(6, 2, 6, 14, 1) + L(10, 2, 10, 14, 1)),
         textcols: P('<rect x="2" y="3" width="5" height="10" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="9" y="3" width="5" height="10" fill="none" stroke="currentColor" stroke-width="1.2"/>'),
         dedupe: P('<rect x="2" y="2" width="9" height="4" fill="none" stroke="currentColor"/><rect x="5" y="9" width="9" height="4" fill="none" stroke="currentColor"/>' + L(11, 3, 14, 6) + L(14, 3, 11, 6)),
@@ -627,8 +634,8 @@
                         ] },
                     // js/ui/outline.js
                     { label: 'Outline', items: [
-                            { stack: [{ label: 'Group', cmd: 'outline.group', title: 'Group rows or columns (' + (OX.isMac ? '⇧⌘K' : 'Alt+Shift+Right') + ')' }, { label: 'Ungroup', cmd: 'outline.ungroup', title: 'Ungroup (' + (OX.isMac ? '⇧⌘J' : 'Alt+Shift+Left') + ')' }, { label: 'Clear Outline', cmd: 'outline.clear' }] },
-                            { stack: [{ label: 'Show Detail', cmd: 'outline.showDetail' }, { label: 'Hide Detail', cmd: 'outline.hideDetail' }] }
+                            { stack: [{ icon: 'olGroup', label: 'Group', cmd: 'outline.group', title: 'Group rows or columns (' + (OX.isMac ? '⇧⌘K' : 'Alt+Shift+Right') + ')' }, { icon: 'olUngroup', label: 'Ungroup', cmd: 'outline.ungroup', title: 'Ungroup (' + (OX.isMac ? '⇧⌘J' : 'Alt+Shift+Left') + ')' }, { icon: 'olClear', label: 'Clear Outline', cmd: 'outline.clear' }] },
+                            { stack: [{ icon: 'olShow', label: 'Show Detail', cmd: 'outline.showDetail' }, { icon: 'olHide', label: 'Hide Detail', cmd: 'outline.hideDetail' }] }
                         ] }
                 ] },
             { id: 'view', label: 'View', groups: [
@@ -887,7 +894,7 @@
             fold.className = 'rbtn rgroup-fold'; // not 'big': group layouts test :has(.big)
             fold.title = g.label;
             const ico = items.querySelector('.ricon');
-            fold.innerHTML = '<span class="ricon">' + (ico ? ico.innerHTML : '') + '</span><span class="rlabel">' + g.label + '</span><span class="rcaret">' + CHEV + '</span>';
+            fold.innerHTML = '<span class="ricon">' + (ico && ico.innerHTML ? ico.innerHTML : ICONS.groupFold) + '</span><span class="rlabel">' + g.label + '</span><span class="rcaret">' + CHEV + '</span>';
             fold.addEventListener('mousedown', function (e) { e.preventDefault(); });
             fold.addEventListener('click', function () { Ribbon.openFolded(el, fold); });
             el.appendChild(fold);
@@ -1125,7 +1132,10 @@
             const dd = document.createElement('button');
             dd.type = 'button';
             dd.className = 'rselect-drop';
-            dd.textContent = '▾';
+            dd.innerHTML = CHEV;
+            // the arrow is drawn, so it is named for screen readers and its tooltip
+            const SEL_NAMES = { font: 'Font', size: 'Font Size', numfmt: 'Number Format', plWidth: 'Width', plHeight: 'Height', plScale: 'Scale' };
+            dd.setAttribute('aria-label', (SEL_NAMES[it.select] || it.title || it.select || 'More') + ' options');
             wrap.appendChild(inp);
             wrap.appendChild(dd);
             const open = function (e) {

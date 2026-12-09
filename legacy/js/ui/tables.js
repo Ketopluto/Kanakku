@@ -632,7 +632,7 @@
         const home = defs.find(function (t) { return t.id === 'home'; });
         const st = home && home.groups.find(function (x) { return x.label === 'Styles'; });
         if (st && !st.items.some(function (i) { return i.cmd === 'table.formatAs'; })) {
-          st.items.splice(1, 0, { big: true, icon: 'tableStyle', label: 'Format as Table', cmd: 'table.formatAs', menu: function () { return [{ element: UI.gallery(a, function (name) { a.cmd('table.formatAs', name); }, UI.current(a) && UI.current(a).style) }]; } });
+          st.items.splice(1, 0, { big: true, icon: 'tableStyle', label: 'Format as Table', title: 'Format as Table', menu: function () { return [{ element: UI.gallery(a, function (name) { a.cmd('table.formatAs', name); }, UI.current(a) && UI.current(a).style) }]; } });
         }
         return defs;
       };

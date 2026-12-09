@@ -135,6 +135,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .color-bar { position: absolute; left: 0; right: 0; bottom: -3px; height: 4px; border-radius: 1px; box-shadow: 0 0 0 .5px rgba(0,0,0,.3); }
 .rdrop { background: transparent; border: 0; border-left: 1px solid transparent; width: 14px; cursor: pointer; border-radius: 0 4px 4px 0; padding: 0; font-size: 10px; color: var(--text-dim); }
 .rbtn-wrap:hover .rdrop { border-left-color: var(--border); }
+/* a big split button (Paste): the action on top, its arrow in a strip below, as in Excel */
+.rbtn-wrap.big:has(> .rdrop) { flex-direction: column; }
+.rbtn-wrap.big:has(> .rdrop) > .rbtn { min-height: 56px; border-radius: 4px 4px 0 0; }
+.rbtn-wrap.big > .rdrop { width: auto; height: 14px; border-left: 0; border-top: 1px solid transparent; border-radius: 0 0 4px 4px; }
+.rbtn-wrap.big:hover > .rdrop { border-top-color: var(--border); }
+.rgroup.compact .rbtn-wrap.big:has(> .rdrop) { flex-direction: row; }
+.rgroup.compact .rbtn-wrap.big:has(> .rdrop) > .rbtn { min-height: 0; border-radius: 4px 0 0 4px; }
+.rgroup.compact .rbtn-wrap.big > .rdrop { width: 14px; height: auto; border-top: 0; border-left: 1px solid transparent; border-radius: 0 4px 4px 0; }
 .rdrop:hover { background: var(--hover); }
 .rcaret { font-size: 9px; color: var(--text-dim); margin-left: -2px; }
 .rbtn.big .rcaret { margin: 0; line-height: 0; }
@@ -164,14 +172,17 @@ s.glyph, u.glyph, i.glyph { font-weight: 500; }
 .namebox-wrap { display: flex; width: 120px; border-right: 1px solid var(--border); flex: none; }
 #namebox { border: 0; background: transparent; width: 100%; padding: 0 6px; outline: none; }
 #namebox:focus { box-shadow: inset 0 0 0 2px var(--brand); }
-#namebox-drop { border: 0; background: transparent; color: var(--text-dim); width: 18px; cursor: pointer; font-size: 10px; }
+#namebox-drop { border: 0; background: transparent; color: var(--text-dim); width: 18px; cursor: pointer; display: inline-grid; place-items: center; }
 .fx-buttons { display: flex; align-items: center; gap: 2px; padding: 0 6px; border-right: 1px solid var(--border); color: var(--text-dim); flex: none; }
 .fx-buttons button { border: 0; background: transparent; width: 22px; height: 22px; border-radius: 3px; cursor: pointer; color: inherit; font-family: Georgia, serif; }
 .fx-buttons button:hover { background: var(--hover); color: var(--text); }
 #formula-input { flex: 1; border: 0; resize: none; outline: none; padding: 5px 8px; background: transparent; font: 13px/18px Consolas, "SF Mono", Menlo, "Cascadia Mono", monospace; height: 28px; overflow: hidden; white-space: pre; }
 #formula-input.ghost { color: var(--text-dim); }
 body.fb-expanded #formula-input { height: 90px; overflow: auto; white-space: pre-wrap; }
-#formula-expand { border: 0; background: transparent; width: 24px; color: var(--text-dim); cursor: pointer; }
+#formula-expand { border: 0; background: transparent; width: 24px; color: var(--text-dim); cursor: pointer; display: inline-grid; place-items: center; align-self: center; height: 24px; border-radius: 4px; }
+#formula-expand:hover { background: var(--hover); }
+body.fb-expanded #formula-expand .fb-chev { transform: rotate(180deg); }
+.rselect-drop { display: inline-grid; place-items: center; }
 body.no-formula-bar #formula-bar { display: none; }
 
 /* grid */
