@@ -209,6 +209,21 @@ expect('the JavaScript reader gives the same workbook', snap(app.wb) === odsRust
   expect('mimetype is the first entry, stored', Object.keys(OX.Zip.read(rs))[0] === 'mimetype' && rs[8] === 0 && rs[9] === 0);
   expect('the page reads it back to the same workbook as its own file', snap(OX.ODS.read(rs)) === snap(OX.ODS.read(js)));
   expect('an AutoSave (quiet) save goes through Rust and resolves true', (await app.saveAs('ods', 'rt', true, true)) === true && S.save.rust === saves + 2);
+  // a file the check finds a problem in (a plain #N/A value, not a formula, reads back as text): AutoSave resolves
+  // false and leaves the file; Save asks, and Save Anyway writes it
+  app.wb.tx('Typing', () => app.wb.putCell(app.sheet, 20, 0, { v: OX.Err.NA }));
+  const before = await bytesOf(RT);
+  expect('a quiet save of a file that fails the check resolves false', (await app.saveAs('ods', 'rt', true, true)) === false && S.save.rust === saves + 2);
+  expect('and leaves the file alone', same(await bytesOf(RT), before));
+  const nd = dialogs().length;
+  app.saveAs('ods', 'rt', true);
+  await until('the check dialog', () => dialogs().length > nd && /Check the exported file/.test(dialogs()[dialogs().length - 1].textContent), 30000);
+  const d = dialogs()[dialogs().length - 1];
+  expect('Save shows the check dialog: ' + d.textContent.slice(0, 120).replace(/\s+/g, ' '), S.save.rust === saves + 2);
+  Array.from(d.querySelectorAll('button')).find(x => x.textContent === 'Save Anyway').click();
+  await until('Save Anyway', () => S.save.rust === saves + 3, 30000);
+  const rs2 = await bytesOf(RT);
+  expect('Save Anyway wrote the file through Rust (the package the JavaScript writer writes)', !same(rs2, before) && odsParts(rs2) === odsParts(OX.ODS.write(app.wb)));
 }
 // a file that is not a zip: the page's message, no fallback
 const fb = S.fallbacks.length, nAlerts = alerts.length;

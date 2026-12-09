@@ -95,9 +95,20 @@ def lone_surrogates_replaced(a):
     return re.sub(rb'\xed[\xa0-\xbf][\x80-\xbf]', '�'.encode(), a)
 
 
+FRAC = re.compile(rb'\[(-?\d+)(?:\.\d+)?,(-?\d+)(?:\.\d+)?,\{')
+
+
+def fractional_keys_cut(a):
+    """A damaged .ods with a fractional repeat count (columns-repeated="2.5") puts later cells at fractional
+    columns in JavaScript (key r*16384+2.5); the book model's integer keys hold the whole part (the other
+    explained difference)."""
+    return FRAC.sub(lambda m: b'[' + m.group(1) + b',' + m.group(2) + b',{', a)
+
+
 def compare(jobs, label):
     bad = []
     explained = 0
+    frac = 0
     for j in jobs:
         a = open(j['out'], 'rb').read() if os.path.exists(j['out']) else b'<missing>'
         b = open(j['out'] + '.rs', 'rb').read() if os.path.exists(j['out'] + '.rs') else b'<missing>'
@@ -105,9 +116,14 @@ def compare(jobs, label):
             if lone_surrogates_replaced(a) == b:
                 explained += 1
                 continue
+            if fractional_keys_cut(a) == b:
+                frac += 1
+                continue
             bad.append((j, a, b))
     print(f'{label}: {len(jobs)} cases, {len(bad)} differences' +
-          (f' ({explained} more only in unpaired UTF-16 surrogates, which Rust strings hold as U+FFFD)' if explained else ''))
+          (f' ({explained} more only in unpaired UTF-16 surrogates, which Rust strings hold as U+FFFD)' if explained else '') +
+          (f' ({frac} more only in fractional cell positions from fractional repeat counts, which the book model'
+           ' holds as whole numbers)' if frac else ''))
     for j, a, b in bad[:8]:
         i = next((k for k in range(min(len(a), len(b))) if a[k] != b[k]), min(len(a), len(b)))
         print('  case', json.dumps({k: v for k, v in j.items() if k not in ('out',)})[:300])

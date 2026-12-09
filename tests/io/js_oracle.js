@@ -44,7 +44,7 @@ function fuzzOds(bytes, seed) {
       const op = R.int(3), at = R.int(x.length + 1);
       if (op === 0) x = x.slice(0, at) + R.pick(FUZZ_SNIPPETS) + x.slice(at);
       else if (op === 1) x = x.slice(0, at) + x.slice(Math.min(x.length, at + 1 + R.int(40)));
-      else x = x.replace(/"(-?\d+(\.\d+)?)"/g, function (m) { return R.chance(0.05) ? '"' + R.pick(['0', '-1', '1e3', '', 'x', '999999', 'Infinity']) + '"' : m; });
+      else x = x.replace(/"(-?\d+(\.\d+)?)"/g, function (m) { return R.chance(0.05) ? '"' + R.pick(['0', '-1', '1e3', '', 'x', '999999', 'Infinity', '2.5', '99999999']) + '"' : m; });
     }
     f.data = OX.Utf8.encode(x);
   });
