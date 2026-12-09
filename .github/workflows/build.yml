@@ -1,6 +1,7 @@
 # Builds and tests Kanakku on macOS, Windows and Linux from one branch.
 # Every push and pull request: Rust tests and installers on all three (kept as workflow artifacts for 14 days).
-# A tag like v0.1.0: the same, then a draft GitHub release with every installer attached (publish it by hand).
+# A tag like v0.1.0: a draft GitHub release is made first, and each platform adds its installers to it the
+# moment that platform is built (publish the draft by hand).
 name: build
 
 on:
@@ -19,7 +20,25 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  draft-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Draft release (kept if it exists, so a re-run adds to it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "${{ github.ref_name }}" --repo "${{ github.repository }}" > /dev/null 2>&1 ||
+            gh release create "${{ github.ref_name }}" --repo "${{ github.repository }}" --draft --verify-tag --title "Kanakku ${{ github.ref_name }}" --notes "Installers for macOS (one app for Apple Silicon and Intel), Windows and Linux."
+
   package:
+    needs: draft-release
+    # runs on every push; on a tag only once the draft release exists
+    if: ${{ !cancelled() && (needs.draft-release.result == 'success' || needs.draft-release.result == 'skipped') }}
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -79,18 +98,12 @@ jobs:
             target/release/bundle/appimage/*.AppImage
             target/release/bundle/deb/*.deb
 
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: package
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Draft release with every installer
+      - name: Add to the draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" dist/* --repo "${{ github.repository }}" --draft --title "Kanakku ${{ github.ref_name }}" --notes "Installers for macOS (Apple Silicon and Intel), Windows and Linux."
+        run: |
+          shopt -s nullglob
+          files=(target/*/release/bundle/dmg/*.dmg target/release/bundle/{dmg/*.dmg,nsis/*.exe,msi/*.msi,appimage/*.AppImage,deb/*.deb})
+          gh release upload "${{ github.ref_name }}" "${files[@]}" --clobber --repo "${{ github.repository }}"
