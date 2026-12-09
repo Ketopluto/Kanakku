@@ -1,13 +1,21 @@
-# Kanakku: a spreadsheet compatible with Excel files
+# Kanakku
 
-An open-source, cross-platform spreadsheet with a Rust core, a TypeScript UI, a Tauri desktop app and a WASM
-web app. It is being built milestone by milestone from [SPEC.md](SPEC.md).
+A spreadsheet app compatible with Excel files: a Rust engine (calculation, file formats, PivotTables,
+large data tables) with a TypeScript UI, packaged as a desktop app with Tauri.
 
-| | |
-|---|---|
-| **Use it today** | The working v0 app is in [`legacy/`](legacy/README.md). Serve the repo (`python3 -m http.server 8000`) and open http://localhost:8000. |
-| **Design** | The new UI keeps v0's look and feel ([ADR-0010](docs/adr/0010-design-baseline.md)) |
-| **Plan** | [PROJECT_BRIEF.md](PROJECT_BRIEF.md) (overview), [ARCHITECTURE.md](ARCHITECTURE.md), [docs/plan/milestone-1.md](docs/plan/milestone-1.md), [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) |
-| **Status** | Milestone 1 (Foundations) is in progress on branch `m1-foundations` |
+## Build
 
-Licence: dual MIT / Apache-2.0 (being applied in M1).
+Needs Rust (see `rust-toolchain.toml`) and Node.js.
+
+```sh
+npm install
+cargo build --release -p desktop
+```
+
+The browser version of the UI runs from the repo root: `python3 -m http.server 8000`, then open
+http://localhost:8000.
+
+## Licence
+
+Dual-licensed under MIT or Apache-2.0, at your option. Bundled third-party files are listed in
+`THIRD_PARTY.md`.
