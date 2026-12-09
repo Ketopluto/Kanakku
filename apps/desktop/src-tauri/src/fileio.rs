@@ -85,6 +85,14 @@ fn open_bytes(fmt: &str, bytes: &[u8], name: &str) -> Res<Opened> {
             let (book, rows) = io_json::to_book(&parsed, &io_native::text::sheet_name_from(name));
             Ok(Opened { osheet: book.emit(), kind: "json", notes: parsed.notes, rows })
         }
+        // File › Open of an OpenDocument spreadsheet (js/ui/import.js openFile: a zip, else this message)
+        "ods" => {
+            if !bytes.starts_with(b"PK") {
+                return Err(user("This file is not a valid .ods spreadsheet."));
+            }
+            let (osheet, notes) = io_ods::open(bytes).map_err(user)?;
+            Ok(Opened { osheet, kind: "ods", notes, rows: 0 })
+        }
         _ => Err(internal(format!("no Rust reader for {fmt}"))),
     }
 }

@@ -17,6 +17,40 @@ function isNativeJSON(bytes) {
   return /^\s*\{\s*"format"\s*:\s*"opensheet"/.test(head.replace(/^﻿/, ''));
 }
 
+/** A package the page wrote, its XML damaged at random (cut, junk inserted, numbers changed): the forgiving
+ * reader must read the same thing either way. */
+const FUZZ_SNIPPETS = ['<table:table-cell office:value-type="float" office:value="1e400"/>', '&#xD800;', '&bogus;', '&#99999999;',
+  '<![CDATA[x<y]]>', '<!-- c -->', '</table:table-row>', '</table:table>', '<table:table-row>', ' table:number-columns-repeated="-3"', ' text:c="-2"',
+  '<table:table-cell table:number-columns-repeated="70000" table:style-name="ce1"/>',
+  '<table:table-row table:number-rows-repeated="2000000"><table:table-cell office:value-type="string"><text:p>far</text:p></table:table-cell></table:table-row>',
+  '<table:table-cell office:value-type="date" office:date-value="2024-13-45T25:61:61"/>', '<table:table-cell office:value-type="time" office:time-value="PT25H61M"/>',
+  '<table:table-cell table:formula="of:=SUM([.A1:.B2];[$\'O\'\'x\'.C3])"/>', '<table:table-cell table:formula="oooc:=[.A1]+1" office:value-type="float" office:value="2"/>',
+  '<table:table-cell table:formula="of:=[.A1]~[.B1]"/>', '<table:table-cell table:formula="of:=[\'file:///x\'#$S.A1]"/>',
+  '<table:table-cell office:value-type="percentage" office:value="0.5"/>', '<table:table-cell office:value-type="boolean" office:boolean-value="1"/>',
+  '<table:table-cell table:number-columns-spanned="3" table:number-rows-spanned="2"/>', ' ', '<x', '<', '>', '"', "'", '=',
+  '<table:table-cell office:value-type="string" calcext:value-type="error"><text:p>#DIV/0!</text:p></table:table-cell>',
+  '<text:p>a<text:s text:c="3"/>b<text:tab/>c<text:line-break/>d</text:p>', '<office:annotation><text:p>n</text:p></office:annotation>',
+  '<draw:frame/>', '<table:shapes><draw:g/></table:shapes>',
+  '<table:named-expressions><table:named-range table:name="R1" table:cell-range-address=".A1:.B2"/><table:named-expression table:name="TRUE" table:expression="of:=1"/></table:named-expressions>'];
+function fuzzOds(bytes, seed) {
+  const R = rng(seed * 7 + 3);
+  const files = OX.Zip.read(bytes);
+  const list = Object.keys(files).map(function (k) { return { name: k, data: files[k] }; });
+  list.forEach(function (f) {
+    if (!/\.xml$/.test(f.name) || (f.name !== 'content.xml' && !R.chance(0.3))) return;
+    let x = OX.Utf8.decode(f.data);
+    const n = 1 + R.int(4);
+    for (let k = 0; k < n; k++) {
+      const op = R.int(3), at = R.int(x.length + 1);
+      if (op === 0) x = x.slice(0, at) + R.pick(FUZZ_SNIPPETS) + x.slice(at);
+      else if (op === 1) x = x.slice(0, at) + x.slice(Math.min(x.length, at + 1 + R.int(40)));
+      else x = x.replace(/"(-?\d+(\.\d+)?)"/g, function (m) { return R.chance(0.05) ? '"' + R.pick(['0', '-1', '1e3', '', 'x', '999999', 'Infinity']) + '"' : m; });
+    }
+    f.data = OX.Utf8.encode(x);
+  });
+  return OX.Zip.write(list);
+}
+
 const KINDS = {
   /** Opening a .json file: the .osheet document and the notes, or the error. */
   json_open: function (job) {
@@ -97,6 +131,19 @@ const KINDS = {
     const sheet = wb.sheets[wb.activeSheet];
     writeFile(job.payload, OX.FilePayload.build(wb, [sheet]));
     return OX.CSV.toBytes(OX.CSV.sheetToRows(sheet, {}), job.delim, { bom: true });
+  },
+  /** Opening an .ods file (job.seed: a random workbook the page writes to job.in first): the .osheet document
+   * and the import notes, or the error. */
+  ods_open: function (job) {
+    if (job.seed !== undefined) {
+      let bytes = OX.ODS.write(genBook(job.seed, job.opts));
+      if (job.fuzz) bytes = fuzzOds(bytes, job.seed);
+      writeFile(job.in, bytes);
+    }
+    try {
+      const wb = OX.ODS.read(bytesOf(job.in));
+      return OX.Native.serialize(wb) + '\n#NOTES ' + JSON.stringify(wb.importWarnings || []);
+    } catch (e) { return errText(e); }
   },
   /** Exporting the active sheet of a random workbook as JSON: writes what the page sends Rust (job.payload) and
    * returns the text the page writes. */

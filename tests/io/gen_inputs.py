@@ -278,6 +278,19 @@ def jobs_csv(d, cap, count, seed):
              'out': os.path.join(t, 'e%d.out' % i)} for i in range(count)]
 
 
+def jobs_ods(d, cap, count, seed):
+    """The .ods files the JavaScript tests read, and random workbooks the page writes as .ods."""
+    t = os.path.join(d, 'ods')
+    os.makedirs(t, exist_ok=True)
+    out = []
+    for i, e in enumerate(captured(cap, 'ods')):
+        out.append({'k': 'ods_open', 'in': e['file'], 'out': os.path.join(t, 'c%d.out' % i)})
+    for i in range(count):
+        out.append({'k': 'ods_open', 'seed': seed * 500000 + i, 'in': os.path.join(t, 'g%d.ods' % i), 'out': os.path.join(t, 'g%d.out' % i)})
+        out.append({'k': 'ods_open', 'seed': seed * 500000 + i, 'fuzz': True, 'in': os.path.join(t, 'f%d.ods' % i), 'out': os.path.join(t, 'f%d.out' % i)})
+    return out
+
+
 def jobs(fmt, d, cap, count, seed):
     if fmt == 'json':
         return jobs_json(d, cap, count, seed)
@@ -285,4 +298,6 @@ def jobs(fmt, d, cap, count, seed):
         return jobs_text(d, cap, count, seed)
     if fmt == 'csv':
         return jobs_csv(d, cap, count, seed)
+    if fmt == 'ods':
+        return jobs_ods(d, cap, count, seed)
     raise SystemExit('no generator for ' + fmt)

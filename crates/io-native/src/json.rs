@@ -178,6 +178,41 @@ pub fn write_json(out: &mut String, v: &J) {
     }
 }
 
+/// `JSON.stringify` of the page's tagged encoding (`OX.Native` `enc`): as [`write_json`], with `Infinity`,
+/// `-Infinity` and `NaN` written as `{"$num":"NaN"}` (style, page setup and property values).
+pub fn write_enc(out: &mut String, v: &J) {
+    match v {
+        J::Num(n) if !n.is_finite() => {
+            out.push_str("{\"$num\":");
+            write_str(out, &numfmt::jsnum::js_string(*n));
+            out.push('}');
+        }
+        J::Arr(a) => {
+            out.push('[');
+            for (i, x) in a.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_enc(out, x);
+            }
+            out.push(']');
+        }
+        J::Obj(kv) => {
+            out.push('{');
+            for (i, (k, x)) in kv.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_str(out, k);
+                out.push(':');
+                write_enc(out, x);
+            }
+            out.push('}');
+        }
+        _ => write_json(out, v),
+    }
+}
+
 /// A JSON syntax error (where, in bytes).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsonError {

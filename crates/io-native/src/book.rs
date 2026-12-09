@@ -484,7 +484,7 @@ impl Book {
             }
             if let Some(ps) = &sh.page_setup {
                 sheets.push_str(",\"pageSetup\":");
-                json::write_json(&mut sheets, ps);
+                json::write_enc(&mut sheets, ps);
             }
             sheets.push('}');
         }
@@ -497,7 +497,7 @@ impl Book {
             }
         }
         out.push_str("{\"format\":\"opensheet\",\"version\":1,\"props\":");
-        json::write_json(&mut out, &J::Obj(self.props.clone()));
+        json::write_enc(&mut out, &J::Obj(self.props.clone()));
         out.push_str(",\"workbook\":{\"activeSheet\":");
         write_num(&mut out, self.active_sheet);
         out.push_str(",\"calcMode\":");
@@ -506,14 +506,14 @@ impl Book {
             out.push(',');
             write_str(&mut out, k);
             out.push(':');
-            json::write_json(&mut out, v);
+            json::write_enc(&mut out, v);
         }
         out.push_str("},\"styles\":[");
         for (i, s) in order.iter().enumerate() {
             if i > 0 {
                 out.push(',');
             }
-            json::write_json(&mut out, &J::Obj(self.styles[*s].clone()));
+            json::write_enc(&mut out, &J::Obj(self.styles[*s].clone()));
         }
         out.push_str("],\"names\":[");
         for (i, n) in self.names.values().enumerate() {

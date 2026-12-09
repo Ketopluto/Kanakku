@@ -23,7 +23,7 @@
         return T.invoke(cmd, args || {}, opts);
     };
     /** File › Open: extensions Rust reads. */
-    const OPEN = /^(json|csv|tsv|txt|prn|tab)$/;
+    const OPEN = /^(json|ods|csv|tsv|txt|prn|tab)$/;
     /** Delimited text: opened through the Import Text wizard (js/ui/import.js textDialog). */
     const TEXT = /^(csv|tsv|txt|prn|tab)$/;
     /** Save As: formats Rust writes. */

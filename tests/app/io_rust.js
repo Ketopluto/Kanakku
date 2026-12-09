@@ -1,11 +1,11 @@
 // Workbook files read and written in Rust (legacy/ts/ui/rustio.ts, apps/desktop/src-tauri/src/fileio.rs), checked
-// in the app through its real paths: File › Open (JSON; delimited text through the Import Text wizard), Save to the
+// in the app through its real paths: File › Open (JSON, .ods; delimited text through the Import Text wizard), Save to the
 // file's handle (JSON, CSV, TSV), Data › Get Data › From JSON, the JavaScript fallback when Rust fails inside,
 // errors in the file, and timings. Every result is compared with what the JavaScript path gives in the same page;
 // the timings run the same app path twice, once with Rust and once falling back to JavaScript (OX.RustIO.failInside).
 //   python3 -I tests/io/make_app_files.py DIR
 //   KANAKKU_APP=$PWD/target/release/desktop tests/app/run_app_check.sh DIR/data.csv tests/app/io_rust.js 900 \
-//     DIR/records.json DIR/big.json DIR/out.json DIR/out2.json DIR/sj.csv DIR/big.csv
+//     DIR/records.json DIR/big.json DIR/out.json DIR/out2.json DIR/sj.csv DIR/big.csv DIR/rt.ods DIR/big.ods
 const app = OX.app;
 const T = window.__TAURI_INTERNALS__;
 const invoke = (cmd, args) => T.invoke(cmd, args || {});
@@ -16,14 +16,14 @@ const alerts = [];
 { const a = app.alert; app.alert = function (m) { alerts.push(m); log('alert: ' + m); return a.apply(this, arguments); }; }
 const byName = n => FILES.find(p => p.endsWith('/' + n));
 const REC = byName('records.json'), BIG = byName('big.json'), OUT = byName('out.json'), OUT2 = byName('out2.json');
-const SJ = byName('sj.csv'), BIGCSV = byName('big.csv');
+const SJ = byName('sj.csv'), BIGCSV = byName('big.csv'), RT = byName('rt.ods'), BIGODS = byName('big.ods');
 const base = p => p.split('/').pop();
 const bytesOf = async p => new Uint8Array(await invoke('native_read_file', { path: p }));
 const textOf = async p => OX.Utf8.decode(await bytesOf(p));
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const writeRaw = async (p, text) => {
   const t = await invoke('native_write_open', { path: p });
-  await T.invoke('native_write_chunk', OX.Utf8.encode(text), { headers: { 'x-token': String(t) } });
+  await T.invoke('native_write_chunk', typeof text === 'string' ? OX.Utf8.encode(text) : text, { headers: { 'x-token': String(t) } });
   await invoke('native_write_close', { token: t });
 };
 const until = async (what, fn, ms) => {
@@ -69,9 +69,9 @@ const viaJs = async (re, fn) => { OX.RustIO.failInside = re; try { return await 
 const snap = wb => OX.Native.serialize(wb) + '\n' + JSON.stringify(wb.importWarnings || []);
 
 // the files on the command line open by themselves at start: JSON through Rust, text in the wizard
-const JSONS = FILES.filter(p => p.endsWith('.json')).length;
+const JSONS = FILES.filter(p => /\.(json|ods)$/.test(p)).length;
 await until('the command-line files', () => S.open.rust + S.open.js >= JSONS && dialogs().length > 0, 120000);
-expect('the ' + JSONS + ' JSON files given on the command line opened through Rust', S.open.rust === JSONS && S.open.js === 0);
+expect('the ' + JSONS + ' JSON and .ods files given on the command line opened through Rust', S.open.rust === JSONS && S.open.js === 0);
 expect('the text files wait in the Import Text wizard (read in Rust)', !!OX.Import.current);
 for (let quiet = 0; quiet < 20; quiet++) { if (dialogs().length) { quiet = 0; cancelDialogs(); } await sleep(100); }
 
@@ -156,6 +156,47 @@ expect('sj.csv opened as text through Rust', app.fileFormat === 'csv' && S.last.
 await viaJs(/^io_text_load$/, () => openFile(SJ, pickSjis));
 expect('the JavaScript Load (TextDecoder) gives the same workbook', snap(app.wb) === sjRust);
 
+// ----- File › Open of .ods: a workbook the page writes (values, formulas, styles, layout, names), opened through
+// Rust and through the JavaScript reader -----
+{
+  const wb = OX.Workbook.create(1);
+  wb.sheets.push(new OX.Sheet(wb, 'My Sheet'));
+  const sh = wb.sheets[0];
+  wb.beginTx('init');
+  const cells = { A1: '42', A2: '3.25', A3: '12%', A4: '$1,234.50', A5: '1/15/2024', A6: '13:45:30', A7: 'TRUE',
+    B1: 'hello', B2: '  two  spaces', B3: '<tag> & "q"', B4: 'ünïcödé ✓ 𝄞', B5: "'00123",
+    C1: '=SUM(A1:A2)', C2: "='My Sheet'!A1*2", C3: '=IF(A1>1,"a,b;c","no")', C4: '=SUM({1,2;3,4})', C5: '=1/0', D1: '=TEXT(A5,"yyyy")' };
+  for (const a in cells) { const q = OX.parseAddr(a); wb.setInput(sh, q.r, q.c, cells[a]); }
+  wb.setInput(wb.sheets[1], 0, 0, '7');
+  wb.setInput(wb.sheets[1], 1, 1, '=A1+Sheet1!A1');
+  wb.putCell(sh, 9, 0, { v: 'line1\nline2' });
+  wb.setNote(sh, 0, 1, 'A note');
+  wb.setStyle(sh, 0, 0, OX.Style.intern({ b: true, i: true, color: '#FF0000', fill: '#FFFF00', ha: 'center', wrap: true, sz: 14, font: 'Arial', bb: { s: 'medium', c: '#0000FF' } }));
+  wb.setStyle(sh, 10, 2, OX.Style.intern({ nf: '#,##0.000' }));
+  wb.putCell(sh, 10, 2, { v: 1234567.891 });
+  wb.setProp(sh, 'merges', [{ r1: 11, c1: 0, r2: 12, c2: 2 }]);
+  wb.setMapValue(sh.colWidths, 1, 150);
+  wb.setMapValue(sh.rowHeights, 2, 40);
+  wb.setSetMember(sh.hiddenRows, 4, true);
+  wb.setProp(sh, 'freezeRows', 1);
+  wb.setProp(wb.sheets[1], 'tabColor', '#00B050');
+  wb.defineName('Rates', 'Sheet1!$A$1:$A$3');
+  wb.commitTx();
+  wb.recalc();
+  await writeRaw(RT, OX.ODS.write(wb));
+}
+await openFile(RT);
+const odsRust = snap(app.wb);
+expect('rt.ods opened through Rust', app.fileFormat === 'ods' && S.last.fmt === 'ods' && app.sheet.getValue(0, 0) === 42);
+await viaJs(/^io_open$/, () => openFile(RT));
+expect('the JavaScript reader gives the same workbook', snap(app.wb) === odsRust);
+// a file that is not a zip: the page's message, no fallback
+const fb = S.fallbacks.length, nAlerts = alerts.length;
+await writeRaw(RT, 'not a zip');
+await OX.BigUI.openPath(app, RT);
+await until('the not-a-zip message', () => alerts.length > nAlerts, 20000);
+expect('a broken .ods says so: ' + alerts[alerts.length - 1], /This file is not a valid \.ods spreadsheet/.test(alerts[alerts.length - 1]) && S.fallbacks.length === fb);
+
 // ----- timings: the same app path with Rust and falling back to JavaScript -----
 const f = x => x.toFixed(0) + ' ms';
 const timing = (what, rust, js, inside, page) => log('TIMING ' + what + ': Rust ' + f(rust) + (inside !== undefined ? ' (in Rust ' + f(inside) + (page !== undefined ? ', the page building the workbook ' + f(page) : '') + ')' : '') + ', JavaScript ' + f(js) + ' -> ' + (js / rust).toFixed(1) + 'x');
@@ -198,8 +239,15 @@ t0 = performance.now();
 OX.FilePayload.build(app.wb, [app.sheet]);
 log('  (the page\'s share of a Rust save: the workbook as a document, ' + f(performance.now() - t0) + ')');
 timing('json save (' + jsonCells + ' cells)', jsonSave, jsonSaveJs, jsonSaveInside);
+// a large .ods
+const odsOpen = await openFile(BIGODS);
+const odsInside = S.last.rustMs, odsPage = S.last.pageMs, odsSnap = snap(app.wb), odsCells = app.sheet.cells.size;
+const odsJs = await viaJs(/^io_open$/, () => openFile(BIGODS));
+expect('big.ods (' + odsCells + ' cells) opens to the same workbook either way', snap(app.wb) === odsSnap);
+timing('ods open  ' + base(BIGODS) + ' (' + odsCells + ' cells)', odsOpen, odsJs, odsInside, odsPage);
 // leave the placeholders valid for the next run (the app opens them at start)
 await writeRaw(OUT, '[{"a": 1}]\n');
 await writeRaw(OUT2, '[{"a": 1}]\n');
+await writeRaw(RT, OX.ODS.write(OX.Workbook.create(1)));
 log('stats ' + JSON.stringify({ open: S.open, save: S.save, import: S.import, fallbacks: S.fallbacks.length }));
 log('DONE');
