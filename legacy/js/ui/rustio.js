@@ -22,19 +22,21 @@
             return Promise.reject(new Error('internal: simulated failure'));
         return T.invoke(cmd, args || {}, opts);
     };
-    /** File › Open: extensions Rust reads. */
-    const OPEN = /^(json|ods|csv|tsv|txt|prn|tab)$/;
+    /** Extensions Rust reads, and formats it writes. Only those faster than the JavaScript path in the app are on
+     *  (tests/app/io_rust.js timings): .ods open and save, CSV/TSV save. CSV/text and JSON open and JSON save are
+     *  slower today, because the page rebuilds the workbook from the document Rust hands back; they come on when
+     *  that step goes. OX.RustIO.open / .save turn paths on (the app check turns all on to compare them). */
+    const ALL_OPEN = /^(json|ods|csv|tsv|txt|prn|tab)$/, ALL_SAVE = /^(json|csv|tsv|ods)$/;
     /** Delimited text: opened through the Import Text wizard (js/ui/import.js textDialog). */
     const TEXT = /^(csv|tsv|txt|prn|tab)$/;
     /** Save As: formats Rust writes. */
-    const SAVE = /^(json|csv|tsv|ods)$/;
     const MIME = { json: 'application/json', csv: 'text/csv', tsv: 'text/csv', ods: 'application/vnd.oasis.opendocument.spreadsheet' };
     const WORKBOOK = /^(xlsx|osheet|ods)$/;
     const stats = {
         open: { rust: 0, js: 0 }, save: { rust: 0, js: 0 }, import: { rust: 0, js: 0 },
         fallbacks: [], last: null
     };
-    const api = X.RustIO = { stats: stats, open: OPEN, save: SAVE, failInside: null };
+    const api = X.RustIO = { stats: stats, open: /^ods$/, save: /^(csv|tsv|ods)$/, all: { open: ALL_OPEN, save: ALL_SAVE }, failInside: null };
     const now = function () { return performance.now(); };
     const errText = function (e) { return String(e && e.message !== undefined ? e.message : e); };
     // `user:` the file is wrong (shown as the JavaScript path shows it); `access:` it couldn't be read
@@ -64,7 +66,7 @@
     X.BigUI.openPath = function (app, path) {
         const name = String(path).split(/[\\/]/).pop() || '';
         const ext = (name.split('.').pop() || '').toLowerCase();
-        if (!OPEN.test(ext))
+        if (!api.open.test(ext))
             return origOpenPath.apply(this, arguments);
         const open = function () {
             const f = new File([], name);
@@ -87,7 +89,7 @@
     const origImportOpen = X.Import.openFile;
     X.Import.openFile = function (app, file, ext, done, handle) {
         const path = file && file[PATH];
-        if (!path || !OPEN.test(ext))
+        if (!path || !api.open.test(ext))
             return origImportOpen.apply(this, arguments);
         if (TEXT.test(ext)) {
             openText(app, file.name, path, done);
@@ -349,11 +351,17 @@
     X.events.on('init', function (app) {
         const orig = app.saveAs.bind(app);
         app.saveAs = function (fmt, name, reuseHandle, quiet) {
-            if (!SAVE.test(fmt))
+            if (!api.save.test(fmt))
                 return orig(fmt, name, reuseHandle, quiet);
             return saveAs(app, orig, fmt, name, reuseHandle, quiet);
         };
-        if (X.CommandRegistry)
-            X.CommandRegistry.register({ id: 'importJSON', run: importJSON });
+        if (X.CommandRegistry) {
+            const was = X.CommandRegistry.get('importJSON');
+            const js = was && was.run;
+            X.CommandRegistry.register(Object.assign({}, was || {}, { id: 'importJSON', run: function (a) { if (api.open.test('json') || !js)
+                    importJSON(a);
+                else
+                    js(a); } }));
+        }
     });
 })();
