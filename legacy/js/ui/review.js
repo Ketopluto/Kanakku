@@ -396,6 +396,7 @@
   });
 
   // ---------- wiring ----------
+  OX.ICONS.person = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="5.5" r="2.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2.8 14 C3.3 10.8 5.4 9.6 8 9.6 C10.6 9.6 12.7 10.8 13.2 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>';
   OX.ICONS.comment = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2.5 3.5 h11 v7 h-6 l-3 2.5 v-2.5 h-2 z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
   OX.ICONS.commentNew = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2.5 3.5 h11 v7 h-6 l-3 2.5 v-2.5 h-2 z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 5 v4 M6 7 h4" stroke="currentColor" stroke-width="1.3"/></svg>';
   OX.ICONS.prev = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M10 3 L5 8 L10 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
@@ -478,7 +479,7 @@
       { label: 'Protect', items: [
         { big: true, icon: 'lock', label: 'Protect Sheet', cmd: 'protectSheet' },
         { big: true, icon: 'lockBook', label: 'Protect Workbook', cmd: 'protectWorkbook' },
-        { stack: [{ icon: 'lock', label: 'Lock Cell', cmd: 'lockCell' }, { label: 'Your Name…', cmd: 'commentAuthor' }] }
+        { stack: [{ icon: 'lock', label: 'Lock Cell', cmd: 'lockCell' }, { icon: 'person', label: 'Your Name…', cmd: 'commentAuthor' }] }
       ] }
     ] }, { after: 'data' });
   });

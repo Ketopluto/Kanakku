@@ -523,8 +523,7 @@
   function viewGroup(app) {
     return { label: 'Workbook Views', items: [
       { big: true, icon: 'grid', label: 'Normal', cmd: 'view.normal', active: function () { return !app.sheet._pageBreakView; } },
-      { big: true, icon: 'plBreaks', label: 'Page Break Preview', cmd: 'view.pageBreakPreview', active: function () { return !!app.sheet._pageBreakView; } },
-      { check: 'Page Breaks', get: function () { return !!OX.Settings.get('showPageBreaks'); }, cmd: 'view.showPageBreaks' }
+      { big: true, icon: 'plBreaks', label: 'Page Break Preview', cmd: 'view.pageBreakPreview', active: function () { return !!app.sheet._pageBreakView; } }
     ] };
   }
 

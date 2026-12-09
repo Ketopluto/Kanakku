@@ -83,12 +83,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .rtab.file.active { color: #fff; }
 .rtab.file:hover { background: var(--brand-dark); }
 #ribbon { background: var(--chrome-2); border-bottom: 1px solid var(--border); flex: none; overflow-x: auto; overflow-y: hidden; }
-.rpanel { display: none; padding: 4px 6px 0; min-height: 96px; align-items: stretch; }
+.rpanel { display: none; padding: 4px 6px 0; height: 98px; box-sizing: border-box; align-items: stretch; }
 .rpanel.active { display: flex; }
 .rgroup { display: flex; flex-direction: column; padding: 0 6px; border-right: 1px solid var(--border); flex: none; }
 .rgroup:last-child { border-right: 0; }
 .rgroup-items { display: flex; align-items: flex-start; gap: 3px; flex: 1; }
 .rgroup:has(.rrow) .rgroup-items { flex-direction: column; justify-content: center; gap: 4px; }
+.rgroup-items:has(> .rrow:nth-child(3)) { gap: 1px; }
+.rgroup-items { min-height: 0; }
 .rgroup:has(.rrow):has(.rstack) .rgroup-items, .rgroup:has(.rrow):has(.big) .rgroup-items { flex-direction: row; }
 .rgroup-label { text-align: center; color: var(--text-dim); font-size: 11px; padding: 2px 0 3px; white-space: nowrap; }
 /* narrow windows: a group folds into one button (Ribbon.fit) whose popover shows the group's items */
@@ -98,6 +100,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .rgroup-fold .ricon svg { width: 28px; height: 28px; }
 .rgroup-fold .rlabel { white-space: normal; text-align: center; line-height: 1.15; font-size: 12px; }
 .rgroup-fold .rcaret { font-size: 10px; color: var(--text-dim); }
+/* a smaller group (Ribbon.fit): big buttons become small ones in columns of three, buttons with an icon in a
+   stack or a row show only the icon (the name stays in the tooltip) */
+.rgroup.compact:not(:has(.rrow)):not(:has(.rcheck)) > .rgroup-items { display: grid; grid-auto-flow: column; grid-template-rows: repeat(3, auto); align-content: start; gap: 1px 3px; }
+.rgroup.compact > .rgroup-items > .rstack { grid-row: span 3; }
+.rgroup.compact .rbtn.big { flex-direction: row; min-height: 0; height: 23px; max-width: none; padding: 3px 5px; gap: 5px; }
+.rgroup.compact .rbtn.big .ricon { height: auto; }
+.rgroup.compact .rbtn.big .ricon svg { width: 16px; height: 16px; }
+.rgroup.compact .rbtn.big .ricon .glyph { font-size: 15px; }
+.rgroup.compact .rbtn.big .rlabel { white-space: nowrap; font-size: inherit; line-height: inherit; }
+.rgroup.compact .rbtn.big .rcaret { margin-left: -2px; }
+.rgroup.iconic .rstack.icons .rbtn > .rlabel, .rgroup.iconic .rrow .rbtn:has(.ricon) > .rlabel { display: none; }
 .rgroup-pop { position: fixed; z-index: 900; display: flex; background: var(--chrome-2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; box-shadow: 0 6px 20px rgba(0,0,0,.18); max-width: calc(100vw - 8px); }
 .rgroup-pop .rgroup-items { flex-wrap: wrap; }
 .rrow { display: flex; align-items: center; gap: 2px; }
@@ -118,7 +131,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .rbtn-wrap:hover .rdrop { border-left-color: var(--border); }
 .rdrop:hover { background: var(--hover); }
 .rcaret { font-size: 9px; color: var(--text-dim); margin-left: -2px; }
-.rbtn.big .rcaret { margin: 0; }
+.rbtn.big .rcaret { margin: 0; line-height: 0; }
+.rcaret svg, .rdrop svg { display: block; }
+.rdrop { display: inline-grid; place-items: center; }
+.rbtn.big .ricon { height: 28px; }
+/* a stack lines its labels up: a button without an icon leaves the icon's room */
+.rstack:has(.ricon) > .rbtn-wrap > .rbtn:not(:has(.ricon)) { padding-left: 26px; }
 .glyph { font-family: var(--font-ui); font-size: 15px; line-height: 16px; font-weight: 600; }
 .glyph.serif { font-family: Georgia, "Times New Roman", serif; }
 .glyph.sm { font-size: 13px; }
@@ -131,7 +149,9 @@ s.glyph, u.glyph, i.glyph { font-weight: 500; }
 .rselect-drop { border: 0; background: transparent; width: 16px; cursor: pointer; font-size: 10px; color: var(--text-dim); border-left: 1px solid var(--border); }
 .rselect-drop:hover { background: var(--hover); }
 .rcheck { display: flex; align-items: center; gap: 4px; padding: 3px 4px; white-space: nowrap; cursor: pointer; }
-.rgroup:has(.rcheck) .rgroup-items { flex-direction: column; gap: 0; justify-content: center; }
+.rgroup-items:has(> .rcheck) { display: grid; grid-auto-flow: column; grid-template-rows: repeat(3, 24px); align-content: start; gap: 0 8px; }
+.rgroup-items > .rcheck { padding: 0 4px; height: 24px; }
+.rgroup.dropped { display: none; }
 
 /* formula bar */
 #formula-bar { display: flex; align-items: stretch; gap: 0; border-bottom: 1px solid var(--border); background: var(--bg); flex: none; min-height: 28px; }

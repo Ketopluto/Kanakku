@@ -12,6 +12,7 @@
   // ---------- Icons (inline SVG, 16x16 viewBox, currentColor) ----------
   const P = function (d?: Any, extra?: Any) { return '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"' + (extra || '') + '>' + d + '</svg>'; };
   const L = function (x1?: Any, y1?: Any, x2?: Any, y2?: Any, w?: Any) { return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="currentColor" stroke-width="' + (w || 1.4) + '" stroke-linecap="round"/>'; };
+  const CHEV = '<svg class="chev" viewBox="0 0 8 5" width="8" height="5" aria-hidden="true"><path d="M1 1 L4 4 L7 1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const ICONS: Record<string, string> = {
     undo: P('<path d="M5 3 L2 6 L5 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M2.5 6 H10 a3.5 3.5 0 0 1 0 7 H7" fill="none" stroke="currentColor" stroke-width="1.5"/>'),
     redo: P('<path d="M11 3 L14 6 L11 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13.5 6 H6 a3.5 3.5 0 0 0 0 7 H9" fill="none" stroke="currentColor" stroke-width="1.5"/>'),
@@ -59,6 +60,11 @@
     calc: P('<rect x="3" y="1.5" width="10" height="13" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="5" y="3.5" width="6" height="3" fill="currentColor"/><circle cx="6" cy="9" r=".8" fill="currentColor"/><circle cx="10" cy="9" r=".8" fill="currentColor"/><circle cx="6" cy="12" r=".8" fill="currentColor"/><circle cx="10" cy="12" r=".8" fill="currentColor"/>'),
     freeze: P('<rect x="2" y="2" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="2" y="2" width="12" height="3.5" fill="currentColor" opacity=".35"/><rect x="2" y="2" width="3.5" height="12" fill="currentColor" opacity=".35"/>'),
     zoom: P('<circle cx="6.5" cy="6.5" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/>' + L(10, 10, 14, 14, 1.8) + L(4.5, 6.5, 8.5, 6.5) + L(6.5, 4.5, 6.5, 8.5)),
+    zoomOut: P('<circle cx="6.5" cy="6.5" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/>' + L(10, 10, 14, 14, 1.8) + L(4.5, 6.5, 8.5, 6.5)),
+    zoom100: P('<circle cx="6.5" cy="6.5" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/>' + L(10, 10, 14, 14, 1.8) + '<text x="6.5" y="8.3" text-anchor="middle" font-size="4.6" font-weight="700" fill="currentColor" font-family="-apple-system,sans-serif">100</text>'),
+    zoomSel: P('<circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/>' + L(10.5, 10.5, 14.5, 14.5, 1.8) + '<rect x="4.8" y="4.8" width="4.4" height="4.4" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="1.2 .8"/>'),
+    theme: P('<circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 2.2 A5.8 5.8 0 0 1 8 13.8 Z" fill="currentColor"/>'),
+    palette: P('<path d="M8 1.8 C4.4 1.8 1.8 4.5 1.8 7.8 C1.8 11.2 4.6 14.2 7.8 14.2 C9 14.2 9.4 13.4 9 12.6 C8.5 11.7 9.1 10.8 10.1 10.8 H11.6 C13.1 10.8 14.2 9.6 14.2 8 C14.2 4.6 11.4 1.8 8 1.8 Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><circle cx="5" cy="7.4" r="1.1" fill="#D13438"/><circle cx="7.2" cy="4.6" r="1.1" fill="#F2C811"/><circle cx="10.4" cy="5.2" r="1.1" fill="#2B88D8"/><circle cx="5.6" cy="10.6" r="1.1" fill="#21A366"/>'),
     grid: P('<rect x="2" y="2" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1"/>' + L(2, 6, 14, 6, 1) + L(2, 10, 14, 10, 1) + L(6, 2, 6, 14, 1) + L(10, 2, 10, 14, 1)),
     textcols: P('<rect x="2" y="3" width="5" height="10" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="9" y="3" width="5" height="10" fill="none" stroke="currentColor" stroke-width="1.2"/>'),
     dedupe: P('<rect x="2" y="2" width="9" height="4" fill="none" stroke="currentColor"/><rect x="5" y="9" width="9" height="4" fill="none" stroke="currentColor"/>' + L(11, 3, 14, 6) + L(14, 3, 11, 6)),
@@ -320,7 +326,7 @@
         ] },
         { label: 'Font', items: [
           { row: [
-            { select: 'font', options: FONTS, width: 120, onChange: function (v?: Any) { app.cmd('fontFamily', v); }, editable: true },
+            { select: 'font', options: FONTS, width: 108, onChange: function (v?: Any) { app.cmd('fontFamily', v); }, editable: true },
             { select: 'size', options: SIZES, width: 48, onChange: function (v?: Any) { app.cmd('fontSize', v); }, editable: true },
             { icon: 'grow', cmd: 'growFont', title: 'Increase Font Size' }, { icon: 'shrink', cmd: 'shrinkFont', title: 'Decrease Font Size' }
           ] },
@@ -352,7 +358,7 @@
           ] }
         ] },
         { label: 'Number', items: [
-          { row: [{ select: 'numfmt', options: NUMFMTS.map(function (x?: Any) { return x[0]; }).concat(<Any[]>['More Number Formats…']), width: 130, onChange: function (v?: Any) {
+          { row: [{ select: 'numfmt', options: NUMFMTS.map(function (x?: Any) { return x[0]; }).concat(<Any[]>['More Number Formats…']), width: 112, onChange: function (v?: Any) {
             if (v === 'More Number Formats…') { app.cmd('formatCells', 'number'); return; }
             const f = NUMFMTS.find(function (x?: Any) { return x[0] === v; }); if (f) app.cmd('numberFormat', f[1]);
           } }] },
@@ -368,8 +374,7 @@
           ] }
         ] },
         { label: 'Styles', items: [
-          { big: true, icon: 'cond', label: 'Conditional Formatting', menu: function () { return condMenu(app); } },
-          { big: true, icon: 'format', label: 'Format Cells', cmd: 'formatCells' }
+          { big: true, icon: 'cond', label: 'Conditional Formatting', menu: function () { return condMenu(app); } }
         ] },
         { label: 'Cells', items: [
           { stack: [
@@ -398,15 +403,18 @@
               { label: 'Clear All', action: c('clearAll') }, { label: 'Clear Formats', action: c('clearFormats') },
               { label: 'Clear Contents', action: c('clearContents') }, { label: 'Clear Notes', action: c('clearNotes') }]; } }
           ] },
-          { big: true, icon: 'sortAsc', label: 'Sort', menu: function () { return [
+          { big: true, icon: 'sortAsc', label: 'Sort & Filter', menu: function () { return [
             { label: 'Sort A to Z', icon: 'sortAsc', action: c('sortAsc') }, { label: 'Sort Z to A', icon: 'sortDesc', action: c('sortDesc') },
-            { label: 'Custom Sort…', action: c('customSort') }]; } },
+            { label: 'Custom Sort…', action: c('customSort') }, { sep: true },
+            { label: 'Filter', icon: 'filter', checked: hasFilter(), shortcut: OX.isMac ? '⇧⌘F' : 'Ctrl+Shift+L', action: c('filter') },
+            { label: 'Clear', action: c('clearFilter'), disabled: !hasFilter() }, { label: 'Reapply', action: c('reapplyFilter'), disabled: !hasFilter() }]; } },
           { big: true, icon: 'find', label: 'Find & Select', menu: function () { return [
             { label: 'Find…', shortcut: mod + 'F', action: c('find') }, { label: 'Replace…', shortcut: OX.isMac ? '⌃H' : 'Ctrl+H', action: c('replace') },
             { label: 'Go To…', shortcut: OX.isMac ? '⌘G' : 'Ctrl+G', action: c('goto') }, { label: 'Go To Special…', action: c('gotoSpecial') }]; } }
         ] },
         // its own group, a toggle: one click turns filtering on for the data around the selection, the next off
-        { label: 'Filter', items: [
+        // shown when there is room: Sort & Filter has the same items
+        { label: 'Filter', optional: true, items: [
           { big: true, icon: 'filter', label: 'Filter', cmd: 'filter', title: 'Filter (' + (OX.isMac ? '⇧⌘F' : 'Ctrl+Shift+L') + '): turn filter buttons on or off',
             active: function () { return !!app.sheet.autoFilter; } },
           { stack: [{ label: 'Clear', cmd: 'clearFilter', enabled: hasFilter }, { label: 'Reapply', cmd: 'reapplyFilter', enabled: hasFilter }] }
@@ -489,11 +497,12 @@
         { label: 'Show', items: [
           { check: 'Gridlines', get: function () { return app.sheet.showGrid !== false; }, cmd: 'gridlines' },
           { check: 'Formula Bar', get: function () { return !document.body.classList.contains('no-formula-bar'); }, cmd: 'formulaBar' },
-          { check: 'Headings', get: function () { return app.grid.showHeaders; }, cmd: 'headings' }
+          { check: 'Headings', get: function () { return app.grid.showHeaders; }, cmd: 'headings' },
+          { check: 'Page Breaks', get: function () { return !!OX.Settings.get('showPageBreaks'); }, cmd: 'view.showPageBreaks' }
         ] },
         { label: 'Zoom', items: [
-          { big: true, icon: 'zoom', label: 'Zoom In', cmd: 'zoomIn' }, { big: true, icon: 'zoom', label: 'Zoom Out', cmd: 'zoomOut' },
-          { big: true, icon: 'zoom', label: '100%', cmd: 'zoom100' }, { big: true, icon: 'zoom', label: 'Zoom to Selection', cmd: 'zoomSelection' }
+          { big: true, icon: 'zoom', label: 'Zoom In', cmd: 'zoomIn' }, { big: true, icon: 'zoomOut', label: 'Zoom Out', cmd: 'zoomOut' },
+          { big: true, icon: 'zoom100', label: '100%', cmd: 'zoom100' }, { big: true, icon: 'zoomSel', label: 'Zoom to Selection', cmd: 'zoomSelection' }
         ] },
         { label: 'Window', items: [
           { big: true, icon: 'freeze', label: 'Freeze Panes', menu: function () { return [
@@ -501,11 +510,11 @@
             { label: 'Freeze Top Row', action: c('freezeTopRow') }, { label: 'Freeze First Column', action: c('freezeFirstCol') }]; } }
         ] },
         { label: 'Appearance', items: [
-          { big: true, icon: 'fill', label: 'Accent Color', menu: function () { return [
+          { big: true, icon: 'palette', label: 'Accent Color', menu: function () { return [
             ['#217346', 'Green (default)'], ['#2B579A', 'Blue'], ['#7719AA', 'Purple'], ['#C43E1C', 'Orange'], ['#B7472A', 'Red'], ['#038387', 'Teal'], ['#5C5C5C', 'Graphite'], ['#E3008C', 'Pink']
           ].map(function (c?: Any) { return { label: c[1], color: c[0], checked: (OX.Settings.get('accent') || '#217346') === c[0], action: function () { app.cmd('accent', c[0]); } }; })
             .concat(<Any[]>[{ sep: true }, { label: 'Custom…', action: function () { const i = document.createElement('input'); i.type = 'color'; i.value = OX.Settings.get('accent') || '#217346'; i.addEventListener('change', function () { app.cmd('accent', i.value); }); i.click(); } }]); } },
-          { big: true, icon: 'grid', label: 'Theme', menu: function () { return [
+          { big: true, icon: 'theme', label: 'Theme', menu: function () { return [
             { label: 'Use System Setting', action: function () { app.cmd('theme', 'auto'); } }, { label: 'Light', action: function () { app.cmd('theme', 'light'); } }, { label: 'Dark', action: function () { app.cmd('theme', 'dark'); } }]; } }
         ] }
       ] },
@@ -675,7 +684,8 @@
 
     group: function (app?: Any, g?: Any) {
       const el = document.createElement('div');
-      el.className = 'rgroup';
+      // optional: shown only when there is room (what it offers is elsewhere too), never folded
+      el.className = 'rgroup' + (g.optional ? ' optional' : '');
       const items = document.createElement('div');
       items.className = 'rgroup-items';
       g.items.forEach(function (it?: Any) { items.appendChild(Ribbon.item(app, it)); });
@@ -690,7 +700,7 @@
       fold.className = 'rbtn rgroup-fold';   // not 'big': group layouts test :has(.big)
       fold.title = g.label;
       const ico = items.querySelector('.ricon');
-      fold.innerHTML = '<span class="ricon">' + (ico ? ico.innerHTML : '') + '</span><span class="rlabel">' + g.label + '</span><span class="rcaret">▾</span>';
+      fold.innerHTML = '<span class="ricon">' + (ico ? ico.innerHTML : '') + '</span><span class="rlabel">' + g.label + '</span><span class="rcaret">' + CHEV + '</span>';
       fold.addEventListener('mousedown', function (e?: Any) { e.preventDefault(); });
       fold.addEventListener('click', function () { Ribbon.openFolded(el, fold); });
       el.appendChild(fold);
@@ -765,15 +775,36 @@
       if (!panel) return;
       if (Ribbon.closeFolded) Ribbon.closeFolded();
       const groups = Array.from(panel.children).filter(function (g?: Any) { return g.classList.contains('rgroup'); });
-      groups.forEach(function (g?: Any) { g.classList.remove('collapsed'); });
+      groups.forEach(function (g?: Any) { g.classList.remove('collapsed', 'compact', 'iconic', 'dropped'); });
       const avail = body.clientWidth;
-      // from the right, the first group too when space is that short (Excel folds every group before scrolling)
-      for (let i = groups.length - 1; i >= 0 && panel.scrollWidth > avail; i--) groups[i].classList.add('collapsed');
+      const over = function () { return panel.scrollWidth > avail; };
+      // as Excel does, in steps: a group whose items are elsewhere too goes; big buttons become small ones (from
+      // the right); buttons whose icon says it all show only the icon (from the left: Clipboard and Alignment
+      // first, the name stays in the tooltip); then, still too wide, groups fold into one button each from the
+      // right, the first group too when space is that short (Excel folds every group before scrolling). Steps
+      // that turn out not to be needed are undone, last first, so as much as fits shows in full.
+      const done: Any[] = [];
+      const step = function (g?: Any, cls?: string) { g.classList.add(cls); done.push([g, cls]); };
+      for (let i = groups.length - 1; i >= 0 && over(); i--) if (groups[i].classList.contains('optional')) step(groups[i], 'dropped');
+      for (let i = groups.length - 1; i >= 0 && over(); i--) step(groups[i], 'compact');
+      for (let i = 0; i < groups.length && over(); i++) step(groups[i], 'iconic');
+      if (!over()) {
+        for (let k = done.length - 1; k >= 0; k--) { const g = done[k][0], cls = done[k][1]; g.classList.remove(cls); if (over()) g.classList.add(cls); }
+        return;
+      }
+      for (let i = groups.length - 1; i >= 0 && over(); i--) if (!groups[i].classList.contains('dropped')) { groups[i].classList.remove('compact', 'iconic'); groups[i].classList.add('collapsed'); }
     },
 
     item: function (app?: Any, it?: Any) {
       if (it.row) { const r = document.createElement('div'); r.className = 'rrow'; it.row.forEach(function (x?: Any) { r.appendChild(Ribbon.item(app, x)); }); return r; }
-      if (it.stack) { const s = document.createElement('div'); s.className = 'rstack'; it.stack.forEach(function (x?: Any) { s.appendChild(Ribbon.item(app, Object.assign({ small: true }, x))); }); return s; }
+      if (it.stack) {
+        const s = document.createElement('div'); s.className = 'rstack';
+        it.stack.forEach(function (x?: Any) { s.appendChild(Ribbon.item(app, Object.assign({ small: true }, x))); });
+        // every button has an icon: in a narrow window the stack can show icons alone
+        const bs = Array.from(s.querySelectorAll('.rbtn'));
+        if (bs.length && bs.every(function (b?: Any) { return !!b.querySelector('.ricon'); })) s.classList.add('icons');
+        return s;
+      }
       if (it.select) return Ribbon.select(app, it);
       if (it.check) {
         const lab = document.createElement('label'); lab.className = 'rcheck';
@@ -821,14 +852,14 @@
         // split button: main action + dropdown arrow
         b.addEventListener('click', function () { if (it.split) it.split(); else app.cmd(it.cmd, it.arg); });
         const dd = document.createElement('button');
-        dd.type = 'button'; dd.className = 'rdrop'; dd.innerHTML = '▾'; dd.title = (it.title || it.label || '') + ' options';
+        dd.type = 'button'; dd.className = 'rdrop'; dd.innerHTML = CHEV; dd.title = (it.title || it.label || '') + ' options';
         dd.addEventListener('mousedown', function (e?: Any) { e.preventDefault(); });
         dd.addEventListener('click', openMenu);
         owner = dd;
         wrap.appendChild(b); wrap.appendChild(dd);
       } else if (it.menu || it.palette) {
         b.classList.add('has-menu');
-        b.innerHTML += '<span class="rcaret">▾</span>';
+        b.innerHTML += '<span class="rcaret">' + CHEV + '</span>';
         b.addEventListener('click', openMenu);
         wrap.appendChild(b);
       } else {

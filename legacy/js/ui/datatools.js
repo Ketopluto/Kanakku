@@ -9,6 +9,8 @@
   const ICONS = OX.ICONS || (OX.ICONS = {});
   ICONS.flashFill = P('<rect x="1.5" y="2.5" width="5" height="11" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M1.5 6h5M1.5 9.5h5" stroke="currentColor" stroke-width=".8"/><path d="M11.5 1.5L8.5 8h2.5l-1.5 6.5 4.5-8h-2.7l1.7-5z" fill="currentColor"/>');
   ICONS.advFilter = P('<path d="M1.5 2.5h10l-4 4.6v4.4l-2 1.5V7.1z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M11 10h4M11 12.5h4M13 8v6.5" stroke="currentColor" stroke-width="1.1"/>');
+  // an eraser: Clean takes out characters that don't print
+  ICONS.cleanText = P('<path d="M9.5 2.5 L13.5 6.5 L7 13 H3.8 L2.5 11.7 Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M6 6 L10 10" stroke="currentColor" stroke-width="1.2"/><path d="M8 13.5 H14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>');
   ICONS.trim = P('<path d="M2 8h12M5 5L2 8l3 3M11 5l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.3"/>');
   ICONS.changeCase = P('<text x="0.5" y="12" font-size="9" font-family="sans-serif" font-weight="700" fill="currentColor">Aa</text>');
   ICONS.toNumber = P('<text x="0.5" y="11" font-size="7" font-family="sans-serif" fill="currentColor">"1"</text><path d="M9 8h5M12 6l2 2-2 2" fill="none" stroke="currentColor" stroke-width="1.1"/>');
@@ -179,7 +181,7 @@
         if (!data.groups.some(function (g) { return g.label === 'Data Cleanup'; })) {
           const idx = data.groups.indexOf(tools);
           data.groups.splice(idx >= 0 ? idx + 1 : data.groups.length, 0, { label: 'Data Cleanup', items: [
-            { stack: [{ icon: 'trim', label: 'Trim Spaces', cmd: 'data.trim' }, { label: 'Clean', cmd: 'data.clean' }, { icon: 'toNumber', label: 'Text to Numbers', cmd: 'data.textToNumbers' }] },
+            { stack: [{ icon: 'trim', label: 'Trim Spaces', cmd: 'data.trim' }, { icon: 'cleanText', label: 'Clean', cmd: 'data.clean' }, { icon: 'toNumber', label: 'Text to Numbers', cmd: 'data.textToNumbers' }] },
             { stack: [{ icon: 'changeCase', label: 'Change Case', menu: function () { return [
               { label: 'UPPERCASE', action: function () { a.cmd('data.upper'); } }, { label: 'lowercase', action: function () { a.cmd('data.lower'); } },
               { label: 'Proper Case', action: function () { a.cmd('data.proper'); } }, { label: 'Sentence case', action: function () { a.cmd('data.sentence'); } }]; } },
