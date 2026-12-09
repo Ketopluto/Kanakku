@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: WTFPL
-# Builds the TypeScript UI: legacy/ts -> legacy/js (the scripts the app loads), then docs/shortcuts.md from the
+# Builds the TypeScript UI: legacy/ts -> legacy/js (the scripts the app loads), then target/shortcuts.md from the
 # keymap. The generated files are committed, so the app and the tests never need a build step to run.
 #   legacy/tools/build_ui.sh           build
 #   legacy/tools/build_ui.sh --check   exit 1 if any generated file is stale (compiled output, shortcut docs,

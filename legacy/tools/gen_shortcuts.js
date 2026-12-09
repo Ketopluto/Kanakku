@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: WTFPL
-/* Writes docs/shortcuts.md from the keymap (js/ui/keymap.js, built from ts/ui/keymap.ts) and checks the table:
- * no key runs two commands in the same place, every key parses. `--check` fails when docs/shortcuts.md is stale.
+/* Writes target/shortcuts.md from the keymap (js/ui/keymap.js, built from ts/ui/keymap.ts) and checks the table:
+ * no key runs two commands in the same place, every key parses. `--check` fails when target/shortcuts.md is stale.
  * Usage: node tools/gen_shortcuts.js [--check] */
 'use strict';
 const fs = require('fs');
@@ -9,7 +9,7 @@ const path = require('path');
 const vm = require('vm');
 
 const root = path.join(__dirname, '..');
-const out = path.join(root, '..', 'docs', 'shortcuts.md');
+const out = path.join(root, '..', 'target', 'shortcuts.md');
 
 function load(isMac) {
   const ctx = { OX: { isMac: isMac }, console: console };
@@ -46,9 +46,9 @@ if (errors.length) { console.error(errors.join('\n')); process.exit(1); }
 const md = load(false).markdown();
 if (process.argv.includes('--check')) {
   const cur = fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : '';
-  if (cur !== md) { console.error('docs/shortcuts.md is out of date: run node legacy/tools/gen_shortcuts.js'); process.exit(1); }
-  console.log('docs/shortcuts.md is up to date');
+  if (cur !== md) { console.error('target/shortcuts.md is out of date: run node legacy/tools/gen_shortcuts.js'); process.exit(1); }
+  console.log('target/shortcuts.md is up to date');
 } else {
-  fs.writeFileSync(out, md);
+  fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, md);
   console.log('wrote ' + path.relative(process.cwd(), out));
 }
