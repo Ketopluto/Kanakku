@@ -87,6 +87,8 @@ declare namespace OX {
     emit(name: string, data?: unknown): void;
   };
   function fontCss(st: Style | null, zoom: number): string;
+  let autoHeightBusy: () => boolean;
+  let rowFit: (app: App, sh: Sheet, r: number) => number | null;
 
   interface Grid {
     sel: Selection;
@@ -100,6 +102,9 @@ declare namespace OX {
     displayFor(r: number, c: number, v: Value, st: Style | null): { text: string };
     /** A text broken into the lines a wrapped cell `maxW` pixels wide shows. */
     wrapLines(text: string, font: string, maxW: number): string[];
+    measure(font: string, text: string): number;
+    firstVisibleRow(): number;
+    scrollY: number;
     /** Forces the row and column geometry to be worked out again. */
     axisKey: string | null;
     updateSpacer(): void;

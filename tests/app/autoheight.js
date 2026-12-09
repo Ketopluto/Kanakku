@@ -96,4 +96,17 @@ app.editor.start('=SU', 'edit'); app.editor.autosize();
 const eh = app.editor.ta.offsetHeight;
 app.editor.cancel ? app.editor.cancel() : document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 expect('the cell editor covers one row (' + eh + ' px for a ' + h(21) + ' px row)', eh <= h(21) + 2);
+
+// Wrap Text over a big sheet fits every row, not only the first few thousand (it gave up past 5000 rows, so a
+// 35,000-row sheet showed only the last line of each cell); rows past the screen fit in the background
+app.setWorkbook(OX.Workbook.create(1));
+const wb3 = app.wb, sh3 = app.sheet, N = 12000;
+wb3.tx('Paste', () => { for (let r = 0; r < N; r++) { wb3.setInput(sh3, r, 0, 'ID-' + r + '-' + 'X'.repeat(40)); wb3.setInput(sh3, r, 1, para); } });
+app.grid.selectRect({ r1: 0, c1: 0, r2: OX.ROWS() - 1, c2: OX.MAX_COLS - 1 }, { r: 0, c: 0 }); app.onSelectionChange();
+app.cmd('wrap');
+expect('the rows on screen fit at once (' + sh3.rowHeight(0) + ' px)', sh3.rowHeight(0) > 60);
+for (let i = 0; i < 400 && OX.autoHeightBusy(); i++) await sleep(25);
+expect('every row fits, down to row ' + N + ' (' + sh3.rowHeight(N - 1) + ' px)', !OX.autoHeightBusy() && sh3.rowHeight(N - 1) === sh3.rowHeight(0) && sh3.rowHeight(7000) === sh3.rowHeight(0));
+app.cmd('undo');
+expect('undo takes every height back', sh3.rowHeight(0) === 20 && sh3.rowHeight(N - 1) === 20);
 log('DONE');

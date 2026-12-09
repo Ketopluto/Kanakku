@@ -20,10 +20,16 @@
   /** Excel's tallest row: 409 points. */
   const MAX_PX = Math.floor(409 * 4 / 3);
   /** A change touching more rows than this leaves heights as they are (a huge paste stays fast). */
-  const MAX_ROWS = 5000;
 
   /** Inside a fit: its own height writes aren't "set by hand". */
   let fitting = false;
+  /** Lines a text takes in a font and width, remembered while rows are fitted (a column repeats its values). */
+  const lineMemo = new Map<string, number>();
+  /** The fit running in the background over many rows, if any: a new change stops it. */
+  let job: { stop: boolean } | null = null;
+  /** Rows fitted at once: the rest go on in slices of about this many milliseconds between frames. */
+  const SLICE_MS = 12;
+
   /** Column widths as last seen, per sheet: a change of width refits the wrapped cells in that column. */
   const seenWidths = new WeakMap<OX.Sheet, Map<number, number>>();
 
@@ -40,7 +46,16 @@
     let lines = 1;
     if (st && st.wrap) {
       const text = String(app.grid.displayFor(r, c, v, st).text);
-      lines = Math.max(1, app.grid.wrapLines(text, OX.fontCss(st, 1), sh.colWidth(c) - 6).length);
+      const font = OX.fontCss(st, 1), maxW = sh.colWidth(c) - 6;
+      const key = font + '\u0000' + maxW + '\u0000' + text;
+      const known = lineMemo.get(key);
+      if (known !== undefined) lines = known;
+      else {
+        // one line when it fits whole (one measurement); otherwise break it as the grid draws it
+        lines = text.indexOf('\n') < 0 && app.grid.measure(font, text) <= maxW ? 1 : Math.max(1, app.grid.wrapLines(text, font, maxW).length);
+        if (lineMemo.size > 50000) lineMemo.clear();
+        lineMemo.set(key, lines);
+      }
     }
     // one line of 11-point text fills the default 20-pixel row; more lines, or bigger text, need more
     return Math.ceil(lines <= 1 ? lh + 2.4 : lines * lh + 6);
@@ -113,7 +128,10 @@
 
   function onChange(app: OX.App, evt: OX.ChangeEvent): void {
     const wb = app.wb, sh = app.sheet;
-    if (fitting || !sh || sh.kind === 'table' || (OX.BigUI && OX.BigUI.isBig(sh))) return;
+    if (fitting) return;
+    // a later change (or its undo) stops a fit still running: the undo step holds the rows fitted so far
+    if (job && evt && evt.tx) { job.stop = true; job = null; }
+    if (!sh || sh.kind === 'table' || (OX.BigUI && OX.BigUI.isBig(sh))) return;
     const widened = changedColumns(sh);
     if (!evt || !evt.tx || evt.label === 'undo' || evt.label === 'redo') return;
     const tx = evt.tx;
@@ -130,7 +148,6 @@
       }
     }
     const rows = new Set<number>();
-    if (tx.cells.size > MAX_ROWS * 4) return;
     tx.cells.forEach(function (rec) { if (rec.sheet === sh) rows.add(Math.floor(rec.key / 16384)); });
     if (widened.length) {
       const cols = new Set(widened);
@@ -142,33 +159,62 @@
       });
     }
     for (const r of Array.from(rows)) if (!isAuto(sh, r) || sh.isRowHidden(r)) rows.delete(r);
-    if (!rows.size || rows.size > MAX_ROWS) return;
+    if (!rows.size) return;
     const byRow = cellsByRow(sh, rows);
+    // the rows on screen first, then the rest from the top
+    const g = app.grid, top = g.firstVisibleRow(), order = Array.from(byRow.keys()).sort(function (a, b) { return a - b; });
+    const onScreen = order.filter(function (r) { return r >= top && r < top + 120; });
+    const rest = order.filter(function (r) { return r < top || r >= top + 120; });
+    const queue = onScreen.concat(rest);
     const changes: Array<{ r: number; was: number | undefined; wasAuto: boolean; now: number | null }> = [];
-    for (const [r, cols] of byRow) {
-      const now = fitOf(app, sh, r, cols);
-      const was = sh.rowHeights.get(r);
-      if ((now === null && was === undefined) || now === was) continue;
-      changes.push({ r: r, was: was, wasAuto: sh.autoRows.has(r), now: now });
-    }
-    if (!changes.length) return;
-    const apply = function (back: boolean): void {
-      for (const x of changes) {
-        const h = back ? x.was : x.now;
-        if (h === null || h === undefined) sh.rowHeights.delete(x.r); else sh.rowHeights.set(x.r, h);
-        if (back ? x.wasAuto : x.now !== null) sh.autoRows.add(x.r); else sh.autoRows.delete(x.r);
-      }
-      app.grid.axisKey = null;
-      app.grid.updateSpacer();
-      app.grid.requestRender();
+    const set = function (x: { r: number; was: number | undefined; wasAuto: boolean; now: number | null }, back: boolean): void {
+      const h = back ? x.was : x.now;
+      if (h === null || h === undefined) sh.rowHeights.delete(x.r); else sh.rowHeights.set(x.r, h);
+      if (back ? x.wasAuto : x.now !== null) sh.autoRows.add(x.r); else sh.autoRows.delete(x.r);
     };
-    fitting = true;
-    try { apply(false); } finally { fitting = false; }
-    // the new heights join the change's undo step
+    const redraw = function (): void { g.axisKey = null; g.updateSpacer(); g.requestRender(); };
+    const apply = function (back: boolean): void { for (const x of changes) set(x, back); redraw(); };
+    // the new heights join the change's undo step (rows fitted later are added to the same list)
     if (wb.undoStack[wb.undoStack.length - 1] === tx) {
       tx.ops.push({ undo: function () { apply(true); }, redo: function () { apply(false); }, weight: 1, seq: tx.cells.size + tx.ops.length });
     }
+    const me = { stop: false };
+    job = me;
+    let i = 0;
+    const step = function (): void {
+      if (me.stop || app.sheet !== sh) return;
+      const t0 = performance.now();
+      // rows above the first row on screen that change height move the view: keep the same rows in view
+      const first = g.firstVisibleRow();
+      let above = 0;
+      fitting = true;
+      try {
+        while (i < queue.length && (i < onScreen.length || performance.now() - t0 < SLICE_MS)) {
+          const r = queue[i++]!;
+          const now = fitOf(app, sh, r, byRow.get(r)!);
+          const was = sh.rowHeights.get(r);
+          if ((now === null && was === undefined) || now === was) continue;
+          const x = { r: r, was: was, wasAuto: sh.autoRows.has(r), now: now };
+          if (r < first && !sh.isRowHidden(r)) above += (now === null ? sh.defaultRowHeight : now) - (was === undefined ? sh.defaultRowHeight : was);
+          changes.push(x);
+          set(x, false);
+        }
+      } finally { fitting = false; }
+      redraw();
+      if (above && first > (sh.freezeRows || 0)) g.scrollY = Math.max(0, g.scrollY + above);
+      if (i < queue.length) setTimeout(step, 0);
+      else if (job === me) job = null;
+    };
+    step();
   }
+  /** The height row r's content needs (null: the default), for AutoFit Row Height: reads only that row's cells. */
+  OX.rowFit = function (app: OX.App, sh: OX.Sheet, r: number): number | null {
+    const ext = sh.usedExtent(), cols: number[] = [];
+    for (let c = 0; c <= ext.c2; c++) if (sh.getCell(r, c)) cols.push(c);
+    return fitOf(app, sh, r, cols);
+  };
+  /** Whether rows are still being fitted in the background (tests wait for it). */
+  OX.autoHeightBusy = function (): boolean { return job !== null; };
 
   // A height written outside a fit was set by hand (the row then keeps it), except by AutoFit Row Height, which
   // hands the row back to its content. Sort carries heights along with their rows.

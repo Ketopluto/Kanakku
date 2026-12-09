@@ -1052,10 +1052,17 @@
           const test = line + w;
           if (this.measure(font, test) <= maxW || line === '') {
             if (line === '' && this.measure(font, w) > maxW && w.trim()) {
-              // break long word
-              let chunk = '';
-              for (const ch of w) { if (this.measure(font, chunk + ch) > maxW && chunk) { out.push(chunk); chunk = ''; } chunk += ch; }
-              line = chunk;
+              // break a long word: each line takes the longest run of characters that fits (at least one); the
+              // width of a run only grows with its length, so a binary search finds it in a few measurements
+              const chars = Array.from(w);
+              let at = 0;
+              for (;;) {
+                let lo = at + 1, hi = chars.length;
+                while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (this.measure(font, chars.slice(at, mid).join('')) <= maxW) lo = mid; else hi = mid - 1; }
+                if (lo >= chars.length) { line = chars.slice(at).join(''); break; }
+                out.push(chars.slice(at, lo).join(''));
+                at = lo;
+              }
             } else line = test;
           } else { out.push(line.replace(/\s+$/, '')); line = w.trim() ? w : ''; }
         }
@@ -1601,6 +1608,8 @@
     }
     measureRow(r: number): number {
       const sh = this.sheet;
+      // the same fit rows get as their content changes (autoheight.ts), reading only this row's cells
+      if (X.rowFit) { const h = X.rowFit(this.app, sh, r); return h === null ? sh.defaultRowHeight : h; }
       let max = sh.defaultRowHeight;
       const self = this;
       sh.cells.forEach(function (_cell: Any, k: number) {
