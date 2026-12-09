@@ -72,4 +72,21 @@ if (back && typeof back.then === 'function') back = await back;
 const s2 = back.sheets[0];
 expect('after saving, row 5 still follows its content', s2.autoRows.has(4) && s2.rowHeights.get(4) === h(5));
 expect('and row 7 keeps the height set by hand', s2.rowHeights.get(6) === 33 && !s2.autoRows.has(6));
+
+// Columns widen for a typed date or formatted number that would show as ####, as in Excel; text and General
+// numbers don't widen, a width set by hand stays, undo takes the width back with the entry
+const w = (col) => sh.colWidth(OX.parseAddr(col + '1').c);
+const std = w('M');
+put('L1', '2026-01-03');
+expect('a date that fits leaves its column as it is (' + JSON.stringify(sh.getValue(0, 11)) + ')', w('L') === std);
+put('M1', '2026-09-30 13:45');
+expect('a typed date that would show #### widens its column (' + std + ' -> ' + w('M') + ' px)', w('M') > std);
+app.cmd('undo');
+expect('undo takes the width back', w('M') === std);
+put('N1', 'a long text that runs over into the next cells');
+put('N2', '1234567.891234');
+expect('text and General numbers leave the column as it is', w('N') === std);
+Ops.setColWidth ? Ops.setColWidth(wb, sh, [OX.parseAddr('O1').c], 30) : wb.tx('Width', () => wb.setMapValue(sh.colWidths, OX.parseAddr('O1').c, 30));
+put('O1', '2026-09-30 13:45');
+expect('a width set by hand stays', w('O') === 30);
 log('DONE');

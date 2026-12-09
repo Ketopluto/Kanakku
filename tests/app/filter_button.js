@@ -1,5 +1,6 @@
-// The Home tab's Filter button: its own group (not inside Editing), a toggle that turns filtering on for the
-// data around the active cell and off again, shown pressed while on. Works on a fresh workbook.
+// The Home tab's Filter: in Editing's Sort & Filter menu, as in Excel, and as a big toggle button of its own in
+// a Filter group shown when the window has room. The toggle turns filtering on for the data around the active
+// cell and off again, shown pressed while on. Works on a fresh workbook.
 await table();
 const app = OX.app;
 app.setWorkbook(OX.Workbook.create(1));
@@ -11,7 +12,16 @@ const home = Array.from(document.querySelectorAll('.rgroup')).filter(g => g.clos
 const group = name => home.find(g => g.querySelector('.rgroup-label').textContent === name);
 const editing = group('Editing'), filter = group('Filter');
 expect('the Home tab has a Filter group', !!filter);
-expect('Editing no longer holds Filter', !!editing && !/Filter/.test(editing.querySelector('.rgroup-items').textContent));
+expect('Editing has Sort & Filter', !!editing && /Sort & Filter/.test(editing.querySelector('.rgroup-items').textContent));
+expect('the Filter group shows only when there is room', filter.classList.contains('optional'));
+{
+  const sf = Array.from(editing.querySelectorAll('button.rbtn')).find(b => /Sort & Filter/.test(b.textContent));
+  sf.click(); await sleep(50);
+  const items = Array.from(document.querySelectorAll('.menu-item')).map(x => x.textContent);
+  expect('Sort & Filter has Filter, Clear and Reapply (' + items.join(', ') + ')', ['Filter', 'Clear', 'Reapply'].every(w => items.some(t => t.indexOf(w) >= 0)));
+  OX.Menu.closeFrom ? OX.Menu.closeFrom(0) : document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await sleep(30);
+}
 const btn = Array.from(filter.querySelectorAll('button.rbtn')).find(b => /^\s*Filter\s*$/.test(b.textContent));
 expect('it has a Filter button', !!btn);
 btn.click();

@@ -1,3 +1,9 @@
+/* Carlito (SIL OFL, fonts/OFL.txt): Calibri's widths, so cells take the room they take in Excel on a Mac without
+   Office. Bundled with the app, never fetched. */
+@font-face { font-family: Carlito; src: url("../fonts/Carlito-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: Carlito; src: url("../fonts/Carlito-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: Carlito; src: url("../fonts/Carlito-Italic.ttf") format("truetype"); font-weight: 400; font-style: italic; font-display: block; }
+@font-face { font-family: Carlito; src: url("../fonts/Carlito-BoldItalic.ttf") format("truetype"); font-weight: 700; font-style: italic; font-display: block; }
 /* Kanakku styles */
 :root {
   /* ---- Design tokens: every component consumes these ---- */
@@ -288,6 +294,12 @@ body.drag-file #grid-host::after { content: "Drop a .xlsx, .csv or .osheet file 
 .mono { font-family: Consolas, "SF Mono", Menlo, monospace; font-size: 12px; }
 .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .listbox { width: 100%; }
+/* list boxes (Format Cells' categories, the dialogs' lists): the chosen row in the app's accent colour, in light
+   and dark, not the platform's light blue */
+select.listbox { background: var(--input-bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 2px; }
+select.listbox option { padding: 2px 6px; border-radius: 3px; }
+select.listbox option:checked { background: var(--brand) linear-gradient(0deg, var(--brand) 0%, var(--brand) 100%); color: #fff; -webkit-text-fill-color: #fff; }
+select.listbox:not(:focus) option:checked { background: var(--active) linear-gradient(0deg, var(--active) 0%, var(--active) 100%); color: var(--text); -webkit-text-fill-color: var(--text); }
 fieldset { border: 1px solid var(--border); border-radius: 4px; padding: 6px 10px 10px; margin: 0; display: flex; flex-direction: column; gap: 6px; }
 legend { font-size: 12px; color: var(--text-dim); padding: 0 4px; }
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); }

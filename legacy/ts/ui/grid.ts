@@ -382,6 +382,9 @@
       // a font arriving late would leave runs measured and drawn with the fallback font
       const fonts = (document as Any).fonts;
       if (fonts && fonts.addEventListener) fonts.addEventListener('loadingdone', function () { if (self.atlas) self.atlas.dispose(); self.atlas = null; self.texts.clear(); self.textCache.clear(); self.requestRender(); });
+      // a canvas doesn't load fonts by itself: the bundled Carlito (Calibri's widths, css/app.css) is asked for,
+      // in its four faces, and the grid repaints when they arrive
+      if (fonts && fonts.load) ['15px Carlito', 'bold 15px Carlito', 'italic 15px Carlito', 'italic bold 15px Carlito'].forEach(function (f) { fonts.load(f).catch(function () { /* the fallback font stays */ }); });
     }
 
     /** The text atlas for the current device pixel ratio. */

@@ -93,6 +93,35 @@
         }
         return out;
     }
+    /** Excel widens a column of standard width when a date, time or formatted number typed into it doesn't fit
+     *  (it would show as ####): the column becomes as wide as that entry. A width set by hand stays as set; text
+     *  and General numbers never widen (text runs over, a General number shows fewer decimals). */
+    function widenColumns(app, sh, tx) {
+        const grid = app.grid, want = new Map();
+        tx.cells.forEach(function (rec) {
+            if (rec.sheet !== sh)
+                return;
+            const r = Math.floor(rec.key / 16384), c = rec.key % 16384;
+            if (sh.colWidths.has(c) || sh.hiddenCols.has(c) || sh.mergeAt(r, c))
+                return;
+            const v = sh.getValue(r, c);
+            if (typeof v !== 'number')
+                return;
+            const st = sh.displayStyle(r, c);
+            const fmt = st && st.nf;
+            if (!fmt || fmt === 'General')
+                return;
+            // the grid shows #### when the text is wider than the column less 6 px (Grid.displayFor); the column
+            // widens to that, plus a little room as AutoFit leaves
+            const tw = grid.measure(OX.fontCss(st, 1), String(grid.displayFor(r, c, v, st).text));
+            if (tw <= sh.colWidth(c) - 6)
+                return;
+            const w = Math.ceil(tw + 10);
+            if (w > (want.get(c) || 0))
+                want.set(c, Math.min(w, 1500));
+        });
+        return Array.from(want, function (x) { return { c: x[0], now: x[1] }; });
+    }
     function onChange(app, evt) {
         const wb = app.wb, sh = app.sheet;
         if (fitting || !sh || sh.kind === 'table' || (OX.BigUI && OX.BigUI.isBig(sh)))
@@ -101,6 +130,26 @@
         if (!evt || !evt.tx || evt.label === 'undo' || evt.label === 'redo')
             return;
         const tx = evt.tx;
+        if (evt.label === 'Typing') {
+            const wide = widenColumns(app, sh, tx);
+            if (wide.length) {
+                const put = function (back) {
+                    for (const x of wide) {
+                        if (back)
+                            sh.colWidths.delete(x.c);
+                        else
+                            sh.colWidths.set(x.c, x.now);
+                    }
+                    changedColumns(sh);
+                    app.grid.axisKey = null;
+                    app.grid.updateSpacer();
+                    app.grid.requestRender();
+                };
+                put(false);
+                if (wb.undoStack[wb.undoStack.length - 1] === tx)
+                    tx.ops.push({ undo: function () { put(true); }, redo: function () { put(false); }, weight: 1, seq: tx.cells.size + tx.ops.length });
+            }
+        }
         const rows = new Set();
         if (tx.cells.size > MAX_ROWS * 4)
             return;
