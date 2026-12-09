@@ -10,6 +10,8 @@ const app = OX.app;
 const T = window.__TAURI_INTERNALS__;
 const invoke = (cmd, args) => T.invoke(cmd, args || {});
 const expect = (what, ok) => { log((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) throw new Error(what); };
+// every Rust path on, to compare each with JavaScript (the app turns on only those faster today)
+if (OX.RustIO) { OX.RustIO.open = OX.RustIO.all.open; OX.RustIO.save = OX.RustIO.all.save; }
 const S = OX.RustIO && OX.RustIO.stats;
 expect('Rust file I/O is installed', !!S);
 const alerts = [];
