@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# a newer push to the same branch cancels the older run (tags always run to the end)
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   package:
     strategy:
@@ -20,7 +25,7 @@ jobs:
       matrix:
         include:
           - { os: macos-latest, name: macos-arm64, bundles: 'app,dmg' }
-          - { os: macos-13, name: macos-x64, bundles: 'app,dmg' }
+          - { os: macos-15-intel, name: macos-x64, bundles: 'app,dmg' }
           - { os: windows-latest, name: windows-x64, bundles: 'nsis,msi' }
           - { os: ubuntu-22.04, name: linux-x64, bundles: 'appimage,deb' }
     runs-on: ${{ matrix.os }}
