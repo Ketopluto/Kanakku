@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! The data tools engines for the page (crates/datatools): PivotTables, Flash Fill, Advanced Filter
 //! matching, cleanup and split parsing. The page reads the sheet, sends what it read, and writes the answer
 //! (legacy/ts/ui/rustdata.ts); it calls these synchronously, with a blocking request on the app's own IPC

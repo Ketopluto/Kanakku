@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 """Random formulas and sheet changes for run_adjust.sh: references of every kind (cells, ranges, whole rows
 and columns, absolute parts, other sheets in any case, the sheet's last rows and columns, #REF!, qualified
 names) and changes (rows or columns inserted or deleted, blocks moved, sheets renamed or deleted).

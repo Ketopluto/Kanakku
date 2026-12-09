@@ -1,5 +1,5 @@
 "use strict";
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Cycling through the floating objects on a sheet, as in Excel: Ctrl+Alt+5 selects the first one, then Tab and
  * Shift+Tab go through all of them (pictures, shapes, text boxes and charts, in that order), Esc goes back to the
  * cells. Pictures and shapes are js/ui/objects.js, charts js/ui/charts.js; each used to cycle only its own kind.

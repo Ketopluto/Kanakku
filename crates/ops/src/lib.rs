@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Serializable operations with inverses: undo/redo, history, recording, collaboration (M2–M3).
 //!
 //! Milestone 1 skeleton: this crate only identifies itself. Its behaviour arrives in the milestone listed in

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Shadow mode (ADR-0011 step 4): the Rust workbook follows the edits made in the app's v0 workbook and the
 //! page compares their values after each (`legacy/ts/ui/shadow.ts`). Test profile only, and only when
 //! `KANAKKU_SHADOW=1`: on the user's own profile every command here refuses, and nothing is kept on disk.

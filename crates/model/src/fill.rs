@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Fill series (the fill handle, Ctrl+D, Ctrl+R): what a run of source cells continues into (v0
 //! `seriesGenerator`). Numbers continue their least-squares trend, a single date counts days, dates a whole
 //! number of months apart count months, month and day names and quarters continue their list, and text

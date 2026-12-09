@@ -1,5 +1,5 @@
 "use strict";
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Status bar statistics, as Excel's: Average, Count and Sum of the selection by default; right-click the status
  * bar to pick which of Average, Count, Numerical Count, Minimum, Maximum and Sum are shown. The menu shows each
  * one's current value, and the choice is kept in the settings.

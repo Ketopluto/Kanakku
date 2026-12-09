@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Recent files: the workbooks the user opened or saved, newest first, for File › Recent.
 //!
 //! The list is kept on this computer only, in the app's data folder (`recent.json`; the test profile's folder

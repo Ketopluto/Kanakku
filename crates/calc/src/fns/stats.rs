@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Statistical functions (v0 `functions/stats.js`, function by function), plus SUBTOTAL and AGGREGATE (from
 //! v0 `functions/math.js`), which use the same kernels.
 

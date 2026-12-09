@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Times General display of typical values (integers, prices) — the hot path of find and export.
 #![allow(clippy::cast_precision_loss)]
 use std::time::Instant;

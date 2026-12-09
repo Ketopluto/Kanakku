@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! The app's own workbook document, `.osheet` (ADR-0004): the lossless interchange between the page's
 //! workbook and the Rust file readers and writers.
 //!

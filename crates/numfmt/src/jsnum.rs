@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Number-to-text conversions with ECMAScript semantics (`toFixed`, `toPrecision`, `toExponential`,
 //! `String(number)`), and the v0 General display built on them (legacy/js/core/numfmt.js `formatGeneral`,
 //! legacy/js/big/worker.js `dispNumFn`). The native data-table engine filters and searches by displayed text,

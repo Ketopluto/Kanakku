@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 # Performance gate (ADR-0011): a 10,000-formula chain and a million mixed formulas must recalculate at least
 # as fast in the Rust workbook as in v0 (JavaScriptCore, the engine of the desktop app's web view).
 # Usage: tests/perf/gate.sh

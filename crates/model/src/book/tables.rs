@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Excel tables (ListObjects) on normal sheets (v0 `js/core/tables.js`): the model, structured-reference
 //! resolution, creating, resizing and converting tables, header and total rows, calculated columns,
 //! auto-expansion, table rows and columns inserted and deleted, and how tables follow rows, columns and

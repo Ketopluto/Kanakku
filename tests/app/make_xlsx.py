@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 """Writes a minimal .xlsx with 42 in A1 (for tests/app/autosave.js). Usage: make_xlsx.py <out.xlsx>"""
 import sys, zipfile
 FILES = {

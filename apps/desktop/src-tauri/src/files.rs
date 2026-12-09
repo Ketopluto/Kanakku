@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! File access for the UI: open and save dialogs, reading chosen files and writing saved ones.
 //!
 //! The UI may only read or write paths the user chose: in an open or save dialog, by dropping a file on the

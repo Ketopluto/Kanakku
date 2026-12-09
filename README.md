@@ -17,5 +17,5 @@ http://localhost:8000.
 
 ## Licence
 
-Dual-licensed under MIT or Apache-2.0, at your option. Bundled third-party files are listed in
+WTFPL (see `LICENSE`). Bundled third-party files keep their own licences, listed in
 `THIRD_PARTY.md`.

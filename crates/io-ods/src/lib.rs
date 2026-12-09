@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! OpenDocument spreadsheet (.ods) reader and writer: the v0 page's `OX.ODS` (legacy/js/io/ods.js) in Rust,
 //! with the same results. The reader gives the workbook as the `.osheet` document the page opens
 //! (`OX.Native.serialize(OX.ODS.read(bytes))`) and the import notes.

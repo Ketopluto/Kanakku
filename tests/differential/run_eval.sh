@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 # Evaluator differential test: v0 engine (JavaScriptCore) vs the Rust calc crate on generated formulas over a
 # fixed grid. Usage: tests/differential/run_eval.sh <functions-file> <count> <seed>...
 set -e

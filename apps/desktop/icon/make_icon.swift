@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 // Renders the app icon (1024x1024 PNG): the Tamil letter க (ka, as in கணக்கு "Kanakku") inside a selected
 // spreadsheet cell on a midnight squircle with faint grid lines. Usage: swift make_icon.swift <out.png>
 import AppKit

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Data tools (v0 `OX.DataTools` in `js/core/flashfill.js`, ported exactly): Advanced Filter criteria and
 //! matching, the cleanup transforms (trim, clean, change case), numbers stored as text, and split-column
 //! parsing (delimited and fixed width).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! v0 CSV/TSV export (`OX.CSV.sheetToRows` + `OX.CSV.toBytes`, legacy/js/io/csv.js): a sheet as the text it
 //! shows (numbers in their number formats), quoted as RFC 4180 asks, CRLF line ends, UTF-8 with a BOM.
 

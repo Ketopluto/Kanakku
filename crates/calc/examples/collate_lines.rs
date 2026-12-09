@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Differential-testing helper: for each line "hexA hexB" (UTF-8 hex), prints -1/0/1 for
 //! `calc::value::collate(a, b)` (tests/differential/run_collate.sh compares with JavaScript's localeCompare).
 use std::io::{self, BufRead, Write};

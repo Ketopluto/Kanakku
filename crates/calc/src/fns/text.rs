@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Text functions (v0 `functions/text.js`, function by function).
 //!
 //! JavaScript strings are UTF-16: where v0 measured or searched by `length`/`indexOf` this port works on UTF-16

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Status bar: the size of the selection (rows and columns), shown before Average, Count, Min, Max and Sum.
  *
  * Rows and columns are counted once however many areas cover them. Hidden and filtered-out rows and hidden

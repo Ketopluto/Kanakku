@@ -1,5 +1,5 @@
 "use strict";
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Workbook files read and written in Rust (desktop app): File › Open, Save As and Data › Get Data for the formats
  * the Rust readers and writers handle (apps/desktop/src-tauri/src/fileio.rs) go through them instead of the
  * JavaScript ones in js/io. Rust reads and writes the chosen path itself; the page gets or sends the workbook as

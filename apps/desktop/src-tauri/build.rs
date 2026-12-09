@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Tauri build step: embeds the window configuration and frontend assets.
 fn main() {
     tauri_build::build();

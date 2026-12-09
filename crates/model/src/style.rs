@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Cell styles for normal sheets: a set of attributes (number format `nf`, font, fill, borders, alignment,
 //! protection, ...) with JSON values, as v0 keeps them (legacy/js/core/engine.js `OX.Style`). The UI owns
 //! their meaning; the engine reads only the facts formulas need ([`Style::facts`]).

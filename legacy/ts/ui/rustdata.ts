@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* The data tools engines in Rust (crates/datatools): PivotTables (field typing, compute, drill-down, field
  * items, recommendations), Flash Fill (learning, planning, the description of the pattern), and the data tools'
  * Advanced Filter matching, cleanup transforms, numbers stored as text and split parsing. The page still reads

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 // Types for the parts of the global OX namespace (the JavaScript UI and engine) used by the TypeScript UI
 // modules. They describe the existing objects; extend them as more of the UI moves to TypeScript.
 

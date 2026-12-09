@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Benchmarks and the CI performance gate (criterion and instruction counts).
 //!
 //! Milestone 1 skeleton: this crate only identifies itself. Its behaviour arrives in the milestone listed in

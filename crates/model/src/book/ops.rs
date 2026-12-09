@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Workbook commands over ranges of a normal sheet: sort, remove duplicates, text to columns, find and
 //! replace (v0 `Ops.sort`, `Ops.removeDuplicates`, `Ops.textToColumns`, `Ops.findAll`, `Ops.replaceAll`),
 //! the texts they read (a cell as typed, `getInput`, and as shown, `displayText`), clipboard text (TSV and

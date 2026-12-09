@@ -2,7 +2,7 @@
   "name": "opensheet",
   "version": "1.0.0",
   "description": "Open-source spreadsheet that runs in the browser or as a desktop app on macOS and Windows.",
-  "license": "MIT OR Apache-2.0",
+  "license": "WTFPL",
   "main": "desktop/main.js",
   "scripts": {
     "start": "electron .",

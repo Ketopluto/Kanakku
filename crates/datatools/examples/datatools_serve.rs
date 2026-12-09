@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Serves the data tools engines on stdin/stdout, one JSON request per line (`{"cmd", "args"}`) and one
 //! JSON answer per line (`{"ok": result}` or `{"err": text}`): the Rust side of the differential tests
 //! (`legacy/tests/tools/datatools_diff.js`), which calls it as the page calls the desktop backend.

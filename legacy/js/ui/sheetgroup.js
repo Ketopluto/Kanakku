@@ -1,5 +1,5 @@
 "use strict";
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Selecting several sheets (a group), as in Excel: Ctrl/Cmd-click sheet tabs to add or remove one, Shift-click to
  * take every sheet up to the clicked one, Ctrl+Shift+PageDown / PageUp to add the next / previous sheet. While
  * sheets are grouped the title says [Group], and what you type, clear or format on the active sheet is done in

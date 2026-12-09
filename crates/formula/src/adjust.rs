@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Reference rewriting when the sheet changes shape: rows or columns inserted or deleted, a block of cells
 //! moved, a sheet renamed or deleted. A port of v0's `adjustForStructure`, `adjustForMove`, `renameSheet`
 //! and `deleteSheetRefs` (legacy/js/core/parser.js), checked against them by

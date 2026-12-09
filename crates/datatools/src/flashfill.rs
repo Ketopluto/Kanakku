@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Flash Fill (v0 `js/core/flashfill.js`, ported exactly): learns a string transformation from examples
 //! (substrings, delimiter fields, words and numbers, initials, case changes, concatenation of columns,
 //! constants) and applies it to the rows to fill.

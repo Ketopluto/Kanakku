@@ -1,5 +1,5 @@
 "use strict";
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* AutoSave (desktop app), as in Excel: while it's on, a workbook that lives in a file (.xlsx, .osheet or .ods,
  * opened or saved in Kanakku) is saved back to that file a couple of seconds after each change. The switch sits
  * in the title bar next to the file name (and in the command search); it's on unless turned off, and the

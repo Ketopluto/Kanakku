@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Financial functions (v0 `functions/financial.js`): time value of money, cash-flow analysis,
 //! depreciation, fractional prices and securities (bonds and T-bills).
 //!

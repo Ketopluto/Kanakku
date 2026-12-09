@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! The function library: registry and shared argument helpers (v0 `functions/base.js` `FH`).
 //!
 //! Conventions (as v0): a plain function receives evaluated arguments raw — references stay references, so

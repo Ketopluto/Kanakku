@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 """File-format differential test: the page's readers and writers (v0 JavaScript in JavaScriptCore, the engine the
 app's WebKit view runs) against the Rust ones (crates/io-json, io-csv, io-ods), on every fixture the JavaScript
 tests use (captured while they run) and on generated inputs. Outputs must be identical, byte for byte (ODS files:

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Python bindings (`PyO3`) for headless use (M10).
 //!
 //! Milestone 1 skeleton: this crate only identifies itself. Its behaviour arrives in the milestone listed in

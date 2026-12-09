@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! JavaScript string semantics the readers need: the page's UTF-8 decoder (`OX.Utf8.decode`), lengths and
 //! slices in UTF-16 code units, and ECMAScript whitespace.
 //!

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Edits as JSON steps, the vocabulary v0's operations translate to: the differential harness replays random
 //! ones (`tests/differential/gen_book.py`, `examples/book_steps.rs`) and the desktop app's shadow mode replays
 //! the user's (`legacy/ts/ui/shadow.ts`, test profile only), each against v0. Values in canonical text form

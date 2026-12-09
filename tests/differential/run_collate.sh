@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 # Text collation (SORT/SORTBY/sort commands): JavaScriptCore localeCompare vs calc::value::collate.
 # Usage: tests/differential/run_collate.sh <count> <seed>...
 set -e

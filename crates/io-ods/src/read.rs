@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! v0 `OX.ODS.read` (legacy/js/io/ods.js): an .ods package -> the workbook, as the .osheet document
 //! `OX.Native.serialize` writes for it, and the import notes (`wb.importWarnings`).
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! v0 Text Import (`OX.TextImport`, legacy/js/io/textimport.js) for workbooks: the encoding guess, decoding, the
 //! record/field split and the per-column conversion of the Import Text wizard, with exactly the page's results.
 //! The wizard's preview (its guesses on the first megabyte) stays in the page; loading the whole file runs here.

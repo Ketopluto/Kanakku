@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Table styles (v0 `js/core/tables.js`, "table styles"): Excel's built-in style names parsed into a spec,
 //! and the style patch each cell of a table shows. Converting a table to a range bakes these into the cells.
 

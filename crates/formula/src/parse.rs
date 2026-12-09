@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Formula tokenizer, Pratt parser and printer: a faithful port of the v0 parser
 //! (legacy/js/core/parser.js), so both engines read every formula the same way.
 

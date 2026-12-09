@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Formula language: tokenizer, parser, printer and reference arithmetic.
 //!
 //! - [`parse`] reads formula text into a [`Node`] tree; [`Node`]'s `Display` writes it back.

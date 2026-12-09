@@ -1,5 +1,5 @@
 "use strict";
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Shadow mode (ADR-0011 step 4): the Rust workbook in the desktop backend follows every edit made in the
  * app's v0 workbook, and after each the values of both are compared. Inert unless the backend says shadow
  * mode is on, which it does only for a test-profile run with KANAKKU_SHADOW=1 (apps/desktop/.../shadow.rs):

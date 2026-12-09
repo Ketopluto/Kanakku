@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Sheets and their furniture: adding, renaming, moving and deleting sheets (v0 `addSheet`, `renameSheet`,
 //! `moveSheet`, `removeSheet`), notes, borders, hidden rows and columns, sizes and frozen panes.
 use std::collections::BTreeMap;

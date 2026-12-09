@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Differential-testing helper: replays edit steps (tests/differential/gen_book.py) in the Rust workbook and
 //! prints, after each, the window's values, the circular-reference list and what the cells hold, in the
 //! canonical form of tests/differential/js_book.js.

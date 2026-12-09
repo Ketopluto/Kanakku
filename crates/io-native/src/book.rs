@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! The page's workbook as the .osheet document holds it: sheets with their cells, styles and layout, the
 //! defined names, the document properties.
 //!

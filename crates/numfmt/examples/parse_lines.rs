@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Differential-testing helper: reads hex-encoded UTF-8 inputs (one per line) from stdin and prints what
 //! `parse_input` makes of each, in the format of the v0 comparison script.
 use std::fmt::Write as _;

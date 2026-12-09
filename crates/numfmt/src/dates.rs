@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! The 1900 date system: serial 1 is 1900-01-01 and serial 60 is the non-existent 1900-02-29, kept for
 //! compatibility with files written by other spreadsheet applications.
 

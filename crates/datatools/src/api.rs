@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! The engines as the page calls them: one entry point taking a command name and JSON arguments, and a
 //! store of PivotTable sources (sent once, then named by the page's id for them).
 //!

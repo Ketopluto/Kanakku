@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Replace All in a [`Table`] (v0 `replaceAll`).
 //!
 //! The cells searched are the data cells (not calculated columns) of the rows currently shown, compared as

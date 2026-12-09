@@ -1,5 +1,5 @@
 "use strict";
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Spelling (Review › Spelling, F7), as in Excel: checks the text in the selected cells (the whole sheet when one
  * cell is selected), then walks through each word not in the dictionary with suggestions: Ignore Once, Ignore
  * All, Add to Dictionary, Change, Change All. Formulas, numbers and words in capitals are skipped.

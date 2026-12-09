@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! The Rust side of the text/CSV differential test (tests/io/run.py): runs each job of a jobs file and writes what
 //! tests/io/js_oracle.js writes for it. Usage: `csv_lines jobs.txt`.
 #![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]

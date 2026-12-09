@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 // Loaded before the JavaScript io tests (tests/io/run.py): wraps the readers so every input the tests give them
 // is saved to the folder named on the command line, with a manifest line per input. The tests build their
 // fixtures in code, so this is how the differential test sees all of them.

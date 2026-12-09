@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Workbook files read and written in Rust (crates/io-json, io-csv, io-ods) instead of the page's JavaScript.
 //!
 //! Opening: [`io_open`] reads a granted path itself and gives the page the workbook as an `.osheet` document

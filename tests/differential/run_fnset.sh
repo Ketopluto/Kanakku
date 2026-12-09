@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 # Compares the function sets of v0 and the Rust calc crate: names and argument counts, both directions.
 # Usage: tests/differential/run_fnset.sh   (prints the differences; exits 1 if there are any)
 set -e

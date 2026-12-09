@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Differential tests of the data tools engines: the JavaScript engines (js/core/pivot.js, js/core/flashfill.js)
  * against the Rust ones (crates/datatools), both reached through the page's bridge (js/ui/rustdata.js) as the app
  * reaches them. The Rust side is the datatools_serve example on a pair of FIFOs, so the bridge's blocking calls

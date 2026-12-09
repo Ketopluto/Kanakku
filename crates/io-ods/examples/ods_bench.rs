@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Times the .ods reader and writer on one file: `ods_bench file.ods` (read, then write what was read and check
 //! it as a save does).
 

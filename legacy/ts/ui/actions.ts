@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Commands behind Excel's keyboard shortcuts that the app didn't have: special selections (current region,
  * current array, visible cells, row/column differences, precedents, dependents, notes), copying from the cell
  * above, repeat, names (paste, create from selection), workbook statistics, show/hide objects, the Function

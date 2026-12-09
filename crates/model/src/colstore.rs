@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! On-disk column store for data tables (tens of millions of rows).
 //!
 //! A table is a directory:

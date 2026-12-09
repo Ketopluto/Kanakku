@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 """Differential test of sort/filter/distinct/find/export: v0 JS data-table engine (Chrome, OPFS) vs the native Rust engine
 (cli), applying the same steps in sequence and comparing every displayed cell after each step.
 Usage: python3 -I ops_diff.py <legacy-dir> <cli> <csv> <steps.json>

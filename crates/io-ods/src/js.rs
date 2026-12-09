@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! JavaScript number conversions the v0 reader relies on (`+s`, `parseFloat`, `Math.round`).
 
 use numfmt::input::js_trim;

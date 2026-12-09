@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Stage timings of the text import and the CSV export on a file: `csv_bench file.csv` (comma, `"`, MDY, the
 //! first row a header, every column General).
 use std::time::Instant;

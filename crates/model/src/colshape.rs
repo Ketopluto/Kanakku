@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Inserting and deleting rows and columns of a [`Table`], with the v0 data-table semantics.
 //!
 //! The stored blocks are never rewritten:

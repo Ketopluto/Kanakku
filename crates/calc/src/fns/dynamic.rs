@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Dynamic-array functions (v0 `functions/dynamic.js`): FILTER, SORT, SORTBY, UNIQUE, SEQUENCE, RANDARRAY,
 //! TAKE, DROP, CHOOSEROWS, CHOOSECOLS, VSTACK, HSTACK, TOCOL, TOROW, WRAPROWS, WRAPCOLS, EXPAND; and LAMBDA
 //! with its helpers MAP, REDUCE, SCAN, BYROW, BYCOL, MAKEARRAY, ISOMITTED.

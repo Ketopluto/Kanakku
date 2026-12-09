@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 # Builds the TypeScript UI: legacy/ts -> legacy/js (the scripts the app loads), then docs/shortcuts.md from the
 # keymap. The generated files are committed, so the app and the tests never need a build step to run.
 #   legacy/tools/build_ui.sh           build

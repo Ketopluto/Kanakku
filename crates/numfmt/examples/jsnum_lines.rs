@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Differential-testing helper: reads f64 bit patterns (hex, one per line) and prints, tab-separated:
 //! toFixed(2), toFixed(12), toPrecision(10), toExponential(5), String(x), General display, round15 bits.
 use std::io::{self, BufRead, Write};

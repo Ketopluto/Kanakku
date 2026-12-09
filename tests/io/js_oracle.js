@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 // The v0 side of the file-format differential tests (tests/io/run.sh): runs the page's readers and writers in
 // JavaScriptCore (the engine the app's WebKit view runs) on each job and writes what they give, in the form the
 // Rust side (crates/io-*/examples/*_lines.rs) writes for the same job.

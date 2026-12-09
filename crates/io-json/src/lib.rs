@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! JSON import and export for normal sheets: a port of the page's `OX.JSONIO` (legacy/js/io/json.js) that
 //! gives exactly its results.
 //!

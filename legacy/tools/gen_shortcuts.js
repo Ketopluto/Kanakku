@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Writes docs/shortcuts.md from the keymap (js/ui/keymap.js, built from ts/ui/keymap.ts) and checks the table:
  * no key runs two commands in the same place, every key parses. `--check` fails when docs/shortcuts.md is stale.
  * Usage: node tools/gen_shortcuts.js [--check] */

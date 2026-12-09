@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Deterministic generator for the SPEC benchmark workbooks (M1 task 1.11; not yet implemented — prints usage only).
 
 fn main() {

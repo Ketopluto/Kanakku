@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Number formats.
 //!
 //! - [`input`]: what typed or imported text becomes (number, date, boolean, error or text). Needed in M1 by

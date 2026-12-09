@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Office Open XML (.xlsx/.xlsm/.xltx/.xltm) reader and writer with preservation of unknown parts (M4).
 //!
 //! Milestone 1 skeleton: this crate only identifies itself. Its behaviour arrives in the milestone listed in

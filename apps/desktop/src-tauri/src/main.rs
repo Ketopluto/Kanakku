@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Desktop shell (Tauri 2). Opens the app window; the UI is the v0 interface (ADR-0010) and data tables run
 //! on the native Rust engine ([`engine`]: io-csv import and the model column store).
 //!

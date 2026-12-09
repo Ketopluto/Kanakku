@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Key Tips, as in Excel: press and release Alt (Option on a Mac) or press F10, and each ribbon tab shows a letter;
  * type it to open the tab, whose commands then show letters too; type those to run the command (one or two
  * letters). Backspace takes back a letter, Esc goes back a level, a click anywhere leaves.

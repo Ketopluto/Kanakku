@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Times the PivotTable engine's stages on a 200k-row source, inside the engine: decoding the request, field
 //! typing, and each configuration's compute with its answer as JSON text (what the app sends). `cargo run --release -p datatools --example
 //! datatools_bench [rounds] [config index]`. legacy/tests/tools/datatools_diff.js --perf times the same, JavaScript vs Rust.

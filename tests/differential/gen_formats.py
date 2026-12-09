@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 # Random (value, number format code) pairs for the format renderer differential test.
 # Each output line: <value hex> <TAB> <code hex>; the value is N<f64 bits>, S<utf-8 hex>, T, F, E<text> or B.
 import random, struct, sys

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Database functions (v0 `functions/database.js`): DSUM, DAVERAGE, DCOUNT, DCOUNTA, DGET, DMAX, DMIN,
 //! DPRODUCT, DSTDEV, DSTDEVP, DVAR, DVARP.
 //!

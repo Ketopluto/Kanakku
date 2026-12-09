@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Cell edits of a [`Table`]: an overlay on the stored (immutable) blocks.
 //!
 //! Every edit is appended to `edits.jsonl` in the table directory (one JSON object per line, flushed to disk

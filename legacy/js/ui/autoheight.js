@@ -1,5 +1,5 @@
 "use strict";
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Rows grow to fit their content, as in Excel: a paragraph in a wrapped cell (Wrap Text, or a line break typed
  * with Alt+Enter / Option+Enter) makes its row as tall as its lines, a single word leaves it one line high, and
  * the row shrinks back when the text goes or its column gets wider.

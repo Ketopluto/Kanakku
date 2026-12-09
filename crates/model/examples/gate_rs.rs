@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Performance gate, Rust side (run by tests/perf/gate.sh): builds the workbook `tests/perf/gate_v0.js`
 //! builds and prints the time of a full recalculation and of an incremental one after an edit at the top.
 //! It also times the change set the page's mirror is sent after each (`mirror_*`, ADR-0011 step 5).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! The JavaScript semantics the v0 engines rely on (loose values from configurations, `String()`,
 //! `Number()`, truthiness, `localeCompare`, `Array.prototype.sort`), and the wire format of cell values.
 //!

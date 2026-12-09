@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 # Runs a check script inside the installed desktop app on a throwaway test profile (KANAKKU_TEST_PROFILE):
 # private page storage and its own tables folder, so the user's session and data tables are never touched.
 # Usage: tests/app/run_app_check.sh <file-to-open> <check.js> [timeout-seconds] [more files...]

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Excel number format codes: compiled once, then used to render values (v0 `numfmt.js` `format`, line by
 //! line, so cells, TEXT() and exports show exactly what v0 showed).
 //!

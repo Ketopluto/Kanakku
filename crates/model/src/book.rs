@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! The workbook model for normal sheets: cells, defined names and recalculation in dependency order, with
 //! dynamic-array spills and circular-reference detection.
 //!

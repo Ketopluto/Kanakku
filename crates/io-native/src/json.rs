@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! A JSON value that keeps object keys in the order they were written, read and written with the rules of
 //! JavaScript's `JSON.parse` and `JSON.stringify` (numbers as `String(x)` writes them, the same escapes), so
 //! a document written here is byte for byte what the page would write for the same value.

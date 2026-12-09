@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Sheet tabs, as Excel's: drag a tab along the strip to move the sheet (Ctrl, or Option on a Mac, to copy it);
  * a caret shows where it will go. Move or Copy… (the tab's context menu) does the same from a dialog.
  *

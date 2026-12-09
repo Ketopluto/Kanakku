@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 """Inputs for the file-format differential test (tests/io/run.py): the fixtures captured from the JavaScript
 tests, plus generated files that cover every feature of each format (and malformed ones)."""
 import json

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Data tools engines, ported exactly from the v0 JavaScript (`legacy/js/core/pivot.js`,
 //! `legacy/js/core/flashfill.js`): PivotTables, Flash Fill, Advanced Filter criteria, cleanup transforms
 //! and split-column parsing. Pure functions over plain data; the page reads the sheet, calls these through

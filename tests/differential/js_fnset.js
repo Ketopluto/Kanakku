@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 // Lists v0's registered functions as `NAME min max` lines (max `-` when unbounded), sorted.
 const out = Object.keys(OX.Functions).sort().map(function (n) {
   const d = OX.Functions[n];

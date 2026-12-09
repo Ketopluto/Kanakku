@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Formula evaluation: values, Excel's coercion rules, the evaluator and the function library.
 //!
 //! A port of the v0 engine (legacy/js/core/engine.js and functions/*.js), function by function, checked

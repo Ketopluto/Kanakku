@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 use std::fmt::Write as _;
 use std::path::PathBuf;
 

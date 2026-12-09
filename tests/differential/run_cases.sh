@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 # Hand-written cases: evaluates each formula of a text file (one per line, # comments) with the v0 engine and
 # the Rust calc crate over the differential grid, and compares. Usage: tests/differential/run_cases.sh <file>...
 set -e

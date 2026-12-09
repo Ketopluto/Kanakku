@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 import random, sys
 random.seed(5)
 vals = ['1', '-0', '0.5', '1.', '007', '123456789012345', '1234567890123456789', '1e5', '-2.5E-3', '$1,234.50', '(12)', '-$5', '12.5%',

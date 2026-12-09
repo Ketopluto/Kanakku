@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Stage timings of the JSON reader and writer on a file: `json_bench file.json`.
 #![allow(clippy::cast_precision_loss)]
 

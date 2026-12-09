@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Differential-testing helper: applies each case's sheet change (tests/differential/gen_adjust.py) with the
 //! Rust transforms and prints `formula|changed|lossy` per line, like tests/differential/js_adjust.js.
 use formula::adjust::{self, Axis, Move};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! The PivotTable engine (v0 `js/core/pivot.js`, ported exactly): field typing of a source, aggregation,
 //! value/label/top-N filters, sorting, date and number grouping, show-values-as, the compact / outline /
 //! tabular layouts with subtotals and grand totals, drill-down, field items and recommendations.

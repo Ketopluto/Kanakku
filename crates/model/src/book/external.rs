@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Sheets whose cells live elsewhere: a data table of the app (millions of rows in the on-disk column
 //! store) shown as a sheet. Row 0 is the header (the column names), row `r` the table's row `r - 1` in the
 //! order the table is shown (sorted, filtered). Formulas on other sheets read them through

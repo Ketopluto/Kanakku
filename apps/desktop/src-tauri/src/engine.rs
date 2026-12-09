@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! The native data-table engine behind the UI: CSV import (io-csv), the on-disk column store (model) and the
 //! commands the UI's data-table store calls (legacy/js/big/native.js). Tables live in the app data folder,
 //! one directory per table (`n-<id>`). Importing a file that is already imported and unchanged (same path,

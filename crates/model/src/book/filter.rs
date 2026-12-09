@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Filters (v0 `Ops.setAutoFilter`, `Ops.applyFilter` and the extended `Ops.testFilter` of
 //! `js/core/tables.js`): a sheet's AutoFilter and each table's filters decide which rows are filtered out.
 //! A column filter is v0's object: `values` (the texts to show), `cond` and `cond2` joined by `join`

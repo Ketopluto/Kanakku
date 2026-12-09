@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! The evaluator (v0 `engine.js`: `eval`, `invoke`, `deref`, `matrix`, operators, `finalizeValue`).
 //!
 //! Cell values come from a [`Host`], so the same evaluator serves workbooks, data-table calculated

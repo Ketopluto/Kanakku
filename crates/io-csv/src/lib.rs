@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! CSV/TSV/text import (M1 for data tables; the full import/export with encodings arrives in M8).
 //!
 //! [`import_csv`] streams a delimited text file of any size into a [`model::colstore`] table using every

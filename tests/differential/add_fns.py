@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 """Adds a function group to the differential generator: arities into gen_eval.py ARITY, extra literals into
 LITS, and the names to fns_<group>.txt. Usage: add_fns.py <group> '<json {name: [min, max]}>' '<json [literal]>'"""
 import json, sys

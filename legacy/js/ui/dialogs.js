@@ -897,6 +897,6 @@
     dialog({ title: 'About Kanakku', width: 440, body: h('div.msg',
       h('p', h('b', 'Kanakku'), ' — a free, open-source spreadsheet that runs in any modern browser on macOS, Windows and Linux. No installation, no account, no size caps: your files stay on your computer.'),
       h('p', n + ' built-in functions · .xlsx / .csv / .osheet files · dynamic arrays · charts · pivot tables · conditional formatting · data validation.'),
-      h('p.dim', 'MIT OR Apache-2.0 licensed. Compatible with Excel files; not affiliated with Microsoft.')), buttons: [{ label: 'OK', primary: true }] });
+      h('p.dim', 'WTFPL licensed. Compatible with Excel files; not affiliated with Microsoft.')), buttons: [{ label: 'OK', primary: true }] });
   };
 })(globalThis.OX = globalThis.OX || {});

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Core functions: aggregates, rounding, conditional aggregates, logical, information and reference
 //! functions (v0 `functions/base.js`, function by function).
 

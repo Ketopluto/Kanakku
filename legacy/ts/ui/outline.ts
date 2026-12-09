@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Outlines (Data › Group), as in Excel: rows or columns are grouped in up to seven levels; a bar beside the row
  * headers (above the column headers) draws each group with a − button that hides its detail and a + that shows
  * it again; the level buttons 1, 2, 3... show the outline down to that level. Group: ⌘⇧K (Alt+Shift+Right),

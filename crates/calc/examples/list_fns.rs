@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Lists the registered functions as `NAME min max` lines (max `-` when unbounded), sorted, for comparing
 //! the function set with v0 (tests/differential/run_fnset.sh).
 fn main() {

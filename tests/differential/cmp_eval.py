@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 import sys, collections
 D = sys.argv[1]
 src = [bytes.fromhex(x).decode() for x in open(D + '/e.hex').read().split('\n') if x]

@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 # Reference rewriting differential: random formulas and sheet changes (rows or columns inserted or deleted,
 # blocks moved, sheets renamed or deleted) through v0's transforms (JavaScriptCore) and the Rust ones
 # (crates/formula/src/adjust.rs); the rewritten formula and the changed/lossy flags must match.

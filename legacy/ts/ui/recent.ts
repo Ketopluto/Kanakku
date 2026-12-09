@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Recent files (desktop app): File › Recent lists the workbooks and text files opened or saved lately, newest
  * first; "Open Recent…" in the command search does the same. Choosing one opens it again without the file panel.
  *

@@ -1,5 +1,5 @@
 "use strict";
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* What the page sends the Rust file writers (crates/io-ods, io-csv, io-json; apps/desktop/src-tauri/src/fileio.rs):
  * the workbook as its .osheet document, then a NUL byte, then the values the page calculated, which the document
  * doesn't hold: each formula's value and each cell a dynamic array spills into (`getValue`), as

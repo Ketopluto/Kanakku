@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 """Files for tests/app/io_rust.js (Rust file I/O in the app), written to the folder given:
   data.csv      the table run_app_check.sh opens (any small CSV)
   records.json  records with every kind of value: numbers, big numbers, text, ISO dates, booleans, nulls, nested

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Lookup and reference functions (v0 `functions/lookup.js`): XLOOKUP, XMATCH, LOOKUP, OFFSET, INDIRECT,
 //! ADDRESS, AREAS, TRANSPOSE, FORMULATEXT, CELL, INFO, SHEET, SHEETS, GETPIVOTDATA; plus ISFORMULA and
 //! ANCHORARRAY (`A1#`) from v0 `base.js`.

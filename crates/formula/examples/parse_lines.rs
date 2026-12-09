@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Differential-testing helper: reads hex-encoded formulas (one per line) and prints, per line, either
 //! `ERR` or the parsed tree as JSON (v0 shape) and the formula printed back, tab-separated.
 use std::io::{self, BufRead, Write};

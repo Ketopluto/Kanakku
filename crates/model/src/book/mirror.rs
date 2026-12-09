@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! What the UI's copy of the workbook needs after a calculation (ADR-0011 step 5, calculation authority).
 //!
 //! The page keeps v0's workbook as a mirror: the cells it shows, read synchronously. With calculation

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! v0 `parseXml` (legacy/js/io/ods.js): order-preserving, forgiving XML into elements `{q, a, c}`, with a
 //! handler that sees each element open and close and may drop it from its parent when it closes (streaming:
 //! table rows are read and dropped one by one).

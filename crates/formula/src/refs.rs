@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! A1-style addresses: column names, cell addresses, ranges and sheet-name quoting (v0 `util.js`).
 
 // Address parsing uses short names (b, i, l, r, c) as the v0 regexes' groups do.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! `OX.ODS.write` (legacy/js/io/ods.js): a workbook (the `.osheet` document and the values the page calculated,
 //! as `OX.FilePayload` sends them) as an ODF 1.2 package, `mimetype` first and stored. The XML is what the page
 //! writes, byte for byte, apart from the time stamps in meta.xml. Also the page's read-back check of a written

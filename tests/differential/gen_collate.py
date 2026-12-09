@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 # Random string pairs for the collation differential test: ASCII, punctuation, Latin accents and ligatures,
 # Greek, Cyrillic, CJK, combining marks, emoji, digits. Usage: gen_collate.py <count> <seed>
 import random, sys

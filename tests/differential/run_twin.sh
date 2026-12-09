@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 # Incremental recalculation against full recalculation in the Rust workbook: the same random edit sequences
 # (gen_book.py) applied to two workbooks, one recalculated incrementally after each step and one fully; the
 # whole window must match after every step. Prints how each seed's steps recalculated.

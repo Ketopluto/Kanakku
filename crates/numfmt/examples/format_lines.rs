@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Differential-testing helper: formats (value, format code) pairs from tests/differential/gen_formats.py and
 //! prints each result in the same canonical form as tests/differential/js_formats.js.
 use std::fmt::Write as _;

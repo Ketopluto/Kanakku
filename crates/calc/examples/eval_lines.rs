@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Differential-testing helper: evaluates hex-encoded formulas against a fixed grid (the v0 engine's typed
 //! values, as JSON from tests/differential/js_eval.js) and prints each result in the same canonical form.
 use std::io::{self, BufRead, Write};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 // Random workbooks for the file-format differential tests (tests/io): typed like a user would (numbers, dates,
 // times, percentages, currencies, text that looks like numbers, errors, formulas including spilling ones), with
 // number formats, fonts, fills, borders, alignment, notes, merges, hidden and sized rows and columns, frozen

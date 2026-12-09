@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Typed-input parsing: what a piece of text becomes when it is typed into a cell or imported from CSV.
 //!
 //! This is a faithful port of the v0 prototype's `NumFmt.parseInput` (legacy/js/core/numfmt.js), so the

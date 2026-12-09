@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Formula values and Excel's coercion and comparison rules (v0 `util.js`: `toNumber`, `toText`, `toBool`,
 //! `compare`).
 

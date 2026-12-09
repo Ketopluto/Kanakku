@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Sorting, filtering and per-column summaries of a [`Table`], with the semantics of the v0 data-table engine
 //! (legacy/js/big/worker.js), so a table behaves the same whichever engine opened it.
 //!

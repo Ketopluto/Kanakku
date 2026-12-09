@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Math and trigonometry functions (v0 `functions/math.js`, function by function). SUBTOTAL and AGGREGATE
 //! are with the statistics functions.
 

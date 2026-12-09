@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Date and time functions (v0 `functions/date.js`): the 1900 date system, including the fictitious
 //! 1900-02-29 (serial 60).
 

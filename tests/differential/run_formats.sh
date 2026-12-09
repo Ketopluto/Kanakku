@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 # Number format renderer differential test: v0 (JavaScriptCore) vs crates/numfmt.
 # Usage: tests/differential/run_formats.sh <count> <seed>...
 set -e

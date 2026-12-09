@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 # The grid of inputs, typed into Sheet1 (rows 1..12, columns A..F) and Sheet2!A1:B3. Row 5 holds a SUBTOTAL
 # formula (E5) that SUBTOTAL/AGGREGATE skip, and a plain one (F5).
 import json

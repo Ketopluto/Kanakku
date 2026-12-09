@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Engineering functions (v0 `functions/engineering.js`): base conversions, bitwise operations, the ERF
 //! family, DELTA/GESTEP, CONVERT and complex numbers.
 

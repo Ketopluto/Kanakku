@@ -1,5 +1,5 @@
 "use strict";
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Keyboard shortcuts: one table, Excel's shortcuts for Windows and for macOS (from Microsoft's "Keyboard
  * shortcuts in Excel"), with the command each runs. The grid and the cell editor dispatch through it, the
  * Keyboard Shortcuts dialog and the command search show it, and docs/shortcuts.md is generated from it

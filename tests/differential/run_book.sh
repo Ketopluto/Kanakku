@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 # Workbook differential test: random edit sequences replayed in the v0 engine (JavaScriptCore) and the Rust
 # workbook (crates/model/src/book.rs); every value of a 2-sheet window and the circular-reference list must
 # match after every step; seeds that build circular chains allow the differences gen_book.py describes.

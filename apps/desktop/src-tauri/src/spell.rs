@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Spelling (Review › Spelling, F7) with the Mac's own spelling checker (the one TextEdit and Mail use, with the
 //! languages set in System Settings), reached through the system's scripting bridge (`osascript -l JavaScript`,
 //! no shell): the words go to it as an argument and the misspelled ones come back with suggestions. Words the

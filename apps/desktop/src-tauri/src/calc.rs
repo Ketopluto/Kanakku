@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! The Rust engine calculating for the page (ADR-0011 step 5, calculation authority).
 //!
 //! Each workbook open in a window has a Rust workbook here, keyed by the window and the page's id for it.

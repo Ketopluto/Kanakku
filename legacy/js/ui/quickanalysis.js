@@ -1,5 +1,5 @@
 "use strict";
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 /* Quick Analysis, as in Excel: select some data and a small button appears at the bottom-right corner of the
  * selection (or press Ctrl+Q); it opens a panel with one-click tools for the selection:
  *   Formatting  data bars, colour scale, icon set, greater than…, top 10%, clear formats;

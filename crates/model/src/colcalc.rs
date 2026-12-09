@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Calculated columns of a [`Table`], with the v0 data-table semantics (`js/big/worker.js`).
 //!
 //! A calculated column holds one formula written for row 2 (`=C2*D2`), evaluated for every row with that

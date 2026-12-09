@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: WTFPL
 import random, sys
 random.seed(int(sys.argv[2]))
 FN = ['SUM', 'IF', 'VLOOKUP', 'xlookup', '_xlfn.XLOOKUP', 'LEN', 'MID', 'TEXT', 'AND', 'NOW', 'INDEX', 'LET', 'log10', 'Sum ']

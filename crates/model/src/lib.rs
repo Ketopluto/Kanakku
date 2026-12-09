@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Workbook data model: sheets, column-chunked cells, styles, names, tables, row/column metadata (M2).
 //!
 //! Available now: [`colstore`], the on-disk column store for data tables, brought forward from M2 for fast

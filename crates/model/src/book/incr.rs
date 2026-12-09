@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: WTFPL
 //! Incremental recalculation (v0 `_incremental`, `_buildDepIndex`, `_indexFormula`, `_dependents`).
 //!
 //! The workbook logs the cells written since the last recalculation ([`Pending`]); anything else that can
