@@ -55,6 +55,11 @@ function checkPanel(where, panel, bad) {
       const want = big ? 28 : 16, s = rect(svg);
       if (Math.abs(s.width - want) > 1 || Math.abs(s.height - want) > 1) bad.push(where + ': the icon of "' + name(btn) + '" is ' + Math.round(s.width) + '×' + Math.round(s.height) + ', not ' + want);
     }
+    // buttons with a label laid loose in one row (not big, not stacked) make a long strip: Excel stacks them
+    if (!g.classList.contains('compact')) {
+      const loose = Array.from(g.querySelectorAll(':scope > .rgroup-items > .rbtn-wrap:not(.big)')).filter(w => shown(w) && w.querySelector('.rlabel'));
+      if (loose.length >= 3) bad.push(where + ': ' + loose.length + ' labelled buttons in one loose row in ' + (lab ? lab.textContent : '') + ' (stack them)');
+    }
     // every button can be named (a drawn arrow or icon has no text of its own)
     for (const b of g.querySelectorAll('button')) if (shown(b) && !(b.title || b.getAttribute('aria-label') || b.textContent.trim())) bad.push(where + ': a button in ' + (lab ? lab.textContent : '') + ' has no name');
     // a row's controls share a centre line

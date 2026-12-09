@@ -12,6 +12,8 @@
   // ---------- Icons (inline SVG, 16x16 viewBox, currentColor) ----------
   const P = function (d?: Any, extra?: Any) { return '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"' + (extra || '') + '>' + d + '</svg>'; };
   const L = function (x1?: Any, y1?: Any, x2?: Any, y2?: Any, w?: Any) { return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="currentColor" stroke-width="' + (w || 1.4) + '" stroke-linecap="round"/>'; };
+  // a page with a folded corner (file icons)
+  const PG = '<path d="M3.5 1.5 H10 L12.5 4 V14.5 H3.5 Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>';
   const CHEV = '<svg class="chev" viewBox="0 0 8 5" width="8" height="5" aria-hidden="true"><path d="M1 1 L4 4 L7 1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const ICONS: Record<string, string> = {
     undo: P('<path d="M5 3 L2 6 L5 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M2.5 6 H10 a3.5 3.5 0 0 1 0 7 H7" fill="none" stroke="currentColor" stroke-width="1.5"/>'),
@@ -72,6 +74,13 @@
     olShow: P('<rect x="2" y="2" width="12" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/>' + L(5, 8, 11, 8, 1.4) + L(8, 5, 8, 11, 1.4)),
     olHide: P('<rect x="2" y="2" width="12" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/>' + L(5, 8, 11, 8, 1.4)),
     groupFold: P('<rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="2" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="9" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/>'),
+    // file formats: a page with what the format holds
+    saveAs: P('<path d="M2.5 2.5 H10.5 L13 5 V8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M2.5 2.5 V13.5 H7" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="5" y="2.5" width="4.5" height="3" fill="none" stroke="currentColor" stroke-width="1"/><path d="M9 14 L9.4 12 L13.6 7.8 L15.2 9.4 L11 13.6 Z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>'),
+    fileXlsx: P(PG + '<path d="M5 7 H11 M5 9.5 H11 M5 12 H11 M8 7 V12" stroke="#21A366" stroke-width="1.1"/>'),
+    fileOds: P(PG + '<path d="M5 7 H11 M5 9.5 H11 M5 12 H11 M8 7 V12" stroke="#2B88D8" stroke-width="1.1"/>'),
+    fileOsheet: P(PG + '<rect x="5.2" y="6.5" width="5.6" height="5.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M5.2 8.4 H10.8 M7.1 6.5 V12.1" stroke="currentColor" stroke-width=".9"/>'),
+    fileCsv: P(PG + '<path d="M5 7.5 H6.2 M8 7.5 H9.2 M5 10 H6.2 M8 10 H9.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M6.8 7.6 l-.4 1 M9.8 7.6 l-.4 1 M6.8 10.1 l-.4 1 M9.8 10.1 l-.4 1" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>'),
+    fileJson: P(PG + '<path d="M6.6 6.5 C5.6 6.5 6.2 9.2 5.2 9.3 C6.2 9.4 5.6 12.1 6.6 12.1 M9.4 6.5 C10.4 6.5 9.8 9.2 10.8 9.3 C9.8 9.4 10.4 12.1 9.4 12.1" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>'),
     grid: P('<rect x="2" y="2" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1"/>' + L(2, 6, 14, 6, 1) + L(2, 10, 14, 10, 1) + L(6, 2, 6, 14, 1) + L(10, 2, 10, 14, 1)),
     textcols: P('<rect x="2" y="3" width="5" height="10" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="9" y="3" width="5" height="10" fill="none" stroke="currentColor" stroke-width="1.2"/>'),
     dedupe: P('<rect x="2" y="2" width="9" height="4" fill="none" stroke="currentColor"/><rect x="5" y="9" width="9" height="4" fill="none" stroke="currentColor"/>' + L(11, 3, 14, 6) + L(14, 3, 11, 6)),
@@ -304,19 +313,22 @@
           { big: true, icon: 'newdoc', label: 'New', cmd: 'new' },
           { big: true, icon: 'open', label: 'Open', cmd: 'open', title: 'Open .xlsx, .csv, .tsv or .osheet (' + mod + 'O)' },
           { big: true, icon: 'save', label: 'Save', cmd: 'save', title: 'Save (' + mod + 'S)' },
-          { big: true, icon: 'save', label: 'Save As', cmd: 'saveAs' }
+          { big: true, icon: 'saveAs', label: 'Save As', cmd: 'saveAs' }
         ] },
         // desktop app: recently opened and saved files (js/ui/recent.js), AutoSave (js/ui/autosave.js)
         ...(OX.recentMenu ? [{ label: 'Recent', items: [
           { big: true, icon: 'open', label: 'Recent', title: 'Open a recently used file', menu: function () { return OX.recentMenu(app); } },
-          { stack: [{ label: 'Open Recent…', cmd: 'openRecent' }, { label: 'AutoSave', cmd: 'toggleAutosave', active: function () { return OX.Settings.get('autosave', true) === true; } }] }
+          { stack: [{ check: 'AutoSave', get: function () { return OX.Settings.get('autosave', true) === true; }, cmd: 'toggleAutosave' }] }
         ] }] : []),
         { label: 'Export', items: [
-          { icon: 'save', label: 'Workbook (.xlsx)', cmd: 'exportXlsx' },
-          { icon: 'save', label: 'CSV (active sheet)', cmd: 'exportCsv' },
-          { icon: 'save', label: 'Kanakku Workbook (.osheet)', cmd: 'exportOsheet' },
-          { icon: 'save', label: 'OpenDocument (.ods)', cmd: 'exportOds' },
-          { icon: 'save', label: 'JSON (active sheet)', cmd: 'exportJson' }
+          // two columns: whole workbooks, then the active sheet alone
+          { stack: [
+            { icon: 'fileXlsx', label: 'Excel Workbook (.xlsx)', cmd: 'exportXlsx' },
+            { icon: 'fileOds', label: 'OpenDocument (.ods)', cmd: 'exportOds' },
+            { icon: 'fileOsheet', label: 'Kanakku Workbook (.osheet)', cmd: 'exportOsheet' }] },
+          { stack: [
+            { icon: 'fileCsv', label: 'CSV (active sheet)', cmd: 'exportCsv' },
+            { icon: 'fileJson', label: 'JSON (active sheet)', cmd: 'exportJson' }] }
         ] },
         { label: 'Print', items: [{ big: true, icon: 'print', label: 'Print / PDF', cmd: 'print', title: 'Print or save as PDF (' + mod + 'P)' }] }
       ] },
