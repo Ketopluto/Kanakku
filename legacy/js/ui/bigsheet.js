@@ -185,7 +185,41 @@
       wb.version++;
     });
     app.activateSheet(wb.sheets.indexOf(sh));
+    // a fresh import has no widths: size the columns to their data so values show whole (not 1.6E+07, "auto_acce")
+    if (!info.cols.some(function (c) { return c.width; })) BigUI.fitWidths(app, sh, 0, sh.ncols - 1, BigUI.FIT_MAX).catch(function () {});
     return sh;
+  };
+
+  /** Widest the columns of a fresh import grow to; AutoFit Column Width itself goes up to 1500. */
+  BigUI.FIT_MAX = 480;
+  BigUI.FIT_SAMPLE = 1000;
+  /** Set columns c1..c2 to the width of their header and their values, read from the first and last rows (Excel's
+   *  AutoFit reads every cell; a table can have millions, so a sample of both ends stands in for them). */
+  BigUI.fitWidths = async function (app, sh, c1, c2, cap) {
+    const g = app.grid, rows = sh.info.rows, n = Math.min(rows, BigUI.FIT_SAMPLE), parts = [];
+    if (c2 < c1) return;
+    if (n) parts.push({ r0: 0, res: await sh.t.getRows(0, n, c1, c2) });
+    if (rows > n) { const m = Math.min(rows - n, 200); parts.push({ r0: rows - m, res: await sh.t.getRows(rows - m, m, c1, c2) }); }
+    const fontCss = OX.fontCss, ps = [];
+    for (let c = c1; c <= c2; c++) {
+      const hs = sh.displayStyle(0, c);
+      // the header shows its name and the filter button
+      let w = g.measure(fontCss(hs, 1), String((sh.info.cols[c] || {}).name || '')) + 10 + 18;
+      parts.forEach(function (p) {
+        p.res.values.forEach(function (row, i) {
+          const v = row[c - c1];
+          if (v === null || v === undefined || v === '') return;
+          const r = p.r0 + i + 1, st = sh.displayStyle(r, c);
+          const t = String(g.displayFor(r, c, toCellValue(v), st).text);
+          const tw = g.measure(fontCss(st, 1), t.length > 300 ? t.slice(0, 300) : t) + 10;
+          if (tw > w) w = tw;
+        });
+      });
+      w = Math.max(sh.defaultColWidth || 64, Math.min(cap || 1500, Math.ceil(w)));
+      ps.push(sh.t.setColumnProps(c, { width: w }));
+    }
+    await Promise.all(ps);
+    await sh.refreshInfo();
   };
 
   /** Stream a CSV file into a new data table. */
@@ -565,7 +599,7 @@
     alignRight: function (app) { BigUI.setColStyle(app, { ha: 'right' }); },
     fillColor: function (app, v) { BigUI.setColStyle(app, { fill: v || null }); },
     fontColor: function (app, v) { BigUI.setColStyle(app, { color: v || null }); },
-    autofitCols: function (app) { const r = app.range; for (let c = r.c1; c <= Math.min(r.c2, app.sheet.ncols - 1); c++) app.sheet.t.setColumnProps(c, { width: Math.min(600, app.grid.measureColumn(c)) }); setTimeout(function () { app.sheet.refreshInfo(); }, 50); }
+    autofitCols: function (app) { const r = app.range; BigUI.fitWidths(app, app.sheet, r.c1, Math.min(r.c2, app.sheet.ncols - 1), 1500).catch(function (e) { app.alert('AutoFit failed: ' + (e && e.message || e)); }); }
   };
   // commands that are fine as-is (navigation, view, file, help...)
   const PASSTHROUGH = ['new', 'open', 'save', 'saveAs', 'exportXlsx', 'exportOsheet', 'goto', 'selectAll', 'insertSheet', 'deleteSheet', 'renameSheet', 'gridlines', 'headings', 'formulaBar', 'zoomIn', 'zoomOut', 'zoom100', 'zoomSelection', 'theme', 'accent', 'shortcuts', 'about', 'commandSearch', 'toggleRibbon', 'colWidth', 'freezePanes', 'freezeTopRow', 'freezeFirstCol', 'unfreeze', 'insertFunction', 'insertFn', 'calcNow', 'calcAuto', 'calcManual', 'bigImport', 'bigManage',
