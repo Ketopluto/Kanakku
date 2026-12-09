@@ -203,7 +203,19 @@ impl Book {
     }
 
     /// Does row `r` pass column filter `f` on column `c` (v0's extended `Ops.testFilter`)?
-    fn test_filter(&self, sheet: usize, r: u32, c: u32, f: &Json, src: Src<'_>, stats: &mut BTreeMap<u32, Stats>) -> bool {
+    /// `sets`: each column's shown values as a set, built on first use within one pass (a list of 35,000 values
+    /// searched for every row made a pass take seconds).
+    #[allow(clippy::too_many_arguments)] // one pass's caches travel with the row being tested
+    fn test_filter(
+        &self,
+        sheet: usize,
+        r: u32,
+        c: u32,
+        f: &Json,
+        src: Src<'_>,
+        stats: &mut BTreeMap<u32, Stats>,
+        sets: &mut BTreeMap<u32, FxHashSet<String>>,
+    ) -> bool {
         if f.is_null() {
             return true;
         }
@@ -212,7 +224,8 @@ impl Book {
         let mut tx = |b: &Self| text.get_or_insert_with(|| b.display_text(sheet, r, c)).clone();
         if let Some(values) = f["values"].as_array() {
             let t = tx(self);
-            if !values.iter().any(|x| x.as_str() == Some(t.as_str())) {
+            let set = sets.entry(c).or_insert_with(|| values.iter().filter_map(|x| x.as_str().map(str::to_string)).collect());
+            if !set.contains(&t) {
                 return false;
             }
         }
@@ -278,11 +291,12 @@ impl Book {
             let src = Src::Auto(af.rect);
             let (r1, r2) = self.filter_rows(sheet, src);
             let mut stats = BTreeMap::new();
+            let mut sets = BTreeMap::new();
             for r in r1..=r2 {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // rows of the sheet
                 let r = r as u32;
                 for (off, f) in &af.filters {
-                    if !self.test_filter(sheet, r, af.rect.1 + off, f, src, &mut stats) {
+                    if !self.test_filter(sheet, r, af.rect.1 + off, f, src, &mut stats, &mut sets) {
                         hidden.insert(r);
                         break;
                     }
@@ -296,9 +310,10 @@ impl Book {
             }
             let (d1, d2) = t.data_rows();
             let mut stats = BTreeMap::new();
+            let mut sets = BTreeMap::new();
             for r in d1..=d2 {
                 for (off, f) in &t.filters {
-                    if !self.test_filter(sheet, r, t.rect.1 + off, f, Src::Table(t), &mut stats) {
+                    if !self.test_filter(sheet, r, t.rect.1 + off, f, Src::Table(t), &mut stats, &mut sets) {
                         hidden.insert(r);
                         break;
                     }

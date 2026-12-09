@@ -1160,7 +1160,7 @@
     const v = sheet.getValue(r, c);
     let text = null;
     const tx = function () { if (text === null) text = Ops.displayText(sheet, r, c); return text; };
-    if (f.values && f.values.indexOf(tx()) < 0) return false;
+    if (f.values && !(OX.Ops.filterValueSet ? OX.Ops.filterValueSet(f.values).has(tx()) : f.values.indexOf(tx()) >= 0)) return false;
     if (f.cond || f.cond2) {
       const a = f.cond ? testCond(v, tx(), f.cond) : true;
       if (f.cond2) { const b = testCond(v, tx(), f.cond2); if (f.join === 'or' ? !(a || b) : !(a && b)) return false; }

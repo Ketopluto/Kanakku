@@ -582,7 +582,7 @@
         if (parseInt(k, 10) === off) continue;
         const f = af.filters[k];
         const t = Ops.displayText(sh, r, af.c1 + parseInt(k, 10));
-        if ((f.values && f.values.indexOf(t) < 0) || (f.cond && !Ops.testCondition(sh.getValue(r, af.c1 + parseInt(k, 10)), t, f.cond))) { hiddenByOther = true; break; }
+        if ((f.values && !Ops.filterValueSet(f.values).has(t)) || (f.cond && !Ops.testCondition(sh.getValue(r, af.c1 + parseInt(k, 10)), t, f.cond))) { hiddenByOther = true; break; }
       }
       if (hiddenByOther) continue;
       const t = Ops.displayText(sh, r, c);
@@ -592,7 +592,7 @@
       if (a === '') return 1; if (b === '') return -1;
       const na = OX.parseNumberLike(a), nb = OX.parseNumberLike(b);
       if (na !== null && nb !== null) return na - nb;
-      return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+      return OX.textCompareNumeric(a, b);
     });
     const box = h('div.filter-pop');
     const search = h('input', { type: 'search', placeholder: 'Search' });

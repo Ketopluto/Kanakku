@@ -239,6 +239,15 @@
     return 0;
   };
 
+  // Text comparers built once: String.localeCompare with options builds a collator on every call, which made a
+  // sort of 35,000 rows of text take seconds
+  const TEXT_BASE = typeof Intl !== 'undefined' ? new Intl.Collator(undefined, { sensitivity: 'base', numeric: false }) : null;
+  const TEXT_NUMERIC = typeof Intl !== 'undefined' ? new Intl.Collator(undefined, { sensitivity: 'base', numeric: true }) : null;
+  /** Text order for sorting (case and accents ignored). */
+  OX.textCompare = TEXT_BASE ? TEXT_BASE.compare : function (a, b) { return a.localeCompare(b, undefined, { sensitivity: 'base', numeric: false }); };
+  /** Text order with digit runs compared as numbers (item2 before item10), as filter lists show values. */
+  OX.textCompareNumeric = TEXT_NUMERIC ? TEXT_NUMERIC.compare : function (a, b) { return a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }); };
+
   // Sorting comparator: numbers < text < logicals < errors < blanks (blanks always last)
   OX.sortCompare = function (a, b) {
     const ba = a === null || a === undefined || a === '', bb = b === null || b === undefined || b === '';
@@ -247,7 +256,7 @@
     if (ea || eb) return ea === eb ? 0 : (ea ? 1 : -1);
     const ta = typeRank(a), tb = typeRank(b);
     if (ta !== tb) return ta - tb;
-    if (ta === 2) return a.localeCompare(b, undefined, { sensitivity: 'base', numeric: false });
+    if (ta === 2) return OX.textCompare(a, b);
     return OX.compare(a, b);
   };
 

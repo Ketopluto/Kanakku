@@ -9,7 +9,8 @@ await table();
 const app = OX.app, g = app.grid;
 app.setWorkbook(OX.Workbook.create(2));
 await sleep(150);
-const raf = () => new Promise(r => requestAnimationFrame(r));
+// a frame, or 40 ms when none comes (macOS sends no frames while the display sleeps)
+const raf = () => new Promise(r => { let done = false; const go = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(go); setTimeout(go, 40); });
 let fails = 0;
 function ok(cond, label, detail) { if (cond) log('ok   ' + label); else { fails++; log('FAIL ' + label + (detail !== undefined ? ' (' + detail + ')' : '')); } }
 async function probe(label, fn) { try { await fn(); } catch (e) { fails++; log('FAIL ' + label + ': ' + (e && e.message || e)); } }

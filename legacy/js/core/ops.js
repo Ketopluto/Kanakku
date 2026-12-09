@@ -965,11 +965,20 @@
     if (OX.Tables) OX.Tables.addHiddenRows(sheet, hidden); // + advanced filter in place
     wb.setProp(sheet, 'filterHidden', hidden);
   };
+  // the values a filter shows, as a set (looked up for every row: a list of 35,000 values searched per row took
+  // minutes); kept per list, which filters never change in place
+  const valueSets = new WeakMap();
+  function valueSet(list) {
+    let s = valueSets.get(list);
+    if (!s) { s = new Set(list); valueSets.set(list, s); }
+    return s;
+  }
+  Ops.filterValueSet = valueSet;
   /** Does row r pass column filter f (values list and/or condition)? Extended by js/core/tables.js. */
   Ops.testFilter = function (sheet, r, c, f) {
     const text = Ops.displayText(sheet, r, c);
     let show = true;
-    if (f.values) show = f.values.indexOf(text) >= 0;
+    if (f.values) show = valueSet(f.values).has(text);
     if (show && f.cond) show = Ops.testCondition(sheet.getValue(r, c), text, f.cond);
     return show;
   };

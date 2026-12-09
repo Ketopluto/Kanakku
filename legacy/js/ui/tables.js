@@ -293,11 +293,15 @@
       const t = Ops.displayText(sh, rr, c);
       counts.set(t, (counts.get(t) || 0) + 1);
     }
+    // numbers in order, then text (digit runs as numbers), blanks last; each value's number read once
+    const nums = new Map();
+    counts.forEach(function (_n, t) { nums.set(t, t === '' ? null : OX.parseNumberLike(t)); });
+    const tcmp = OX.textCompareNumeric;
     const vals = Array.from(counts.keys()).sort(function (a, b) {
       if (a === '') return 1; if (b === '') return -1;
-      const na = OX.parseNumberLike(a), nb = OX.parseNumberLike(b);
+      const na = nums.get(a), nb = nums.get(b);
       if (na !== null && nb !== null) return na - nb;
-      return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+      return tcmp(a, b);
     });
     const box = h('div.filter-pop', { role: 'dialog', 'aria-label': 'Filter ' + S.colName(c) });
     const btn = function (label, fn, opts) {
@@ -359,25 +363,68 @@
     const kindLabel = kind === 'number' ? 'Number Filters' : kind === 'date' ? 'Date Filters' : 'Text Filters';
     box.appendChild(btn(kindLabel, function (b) { sub(b, condItems()); }, { sub: true, checked: cur && (cur.cond || cur.dyn || cur.top) }));
     const search = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search values' });
+    // The value list draws only the rows in view (a column of 35,000 different values made 35,000 checkboxes,
+    // seconds to lay out); which values are ticked lives in `checked`.
+    const ROW_H = 22, VIEW_H = 220, SPARE = 8;
+    const curSet = cur && cur.values ? Ops.filterValueSet(cur.values) : null;
+    const checked = vals.map(function (v) { return !curSet || curSet.has(v); });
+    const lower = vals.map(function (v) { return v.toLowerCase(); });
+    let shown = vals.map(function (_v, i) { return i; });
     const list = h('div.filter-list', { role: 'group', 'aria-label': 'Values' });
-    const all = h('input', { type: 'checkbox', checked: !cur || !cur.values });
-    const cbs = [];
+    const all = h('input', { type: 'checkbox' });
     list.appendChild(h('label.check', all, ' (Select All)'));
-    vals.forEach(function (v) {
-      const cb = h('input', { type: 'checkbox', checked: !cur || !cur.values || cur.values.indexOf(v) >= 0 });
-      cb.dataset.v = v;
-      cbs.push(cb);
-      list.appendChild(h('label.check', cb, ' ' + (v === '' ? '(Blanks)' : v), h('span.filter-count', String(counts.get(v)))));
-    });
-    const syncAll = function () { const vis = cbs.filter(function (cb) { return cb.parentNode.style.display !== 'none'; }); all.checked = vis.every(function (cb) { return cb.checked; }); all.indeterminate = !all.checked && vis.some(function (cb) { return cb.checked; }); };
-    syncAll();
-    cbs.forEach(function (cb) { cb.addEventListener('change', syncAll); });
-    all.addEventListener('change', function () { cbs.forEach(function (cb) { if (cb.parentNode.style.display !== 'none') cb.checked = all.checked; }); all.indeterminate = false; });
+    const vp = h('div.filter-vp');
+    const pad = h('div.filter-pad');
+    vp.appendChild(pad);
+    list.appendChild(vp);
+    const rowEls = [];
+    const draw = function () {
+      vp.style.height = Math.min(VIEW_H, shown.length * ROW_H) + 'px';
+      pad.style.height = shown.length * ROW_H + 'px';
+      const first = Math.max(0, Math.floor(vp.scrollTop / ROW_H) - SPARE);
+      const last = Math.min(shown.length, Math.ceil((vp.scrollTop + VIEW_H) / ROW_H) + SPARE);
+      let k = 0;
+      for (let j = first; j < last; j++, k++) {
+        const i = shown[j];
+        let row = rowEls[k];
+        if (!row) {
+          const cb = h('input', { type: 'checkbox' });
+          row = { el: h('label.check.filter-row', cb, h('span.filter-val'), h('span.filter-count')), cb: cb };
+          cb.addEventListener('change', function () { checked[+cb.dataset.i] = cb.checked; syncAll(); });
+          rowEls.push(row);
+          vp.appendChild(row.el);
+        }
+        const v = vals[i];
+        row.el.style.display = '';
+        row.el.style.top = j * ROW_H + 'px';
+        row.cb.dataset.i = String(i);
+        row.cb.dataset.v = v;
+        row.cb.checked = checked[i];
+        row.el.children[1].textContent = v === '' ? '(Blanks)' : v;
+        row.el.children[2].textContent = String(counts.get(v));
+      }
+      for (; k < rowEls.length; k++) rowEls[k].el.style.display = 'none';
+    };
+    const syncAll = function () {
+      let on = 0;
+      for (let j = 0; j < shown.length; j++) if (checked[shown[j]]) on++;
+      all.checked = shown.length > 0 && on === shown.length;
+      all.indeterminate = on > 0 && on < shown.length;
+    };
+    vp.addEventListener('scroll', draw, { passive: true });
+    all.addEventListener('change', function () { for (let j = 0; j < shown.length; j++) checked[shown[j]] = all.checked; all.indeterminate = false; draw(); });
     search.addEventListener('input', function () {
       const q = search.value.toLowerCase();
-      cbs.forEach(function (cb) { const show = cb.dataset.v.toLowerCase().indexOf(q) >= 0; cb.parentNode.style.display = show ? '' : 'none'; if (q) cb.checked = show; });
-      syncAll();
+      shown = [];
+      for (let i = 0; i < vals.length; i++) {
+        const show = lower[i].indexOf(q) >= 0;
+        if (show) shown.push(i);
+        if (q) checked[i] = show;
+      }
+      vp.scrollTop = 0;
+      draw(); syncAll();
     });
+    draw(); syncAll();
     const ok = h('button.btn.primary', { type: 'button' }, 'OK');
     const cancel = h('button.btn', { type: 'button' }, 'Cancel');
     box.appendChild(h('div.menu-sep'));
@@ -385,11 +432,11 @@
     box.appendChild(h('div.btn-row.right', cancel, ok));
     cancel.addEventListener('click', close);
     ok.addEventListener('click', function () {
-      const chosen = cbs.filter(function (cb) { return cb.checked; }).map(function (cb) { return cb.dataset.v; });
+      const chosen = vals.filter(function (_v, i) { return checked[i]; });
       close();
-      if (chosen.length === cbs.length && !search.value) { if (cur && cur.values) S.set(off, null); return; }
+      if (chosen.length === vals.length && !search.value) { if (cur && cur.values) S.set(off, null); return; }
       S.set(off, { values: chosen });
-      announce(chosen.length + ' of ' + cbs.length + ' values shown');
+      announce(chosen.length + ' of ' + vals.length + ' values shown');
     });
     box.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') { e.stopPropagation(); close(); return; }

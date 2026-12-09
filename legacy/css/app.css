@@ -342,7 +342,7 @@ legend { font-size: 12px; color: var(--text-dim); padding: 0 4px; }
 .find-row { display: grid; grid-template-columns: 90px 70px 1fr; gap: 8px; padding: 2px 4px; cursor: pointer; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; }
 .find-row:hover { background: var(--hover); }
 .filter-pop { padding: 6px 10px 10px; width: 270px; display: flex; flex-direction: column; gap: 6px; }
-.filter-list { max-height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: 3px; padding: 4px 6px; display: flex; flex-direction: column; gap: 1px; }
+.filter-list { overflow: hidden; border: 1px solid var(--border); border-radius: 3px; padding: 4px 6px; display: flex; flex-direction: column; gap: 1px; }
 .menu-like { border: 0; background: transparent; text-align: left; padding: 4px 6px; cursor: pointer; border-radius: 3px; }
 .menu-like:hover:not(:disabled) { background: var(--hover); }
 .menu-like:disabled { opacity: .45; }
@@ -824,6 +824,11 @@ hr.sep { border: 0; border-top: var(--border-w) solid var(--border); margin: var
 .filter-pop .menu-like.checked::before { content: "✓ "; color: var(--accent); }
 .filter-count { color: var(--text-dim); font-size: var(--fs-xs); margin-left: auto; padding-left: var(--space-4); }
 .filter-pop .filter-list label.check { display: flex; align-items: center; gap: var(--space-2); }
+/* the value list draws only the rows in view: rows sit at their place over a pad as tall as the whole list */
+.filter-vp { position: relative; overflow: auto; flex: none; }
+.filter-pad { width: 1px; }
+.filter-pop .filter-list label.filter-row { position: absolute; left: 0; right: 0; height: 22px; white-space: nowrap; }
+.filter-row .filter-val { overflow: hidden; text-overflow: ellipsis; }
 .ff-preview { border-collapse: collapse; width: 100%; font-size: var(--fs-sm); margin: var(--space-3) 0; }
 .ff-preview th { text-align: left; font-weight: 600; color: var(--text-dim); border-bottom: 1px solid var(--border); padding: var(--space-2) var(--space-3); }
 .ff-preview td { border-bottom: 1px solid var(--border); padding: var(--space-2) var(--space-3); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
