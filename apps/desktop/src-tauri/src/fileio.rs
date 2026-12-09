@@ -98,7 +98,7 @@ fn open_bytes(fmt: &str, bytes: &[u8], name: &str) -> Res<Opened> {
 }
 
 /// A built file and, for workbook formats, the read-back check (`OX.Persistence.validateExport`).
-fn build(fmt: &str, payload: &[u8], _check: bool) -> Res<(Vec<u8>, Option<J>)> {
+fn build(fmt: &str, payload: &[u8], check: bool) -> Res<(Vec<u8>, Option<J>)> {
     let (book, computed) = io_native::parse_payload(payload).map_err(internal)?;
     if book.sheets.is_empty() {
         return Err(internal("the workbook has no sheets"));
@@ -108,6 +108,12 @@ fn build(fmt: &str, payload: &[u8], _check: bool) -> Res<(Vec<u8>, Option<J>)> {
         "csv" | "tsv" => {
             let rows = io_csv::export::sheet_to_rows(&book.view(0, &computed), false);
             Ok((io_csv::export::to_bytes(&rows, if fmt == "tsv" { "\t" } else { "," }, true), None))
+        }
+        // the whole workbook; then read back and compared, as the page checks a file before writing it
+        "ods" => {
+            let bytes = io_ods::write::write(&book, &computed, &io_ods::write::now_iso()).map_err(internal)?;
+            let report = check.then(|| io_ods::write::validate(&book, &bytes));
+            Ok((bytes, report))
         }
         _ => Err(internal(format!("no Rust writer for {fmt}"))),
     }

@@ -1,6 +1,6 @@
 // Workbook files read and written in Rust (legacy/ts/ui/rustio.ts, apps/desktop/src-tauri/src/fileio.rs), checked
 // in the app through its real paths: File › Open (JSON, .ods; delimited text through the Import Text wizard), Save to the
-// file's handle (JSON, CSV, TSV), Data › Get Data › From JSON, the JavaScript fallback when Rust fails inside,
+// file's handle (JSON, CSV, TSV, .ods), Data › Get Data › From JSON, the JavaScript fallback when Rust fails inside,
 // errors in the file, and timings. Every result is compared with what the JavaScript path gives in the same page;
 // the timings run the same app path twice, once with Rust and once falling back to JavaScript (OX.RustIO.failInside).
 //   python3 -I tests/io/make_app_files.py DIR
@@ -67,6 +67,15 @@ const openFile = async (p, setup) => {
 /** Runs `fn` with Rust failing inside for commands matching `re` (the JavaScript path runs instead). */
 const viaJs = async (re, fn) => { OX.RustIO.failInside = re; try { return await fn(); } finally { OX.RustIO.failInside = null; } };
 const snap = wb => OX.Native.serialize(wb) + '\n' + JSON.stringify(wb.importWarnings || []);
+/** An .ods package's files as text, in order (meta.xml's time stamps, the time of writing, left out). */
+const odsParts = bytes => {
+  const z = OX.Zip.read(bytes);
+  return Object.keys(z).map(n => {
+    let t = OX.Utf8.decode(z[n]);
+    if (n === 'meta.xml') t = t.replace(/<meta:creation-date>[^<]*<\/meta:creation-date><dc:date>[^<]*<\/dc:date>/, '');
+    return n + '\n' + t;
+  }).join('\n');
+};
 
 // the files on the command line open by themselves at start: JSON through Rust, text in the wizard
 const JSONS = FILES.filter(p => /\.(json|ods)$/.test(p)).length;
@@ -190,6 +199,17 @@ const odsRust = snap(app.wb);
 expect('rt.ods opened through Rust', app.fileFormat === 'ods' && S.last.fmt === 'ods' && app.sheet.getValue(0, 0) === 42);
 await viaJs(/^io_open$/, () => openFile(RT));
 expect('the JavaScript reader gives the same workbook', snap(app.wb) === odsRust);
+// Save as .ods: Rust writes the package the page writes, checked by reading it back first
+{
+  app.fileHandle = new OX.BigUI.NativeFileHandle(RT);
+  const saves = S.save.rust;
+  expect('saved rt.ods through Rust', (await app.saveAs('ods', 'rt', true)) === true && S.save.rust === saves + 1 && app.fileFormat === 'ods');
+  const rs = await bytesOf(RT), js = OX.ODS.write(app.wb);
+  expect('the package holds what the JavaScript writer writes (' + rs.length + ' bytes; JavaScript ' + js.length + ')', odsParts(rs) === odsParts(js));
+  expect('mimetype is the first entry, stored', Object.keys(OX.Zip.read(rs))[0] === 'mimetype' && rs[8] === 0 && rs[9] === 0);
+  expect('the page reads it back to the same workbook as its own file', snap(OX.ODS.read(rs)) === snap(OX.ODS.read(js)));
+  expect('an AutoSave (quiet) save goes through Rust and resolves true', (await app.saveAs('ods', 'rt', true, true)) === true && S.save.rust === saves + 2);
+}
 // a file that is not a zip: the page's message, no fallback
 const fb = S.fallbacks.length, nAlerts = alerts.length;
 await writeRaw(RT, 'not a zip');
@@ -245,6 +265,16 @@ const odsInside = S.last.rustMs, odsPage = S.last.pageMs, odsSnap = snap(app.wb)
 const odsJs = await viaJs(/^io_open$/, () => openFile(BIGODS));
 expect('big.ods (' + odsCells + ' cells) opens to the same workbook either way', snap(app.wb) === odsSnap);
 timing('ods open  ' + base(BIGODS) + ' (' + odsCells + ' cells)', odsOpen, odsJs, odsInside, odsPage);
+app.fileHandle = new OX.BigUI.NativeFileHandle(OUT);
+t0 = performance.now();
+expect('saved big.ods as .ods through Rust (the read-back check: structure only above 300k cells)', (await app.saveAs('ods', 'out', true)) === true);
+const odsSave = performance.now() - t0, odsSaveInside = S.last.rustMs;
+app.fileHandle = new OX.BigUI.NativeFileHandle(OUT2);
+t0 = performance.now();
+await viaJs(/^io_prepare$/, () => app.saveAs('ods', 'out2', true));
+const odsSaveJs = performance.now() - t0;
+expect('both wrote the same package', odsParts(await bytesOf(OUT)) === odsParts(await bytesOf(OUT2)));
+timing('ods save  (' + odsCells + ' cells)', odsSave, odsSaveJs, odsSaveInside);
 // leave the placeholders valid for the next run (the app opens them at start)
 await writeRaw(OUT, '[{"a": 1}]\n');
 await writeRaw(OUT2, '[{"a": 1}]\n');

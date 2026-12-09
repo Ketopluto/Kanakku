@@ -831,7 +831,10 @@ impl<'a> Handler<'a> for Reader<'a> {
                 return true;
             }
             "table:table" => {
-                self.finish_table(el);
+                // a table closed inside the sheet's table (a damaged file) ends the sheet; what the sheet holds
+                // is read from the sheet's own element, as the page does (its children so far)
+                let outer = (1..stack.len()).rev().find(|&i| stack[i].q == "table:table" && stack[i - 1].q == "office:spreadsheet");
+                self.finish_table(outer.map_or(el, |i| &stack[i]));
                 return true;
             }
             _ => {}
@@ -1149,10 +1152,10 @@ impl<'a> Reader<'a> {
                     }
                     if span {
                         self.st.as_mut().expect("table").merges.push(Rect {
-                            r1: r as u32,
-                            c1: cc as u32,
-                            r2: (max_r - 1.0).min(r + rsp - 1.0) as u32,
-                            c2: (max_c - 1.0).min(cc + cs - 1.0) as u32,
+                            r1: r,
+                            c1: cc,
+                            r2: (max_r - 1.0).min(r + rsp - 1.0),
+                            c2: (max_c - 1.0).min(cc + cs - 1.0),
                         });
                     }
                     cc += 1.0;
@@ -1174,10 +1177,10 @@ impl<'a> Reader<'a> {
                     let mut cc = it.c;
                     while cc < max_c.min(it.c + it.rep) {
                         t.merges.push(Rect {
-                            r1: r as u32,
-                            c1: cc as u32,
-                            r2: (max_r - 1.0).min(r + rsp - 1.0) as u32,
-                            c2: (max_c - 1.0).min(cc + cs - 1.0) as u32,
+                            r1: r,
+                            c1: cc,
+                            r2: (max_r - 1.0).min(r + rsp - 1.0),
+                            c2: (max_c - 1.0).min(cc + cs - 1.0),
                         });
                         cc += 1.0;
                     }

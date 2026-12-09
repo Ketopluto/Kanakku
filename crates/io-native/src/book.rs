@@ -143,17 +143,18 @@ impl Cell {
     }
 }
 
-/// A rectangle (merges, print areas): rows and columns, inclusive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A merged range: rows and columns, inclusive. Numbers as the page holds them (a file the page read may give
+/// a span past the sheet's edge or backwards; the page keeps it as it is).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     /// Top row.
-    pub r1: u32,
+    pub r1: f64,
     /// Left column.
-    pub c1: u32,
+    pub c1: f64,
     /// Bottom row.
-    pub r2: u32,
+    pub r2: f64,
     /// Right column.
-    pub c2: u32,
+    pub c2: f64,
 }
 
 /// A sheet. The fields are those of the page's `OX.Sheet`, in its order.
@@ -459,7 +460,15 @@ impl Book {
                 if j > 0 {
                     sheets.push(',');
                 }
-                sheets.push_str(&format!("{{\"r1\":{},\"c1\":{},\"r2\":{},\"c2\":{}}}", m.r1, m.c1, m.r2, m.c2));
+                sheets.push_str("{\"r1\":");
+                write_num(&mut sheets, m.r1);
+                sheets.push_str(",\"c1\":");
+                write_num(&mut sheets, m.c1);
+                sheets.push_str(",\"r2\":");
+                write_num(&mut sheets, m.r2);
+                sheets.push_str(",\"c2\":");
+                write_num(&mut sheets, m.c2);
+                sheets.push('}');
             }
             sheets.push_str("],\"freezeRows\":");
             write_num(&mut sheets, sh.freeze_rows);
@@ -686,10 +695,10 @@ impl Book {
                             .iter()
                             .filter_map(|m| {
                                 Some(Rect {
-                                    r1: m.get("r1").and_then(as_index)?,
-                                    c1: m.get("c1").and_then(as_index)?,
-                                    r2: m.get("r2").and_then(as_index)?,
-                                    c2: m.get("c2").and_then(as_index)?,
+                                    r1: m.get("r1").and_then(J::num)?,
+                                    c1: m.get("c1").and_then(J::num)?,
+                                    r2: m.get("r2").and_then(J::num)?,
+                                    c2: m.get("c2").and_then(J::num)?,
                                 })
                             })
                             .collect();

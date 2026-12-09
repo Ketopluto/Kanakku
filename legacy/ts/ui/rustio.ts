@@ -29,7 +29,7 @@
   /** Delimited text: opened through the Import Text wizard (js/ui/import.js textDialog). */
   const TEXT = /^(csv|tsv|txt|prn|tab)$/;
   /** Save As: formats Rust writes. */
-  const SAVE = /^(json|csv|tsv)$/;
+  const SAVE = /^(json|csv|tsv|ods)$/;
   const MIME: Record<string, string> = { json: 'application/json', csv: 'text/csv', tsv: 'text/csv', ods: 'application/vnd.oasis.opendocument.spreadsheet' };
   const WORKBOOK = /^(xlsx|osheet|ods)$/;
 

@@ -15,6 +15,7 @@
 
 pub mod js;
 pub mod read;
+pub mod write;
 pub mod xml;
 
 /// The crate's version, as built.

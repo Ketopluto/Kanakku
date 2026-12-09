@@ -288,6 +288,27 @@ def jobs_ods(d, cap, count, seed):
     for i in range(count):
         out.append({'k': 'ods_open', 'seed': seed * 500000 + i, 'in': os.path.join(t, 'g%d.ods' % i), 'out': os.path.join(t, 'g%d.out' % i)})
         out.append({'k': 'ods_open', 'seed': seed * 500000 + i, 'fuzz': True, 'in': os.path.join(t, 'f%d.ods' % i), 'out': os.path.join(t, 'f%d.out' % i)})
+    # saving: random workbooks (some large enough that the read-back check samples), compared entry by entry; then
+    # the page reads the file Rust wrote as it reads its own
+    for i in range(count):
+        opts = {'rows': 120, 'cols': 9} if i % 10 == 9 else {}
+        w = {'k': 'ods_write', 'seed': seed * 600000 + i, 'opts': opts, 'payload': os.path.join(t, 'w%d.payload' % i),
+             'jsods': os.path.join(t, 'w%d.js.ods' % i), 'rsods': os.path.join(t, 'w%d.rs.ods' % i), 'out': os.path.join(t, 'w%d.out' % i)}
+        out.append(w)
+        out.append(dict(w, k='ods_rt', out=os.path.join(t, 'w%d.rt' % i), phase=2))
+    # number formats as data styles: random codes built from format pieces
+    r = random.Random(seed * 77 + 5)
+    bits = ['0', '#', '?', ',', '.', '%', 'E+', 'E-', 'e+', '"lit"', '"$"', '\\x', '[Red]', '[h]', '[mm]', '[ss]', '[$€-407]', '[$USD]',
+            '[$-409]', 'y', 'yy', 'yyyy', 'm', 'mm', 'mmm', 'mmmm', 'mmmmm', 'd', 'dd', 'ddd', 'dddd', 'h', 'hh', 's', 'ss', '.0', '.00',
+            'AM/PM', 'a/p', 'am/pm', '@', ';', '_)', '*-', '$', '€', '£', '¥', '₹', ' ', '-', '/', ':', '(', ')', '"', '\\', '[', ']',
+            'General', 'x', 'ü', '0.00', '#,##0', '# ?/?', '?/8', '0.00E+00', 'h:mm', 'mm:ss', 'S', 'Y', 'D', 'M', 'H']
+    nfs = []
+    for i in range(count * 20):
+        nfs.append(''.join(r.choice(bits) for _ in range(1 + r.randrange(7))))
+    nf_in = os.path.join(t, 'nf.txt')
+    with open(nf_in, 'w', encoding='utf-8') as f:
+        f.write(json.dumps(nfs, ensure_ascii=False))
+    out.append({'k': 'ods_nf', 'in': nf_in, 'out': os.path.join(t, 'nf.out')})
     return out
 
 

@@ -51,6 +51,28 @@ function fuzzOds(bytes, seed) {
   return OX.Zip.write(list);
 }
 
+/** OX.Persistence.validateExport, taken from js/ui/persistence.js as it is (that file needs the page to load). */
+let validateExportFn = null;
+function validateExport(wb, fmt, bytes) {
+  if (!validateExportFn) {
+    const src = OX.Utf8.decode(bytesOf('js/ui/persistence.js'));
+    const a = src.indexOf('  function sameValue('), b = src.indexOf('  /** Ask before saving a file that failed validation. */');
+    if (a < 0 || b < a) throw new Error('validateExport not found in js/ui/persistence.js');
+    validateExportFn = new Function('OX', src.slice(a, b) + '\nreturn validateExport;')(OX);
+  }
+  return validateExportFn(wb, fmt, bytes);
+}
+/** A package's entries in order, as text; meta.xml's time stamps (the time of writing) as NOW. */
+function odsEntries(bytes) {
+  const z = OX.Zip.read(bytes);
+  const names = Object.keys(z);
+  return '#ENTRIES ' + names.join(',') + names.map(function (n) {
+    let t = OX.Utf8.decode(z[n]);
+    if (n === 'meta.xml') { const m = /<dc:date>([^<]*)<\/dc:date>/.exec(t); if (m) t = t.split('>' + m[1] + '<').join('>NOW<'); }
+    return '\n#ENTRY ' + n + '\n' + t;
+  }).join('');
+}
+
 const KINDS = {
   /** Opening a .json file: the .osheet document and the notes, or the error. */
   json_open: function (job) {
@@ -144,6 +166,29 @@ const KINDS = {
       const wb = OX.ODS.read(bytesOf(job.in));
       return OX.Native.serialize(wb) + '\n#NOTES ' + JSON.stringify(wb.importWarnings || []);
     } catch (e) { return errText(e); }
+  },
+  /** Saving a random workbook as .ods: writes what the page sends Rust (job.payload) and the page's file
+   * (job.jsods); returns the package's entries and the page's read-back check of it. */
+  ods_write: function (job) {
+    const wb = genBook(job.seed, job.opts);
+    writeFile(job.payload, OX.FilePayload.build(wb));
+    const bytes = OX.ODS.write(wb);
+    writeFile(job.jsods, bytes);
+    return odsEntries(bytes) + '\n#CHECK ' + JSON.stringify(validateExport(wb, 'ods', bytes));
+  },
+  /** Number format codes (job.in: a JSON list) as ODS data styles: [kind, currency code, xml] per line. */
+  ods_nf: function (job) {
+    return JSON.parse(OX.Utf8.decode(bytesOf(job.in))).map(function (nf) {
+      try { const d = OX.ODS._nfToDataStyle(nf, 'N1'); return JSON.stringify([d.kind, d.code || null, d.xml]); } catch (e) { return errText(e); }
+    }).join('\n');
+  },
+  /** (after the Rust side) The page reads the file Rust wrote (job.rsods) as it reads its own (job.jsods). */
+  ods_rt: function (job) {
+    const one = function (p) {
+      try { const wb = OX.ODS.read(bytesOf(p)); return OX.Native.serialize(wb) + '\n#NOTES ' + JSON.stringify(wb.importWarnings || []); } catch (e) { return errText(e); }
+    };
+    const a = one(job.jsods), b = one(job.rsods);
+    return a === b ? 'SAME' : 'JS:\n' + a + '\n#RUST:\n' + b;
   },
   /** Exporting the active sheet of a random workbook as JSON: writes what the page sends Rust (job.payload) and
    * returns the text the page writes. */

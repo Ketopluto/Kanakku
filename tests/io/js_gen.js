@@ -78,8 +78,8 @@ function genBook(seed, opts) {
         if (R.chance(0.15)) { const b = { s: R.pick(['thin', 'medium', 'thick', 'double', 'dashed', 'dotted', 'hair']), c: R.pick(GEN_COLORS) }; patch[R.pick(['bl', 'br', 'bt', 'bb'])] = b; }
         wb.setStyle(sh, r, c, OX.Style.merge(sh.styleAt(r, c), patch));
       }
-      if (R.chance(0.3)) sh.colStyles.set(R.int(cols + 2), OX.Style.intern({ nf: R.pick(GEN_NF) }));
-      if (R.chance(0.3)) sh.rowStyles.set(R.int(rows + 2), OX.Style.intern({ b: true, nf: R.pick(GEN_NF) }));
+      if (R.chance(0.3)) { const k = R.int(cols + 2), st = OX.Style.intern({ nf: R.pick(GEN_NF) }); if (st) sh.colStyles.set(k, st); } // (the page never keeps a null style: setMapValue deletes it)
+      if (R.chance(0.3)) { const k = R.int(rows + 2), st = OX.Style.intern({ b: true, nf: R.pick(GEN_NF) }); if (st) sh.rowStyles.set(k, st); }
       if (R.chance(0.3)) wb.setNote(sh, R.int(rows), R.int(cols), R.pick(['note', 'two\nlines', 'x  y', 'ünï']));
       if (R.chance(0.3)) sh.colWidths.set(R.int(cols + 2), R.pick([20, 100, 150.5, 64]));
       if (R.chance(0.3)) sh.rowHeights.set(R.int(rows + 2), R.pick([10, 30, 45, 20]));
