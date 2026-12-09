@@ -21,7 +21,7 @@ for dpr in ${DPRS:-1 2}; do for theme in ${THEMES:-light dark}; do
   PROFILE=$(mktemp -d)
   res=$("$CHROME" --headless=new --disable-gpu --user-data-dir="$PROFILE" --force-device-scale-factor=$dpr --window-size=1800,900 --virtual-time-budget=60000 --dump-dom "file://$PWD/$OUT?theme=$theme" 2>/dev/null | sed -n '/<pre id="glitch-results">/,/<\/pre>/p' | sed 's/<[^>]*>//g; s/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g; s/&quot;/"/g')
   rm -rf "$PROFILE"
-  echo "== ${dpr}x $theme ($(echo "$res" | grep -c "^ok   ") ok)"; echo "$res" | grep -v "^ok   "
+  echo "== ${dpr}x $theme ($(echo "$res" | grep -c "^ok   ") ok)"; echo "$res" | grep -v "^ok   " ; echo "$res" | grep -E "(menus|dialogs|panes) \(" | sed "s/.*ok   /ok   /" | cut -c1-220
   echo "$res" | grep -q "^DONE" && ! echo "$res" | grep -q "FAIL" || st=1
 done; done
 rm -f $SHIM $OUT $CHECK

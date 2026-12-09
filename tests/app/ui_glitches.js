@@ -11,6 +11,7 @@
 await table();
 const app = OX.app, R = OX.Ribbon;
 app.setWorkbook(OX.Workbook.create(1));
+const wb = app.wb, sh = app.sheet;
 await sleep(150);
 // two frames (layout settled); a timer too, as headless Chrome under virtual time may not paint frames
 const raf = () => new Promise(r => { let done = false; const go = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(() => requestAnimationFrame(go)); setTimeout(go, 40); });
@@ -68,7 +69,11 @@ function checkPanel(where, panel, bad) {
 
 // ----- the ribbon: every tab at every width -----
 const body = document.getElementById('ribbon');
-const tabs = Array.from(document.querySelectorAll('#ribbon-tabs .rtab')).filter(b => !b.classList.contains('file') && shown(b));
+// every tab: File, the usual ones, and the contextual ones (Table Design, PivotTable, Chart, Shape) shown for
+// the check as if their object were selected
+const ctxTabs = Array.from(document.querySelectorAll('#ribbon-tabs .rtab.contextual'));
+ctxTabs.forEach(b => { b.hidden = false; });
+const tabs = Array.from(document.querySelectorAll('#ribbon-tabs .rtab')).filter(b => shown(b));
 const heights = new Set();
 const widths = [1700, 1290, 1000, 760];
 for (const tb of tabs) {
@@ -85,10 +90,11 @@ for (const tb of tabs) {
   body.style.width = ''; body.style.maxWidth = ''; R.fit(); await raf();
   ok(!bad.length, tb.textContent.trim() + ': no overlaps, cut labels, missing or mis-sized icons, rows off line', [...new Set(bad)].slice(0, 8).join('; '));
 }
+ctxTabs.forEach(b => { b.hidden = true; });
 ok(heights.size === 1, 'the ribbon is one height on every tab and width', [...heights].join(', '));
 {
-  const ts = tabs.map(rect), bad = [];
-  for (let i = 0; i + 1 < ts.length; i++) if (ts[i].right > ts[i + 1].left + 1) bad.push(name(tabs[i]));
+  const vis = tabs.filter(shown), ts = vis.map(rect), bad = [];
+  for (let i = 0; i + 1 < ts.length; i++) if (ts[i].right > ts[i + 1].left + 1) bad.push(name(vis[i]) + ' ' + Math.round(ts[i].left) + '-' + Math.round(ts[i].right) + ' / ' + name(vis[i + 1]) + ' ' + Math.round(ts[i + 1].left));
   const mids = ts.map(r => (r.top + r.bottom) / 2);
   ok(!bad.length && Math.max(...mids) - Math.min(...mids) <= 1, 'the ribbon\'s tabs sit in one line without overlapping', bad.join(', '));
 }
@@ -122,6 +128,135 @@ checkBar('the sheet tabs and the new-sheet button in line', document.querySelect
   [...document.querySelectorAll('.sheet-tab'), '#add-sheet'], 2);
 checkBar('the status bar in line', document.getElementById('statusbar'),
   Array.from(document.getElementById('statusbar').children), 3);
+
+
+// ----- menus: inside the window, labels whole and lined up, shortcuts in one column -----
+const inWindow = (r) => r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1;
+const closeMenus = async () => { if (OX.Menu && OX.Menu.closeFrom) OX.Menu.closeFrom(0); document.querySelectorAll('.menu').forEach(m => m.remove()); await raf(); };
+function checkMenu(where, menu, bad) {
+  const mr = rect(menu);
+  if (!inWindow(mr)) bad.push(where + ': the menu leaves the window');
+  const items = Array.from(menu.querySelectorAll(':scope > .menu-item, :scope .menu-item')).filter(shown);
+  const lefts = [], rights = [];
+  for (const it of items) {
+    const l = it.querySelector('.mi-label'), sc = it.querySelector('.mi-shortcut');
+    if (l && shown(l)) { if (clipped(l)) bad.push(where + ': "' + l.textContent + '" is cut off'); lefts.push(Math.round(rect(l).left)); }
+    if (sc && sc.textContent.trim() && shown(sc)) rights.push(Math.round(rect(sc).right));
+    const ir = rect(it);
+    if (ir.right > mr.right + 1 || ir.left < mr.left - 1) bad.push(where + ': "' + name(it) + '" sticks out of the menu');
+  }
+  if (lefts.length > 1 && Math.max(...lefts) - Math.min(...lefts) > 1) bad.push(where + ': its labels start at ' + Math.min(...lefts) + '..' + Math.max(...lefts));
+  if (rights.length > 1 && Math.max(...rights) - Math.min(...rights) > 1) bad.push(where + ': its shortcuts end at ' + Math.min(...rights) + '..' + Math.max(...rights));
+  for (const el of menu.querySelectorAll(':scope > *')) if (shown(el) && (rect(el).right > mr.right + 1)) bad.push(where + ': "' + name(el) + '" is wider than the menu');
+}
+{
+  const bad = []; let n = 0;
+  for (const tb of Array.from(document.querySelectorAll('#ribbon-tabs .rtab')).filter(b => shown(b) && !b.classList.contains('file'))) {
+    tb.click(); await raf(); R.fit(); await raf();
+    const panel = body.querySelector('.rpanel.active');
+    const openers = Array.from(panel.querySelectorAll('.rbtn.has-menu, .rdrop')).filter(shown);
+    for (const b of openers) {
+      await closeMenus();
+      b.click(); await raf();
+      const menu = Array.from(document.querySelectorAll('.menu')).filter(shown).pop();
+      if (!menu) continue;
+      n++;
+      checkMenu(tb.textContent.trim() + ' › ' + name(b), menu, bad);
+    }
+    await closeMenus();
+  }
+  ok(!bad.length && n > 20, 'ribbon menus (' + n + '): inside the window, labels whole, shortcuts lined up', [...new Set(bad)].slice(0, 8).join('; '));
+}
+// the right-click menus: a cell, a sheet tab
+{
+  document.querySelector('#ribbon-tabs .rtab:not(.file)').click(); await raf();
+  const bad = [];
+  wb.tx('Typing', () => [['Name', 'Qty'], ['a', '1']].forEach((row, r) => row.forEach((t, c) => wb.setInput(sh, r, c, t))));
+  app.grid.select(0, 0); app.grid.select(1, 1, true);
+  const sc = app.grid.scroller, gr = rect(sc);
+  for (const [where, el, x, y] of [['the cell menu', sc, gr.left + 120, gr.top + 60], ['the cell menu near the window\'s corner', sc, gr.right - 20, gr.bottom - 20], ['the sheet tab menu', document.querySelector('.sheet-tab'), 0, 0]]) {
+    await closeMenus();
+    const r = rect(el);
+    el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x || r.left + 10, clientY: y || r.top + 5 }));
+    await raf();
+    const menu = Array.from(document.querySelectorAll('.menu')).filter(shown).pop();
+    if (!menu) { bad.push(where + ' didn\'t open'); continue; }
+    checkMenu(where, menu, bad);
+  }
+  await closeMenus();
+  ok(!bad.length, 'right-click menus: inside the window, labels whole, shortcuts lined up', bad.slice(0, 8).join('; '));
+}
+
+// ----- dialogs and panes: parts don't overlap or stick out, text whole, buttons in line -----
+function checkBox(where, root, bad) {
+  const rr = rect(root);
+  if (!inWindow(rr)) bad.push(where + ': it leaves the window');
+  const scroller = root.querySelector('.dialog-body, .panel-body') || root;
+  if (scroller.scrollWidth > scroller.clientWidth + 1) bad.push(where + ': it scrolls sideways (' + (scroller.scrollWidth - scroller.clientWidth) + ' px)');
+  const leaves = Array.from(root.querySelectorAll('input:not([type=hidden]), select, textarea, button, .field-label, label, .tab-btn, h3, h4'))
+    .filter(e => shown(e) && !(e.matches('label') && e.querySelector('input, select, textarea')));
+  for (const e of leaves) {
+    const r = rect(e);
+    if (r.left < rr.left - 1 || r.right > rr.right + 1) bad.push(where + ': "' + name(e) + '" sticks out');
+    if (e.matches('button, .field-label, label, .tab-btn, h3, h4') && !e.querySelector('svg') && getComputedStyle(e).textOverflow !== 'ellipsis' && e.scrollWidth > e.clientWidth + 1) bad.push(where + ': "' + name(e) + '" is cut off');
+  }
+  for (let i = 0; i < leaves.length; i++) for (let j = i + 1; j < leaves.length; j++) {
+    const a = leaves[i], b = leaves[j];
+    if (a.contains(b) || b.contains(a)) continue;
+    const ra = rect(a), rb = rect(b);
+    // a field scrolled out of a list's view isn't on screen
+    if (!inWindow(ra) || !inWindow(rb)) continue;
+    if (overlap(ra, rb) > 6) bad.push(where + ': "' + name(a) + '" and "' + name(b) + '" overlap');
+  }
+  const foot = root.querySelector('.dialog-foot, .dialog-buttons');
+  if (foot) {
+    const mids = Array.from(foot.querySelectorAll('button')).filter(shown).map(b => { const r = rect(b); return (r.top + r.bottom) / 2; });
+    if (mids.length > 1 && Math.max(...mids) - Math.min(...mids) > 2) bad.push(where + ': its buttons are off one line');
+  }
+}
+const closeDialogs = async () => {
+  document.querySelectorAll('.cmd-palette').forEach(p => p.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  for (const d of Array.from(document.querySelectorAll('.dialog'))) { const x = d.querySelector('.dialog-x'); if (x) x.click(); }
+  await raf();
+  document.querySelectorAll('.dialog-backdrop').forEach(b => b.remove());
+};
+{
+  // every command whose name ends in "…" opens a dialog; those reaching the file system or the network are left out
+  const skip = /open|save|import|export|print|recent|picture|image|load|install|browse|file|plugin|script|share|template|font size/i;
+  const cmds = OX.CommandRegistry.all().filter(c => /…$/.test(c.label || '') && !skip.test(c.id + ' ' + c.label) && typeof c.run === 'function');
+  const bad = [], seen = [];
+  for (const c of cmds) {
+    await closeDialogs(); await closeMenus();
+    app.grid.select(0, 0); app.grid.select(1, 1, true);
+    try { app.cmd(c.id); } catch (e) { continue; }
+    await raf(); await sleep(30);
+    const d = Array.from(document.querySelectorAll('.dialog')).filter(shown).pop();
+    if (!d) continue;
+    seen.push(c.label);
+    const tabsIn = Array.from(d.querySelectorAll('.tab-btn')).filter(shown);
+    if (tabsIn.length) for (const t of tabsIn) { t.click(); await raf(); checkBox(c.label + ' › ' + t.textContent.trim(), d, bad); }
+    else checkBox(c.label, d, bad);
+  }
+  await closeDialogs();
+  ok(!bad.length && seen.length >= 15, 'dialogs (' + seen.length + ' of ' + cmds.length + ' "…" commands opened one): nothing overlaps, sticks out, scrolls sideways or is cut off', [...new Set(bad)].slice(0, 10).join('; '));
+}
+{
+  const bad = [], seen = [];
+  const host = document.getElementById('side-panel');
+  const panes = [['showComments'], ['compatNotes'], ['pluginManager'], ['watchWindow']];
+  if (OX.PivotUI) panes.push([() => OX.PivotUI.create(app, 'A1:B2', { sheet: app.sheet, r: 0, c: 5 }, { rows: ['Name'], values: [{ field: 'Qty', agg: 'sum' }] }, { openPanel: true }), 'PivotTable Fields']);
+  for (const [what, label] of panes) {
+    if (OX.Panels.close) OX.Panels.close();
+    await raf();
+    try { if (typeof what === 'function') what(); else if (OX.CommandRegistry.get(what)) app.cmd(what); else continue; } catch (e) { bad.push((label || what) + ' failed: ' + e.message); continue; }
+    await raf(); await sleep(30);
+    if (!host || !shown(host)) continue;
+    seen.push(label || what);
+    checkBox('the ' + (label || what) + ' pane', host, bad);
+  }
+  if (OX.Panels.close) OX.Panels.close();
+  ok(!bad.length && seen.length >= 3, 'side panes (' + seen.join(', ') + '): nothing overlaps, sticks out, scrolls sideways or is cut off', [...new Set(bad)].slice(0, 8).join('; '));
+}
 
 log(fails ? fails + ' FAILED' : 'all ok');
 log('DONE');

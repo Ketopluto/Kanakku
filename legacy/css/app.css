@@ -80,7 +80,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* ribbon */
 #ribbon-tabs { display: flex; gap: 2px; background: var(--chrome); padding: 4px 8px 0; flex: none; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
-.rtab { border: 0; background: transparent; padding: 6px 12px 7px; cursor: pointer; border-radius: 4px 4px 0 0; color: var(--text); white-space: nowrap; position: relative; }
+.rtab { flex: none; border: 0; background: transparent; padding: 6px 12px 7px; cursor: pointer; border-radius: 4px 4px 0 0; color: var(--text); white-space: nowrap; position: relative; }
 .rtab:hover { background: var(--hover); }
 .rtab.active { color: var(--brand); font-weight: 600; }
 :root[data-theme="dark"] .rtab.active { color: #6FCF97; }
@@ -110,6 +110,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
    stack or a row show only the icon (the name stays in the tooltip) */
 .rgroup.compact:not(:has(.rrow)):not(:has(.rcheck)) > .rgroup-items { display: grid; grid-auto-flow: column; grid-template-rows: repeat(3, auto); align-content: start; gap: 1px 3px; }
 .rgroup.compact > .rgroup-items > .rstack { grid-row: span 3; }
+.rgroup.compact > .rgroup-items > .rbtn-wrap > .rbtn { height: 23px; }
 .rgroup.compact .rbtn.big { flex-direction: row; min-height: 0; height: 23px; max-width: none; padding: 3px 5px; gap: 5px; }
 .rgroup.compact .rbtn.big .ricon { height: auto; }
 .rgroup.compact .rbtn.big .ricon svg { width: 16px; height: 16px; }
