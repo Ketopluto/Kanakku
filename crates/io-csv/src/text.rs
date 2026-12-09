@@ -907,21 +907,19 @@ pub fn load_new(book: &mut Book, si: usize, rows: &[Vec<String>], o: &LoadOpts) 
             }
             let s = if res.nf.is_none() && !header {
                 None
+            } else if let Some(x) = styles.iter().find(|x| x.1 == header && x.0 == res.nf) {
+                x.2
             } else {
-                if let Some(x) = styles.iter().find(|x| x.1 == header && x.0 == res.nf) {
-                    x.2
-                } else {
-                    let mut patch = Vec::new();
-                    if header {
-                        patch.push(("b".to_string(), J::Bool(true)));
-                    }
-                    if let Some(nf) = &res.nf {
-                        patch.push(("nf".to_string(), J::Str(nf.clone())));
-                    }
-                    let id = book.intern(patch);
-                    styles.push((res.nf.clone(), header, id));
-                    id
+                let mut patch = Vec::new();
+                if header {
+                    patch.push(("b".to_string(), J::Bool(true)));
                 }
+                if let Some(nf) = &res.nf {
+                    patch.push(("nf".to_string(), J::Str(nf.clone())));
+                }
+                let id = book.intern(patch);
+                styles.push((res.nf.clone(), header, id));
+                id
             };
             let v = match res.v {
                 V::Null => None,
