@@ -490,7 +490,7 @@
     const c = function (id) { return function () { app.cmd(id); }; };
     const ps = function () { return PS.get(app.sheet); };
     return { id: 'pageLayout', label: 'Page Layout', groups: [
-      { label: 'Page Setup', items: [
+      { label: 'Page Setup', launch: { title: 'Page Setup', run: c('pageLayout.pageSetup') }, items: [
         { big: true, icon: 'plMargins', label: 'Margins', menu: function () {
           const cur = marginPreset(ps());
           return Object.keys(MARGINS).map(function (k) { const m = MARGINS[k].m; return { label: MARGINS[k].label + '   (T ' + m.top + '" B ' + m.bottom + '" L ' + m.left + '" R ' + m.right + '")', checked: cur === k, action: c('pageLayout.margins.' + k) }; })
@@ -504,12 +504,12 @@
         { big: true, icon: 'plHeader', label: 'Header & Footer', cmd: 'pageLayout.headerFooter' },
         { stack: [{ icon: 'format', label: 'Page Setup…', cmd: 'pageLayout.pageSetup' }] }
       ] },
-      { label: 'Scale to Fit', items: [
+      { label: 'Scale to Fit', launch: { title: 'Page Setup: Page', run: c('pageLayout.pageSetup') }, items: [
         { row: [{ select: 'plWidth', width: 150, options: FIT_OPTS, onChange: function (v) { setFit(app, 'w', v); } }] },
         { row: [{ select: 'plHeight', width: 150, options: FIT_OPTS, onChange: function (v) { setFit(app, 'h', v); } }] },
         { row: [{ select: 'plScale', width: 150, editable: true, options: ['100%', '90%', '75%', '50%', '25%'], onChange: function (v) { setScale(app, v); } }] }
       ] },
-      { label: 'Sheet Options', items: [
+      { label: 'Sheet Options', launch: { title: 'Page Setup: Sheet', run: c('pageLayout.printTitles') }, items: [
         { check: 'View Gridlines', get: function () { return app.sheet.showGrid !== false; }, cmd: 'gridlines' },
         { check: 'Print Gridlines', get: function () { return ps().gridlines; }, cmd: 'pageLayout.printGridlines' },
         { check: 'Print Headings', get: function () { return ps().headings; }, cmd: 'pageLayout.printHeadings' }

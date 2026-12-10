@@ -266,7 +266,10 @@
       }
       if (quiet) { discard(); return false; }
       const accept: Record<string, string[]> = {}; accept[MIME[fmt]] = ['.' + fmt];
-      return (window as Any).showSaveFilePicker({ suggestedName: filename, types: [{ description: fmt.toUpperCase() + ' file', accept: accept }] })
+      // a file already picked in Save As (the desktop's system dialog) is written without asking again
+      const picked = (app as Any)._pickedHandle;
+      (app as Any)._pickedHandle = null;
+      return (picked ? Promise.resolve(picked) : (window as Any).showSaveFilePicker({ suggestedName: filename, types: [{ description: fmt.toUpperCase() + ' file', accept: accept }] }))
         .then(function (fh: Any) {
           return commit(fh.path).then(function (ms) {
             if (WORKBOOK.test(fmt)) { app.fileHandle = fh; name = (fh.name || filename).replace(/\.[^.]+$/, ''); }

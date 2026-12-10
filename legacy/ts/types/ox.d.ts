@@ -203,9 +203,18 @@ declare namespace OX {
   };
   const Dialogs: {
     dialog(opts: { title: string; width?: number; body: unknown; buttons: DialogButton[]; modeless?: boolean }): DialogHandle;
-    alert(msg: string): void;
+    alert(msg: string, title?: string | null, onClose?: () => void): void;
     confirm(msg: string, onYes: () => void, title?: string): void;
     shortcuts(app: App): void;
+  };
+  /** Typed font names and sizes, checked as Excel checks them (js/ui/dialogs.js). */
+  const Fonts: {
+    LIST: string[];
+    find(v: unknown): string | null;
+    complete(typed: string): string | null;
+    size(v: unknown): { value?: number; error?: string };
+    notFound(v: unknown): string;
+    autocomplete(inp: HTMLInputElement): void;
   };
   const BigUI: {
     isBig(sheet: Sheet): boolean;

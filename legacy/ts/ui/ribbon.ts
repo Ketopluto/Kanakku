@@ -343,10 +343,11 @@
             { icon: 'painter', label: 'Format Painter', cmd: 'formatPainter' }
           ] }
         ] },
-        { label: 'Font', items: [
+        { label: 'Font', launch: { title: 'Format Cells: Font' + (OX.isMac ? '' : ' (Ctrl+Shift+F)'), run: function () { app.cmd('formatCells', 'font'); } }, items: [
           { row: [
-            { select: 'font', options: FONTS, width: 108, onChange: function (v?: Any) { app.cmd('fontFamily', v); }, editable: true },
-            { select: 'size', options: SIZES, width: 48, onChange: function (v?: Any) { app.cmd('fontSize', v); }, editable: true },
+            { select: 'font', options: FONTS, width: 108, onChange: function (v?: Any) { app.cmd('fontFamily', v); }, editable: true, autocomplete: true,
+              validate: function (v?: Any) { const f = OX.Fonts.find(v); return f ? { value: f } : { error: OX.Fonts.notFound(v) }; } },
+            { select: 'size', options: SIZES, width: 56, onChange: function (v?: Any) { app.cmd('fontSize', v); }, editable: true, validate: function (v?: Any) { return OX.Fonts.size(v); } },
             { icon: 'grow', cmd: 'growFont', title: 'Increase Font Size' }, { icon: 'shrink', cmd: 'shrinkFont', title: 'Decrease Font Size' }
           ] },
           { row: [
@@ -359,24 +360,24 @@
             { icon: 'fontColor', title: 'Font Color', color: 'font', split: function () { app.cmd('fontColor', app.lastFont === undefined ? '#FF0000' : app.lastFont); }, palette: function (v?: Any) { app.lastFont = v; app.cmd('fontColor', v); } }
           ] }
         ] },
-        { label: 'Alignment', items: [
+        { label: 'Alignment', launch: { title: 'Format Cells: Alignment', run: function () { app.cmd('formatCells', 'align'); } }, items: [
           { row: [
             { icon: 'alignTop', cmd: 'alignTop', title: 'Top Align', active: function (st?: Any) { return st.va === 'top'; } },
             { icon: 'alignMiddle', cmd: 'alignMiddle', title: 'Middle Align', active: function (st?: Any) { return st.va === 'middle' || st.va === 'center'; } },
             { icon: 'alignBottom', cmd: 'alignBottom', title: 'Bottom Align', active: function (st?: Any) { return !st.va || st.va === 'bottom'; } },
-            { icon: 'wrap', cmd: 'wrap', label: 'Wrap Text', toggle: 'wrap' }
+            { icon: 'wrap', cmd: 'wrap', title: 'Wrap Text', toggle: 'wrap' }
           ] },
           { row: [
             { icon: 'alignLeft', cmd: 'alignLeft', title: 'Align Left', active: function (st?: Any) { return st.ha === 'left'; } },
             { icon: 'alignCenter', cmd: 'alignCenter', title: 'Center', active: function (st?: Any) { return st.ha === 'center'; } },
             { icon: 'alignRight', cmd: 'alignRight', title: 'Align Right', active: function (st?: Any) { return st.ha === 'right'; } },
             { icon: 'indentDec', cmd: 'indentDec', title: 'Decrease Indent' }, { icon: 'indentInc', cmd: 'indentInc', title: 'Increase Indent' },
-            { icon: 'merge', label: 'Merge & Center', cmd: 'mergeCenter', menu: function () { return [
+            { icon: 'merge', title: 'Merge & Center', cmd: 'mergeCenter', menu: function () { return [
               { label: 'Merge & Center', action: c('mergeCenter') }, { label: 'Merge Across', action: c('mergeAcross') },
               { label: 'Merge Cells', action: c('mergeCells') }, { label: 'Unmerge Cells', action: c('unmerge') }]; } }
           ] }
         ] },
-        { label: 'Number', items: [
+        { label: 'Number', launch: { title: 'Format Cells: Number (' + (OX.isMac ? '⌘1' : 'Ctrl+1') + ')', run: function () { app.cmd('formatCells', 'number'); } }, items: [
           { row: [{ select: 'numfmt', options: NUMFMTS.map(function (x?: Any) { return x[0]; }).concat(<Any[]>['More Number Formats…']), width: 112, onChange: function (v?: Any) {
             if (v === 'More Number Formats…') { app.cmd('formatCells', 'number'); return; }
             const f = NUMFMTS.find(function (x?: Any) { return x[0] === v; }); if (f) app.cmd('numberFormat', f[1]);
@@ -441,7 +442,7 @@
       ] },
       { id: 'insert', label: 'Insert', groups: [
         { label: 'Tables', items: [{ big: true, icon: 'pivot', label: 'PivotTable', cmd: 'pivot' }, { big: true, icon: 'pv_recommend', label: 'Recommended PivotTables', cmd: 'pivot.recommended' }] },
-        { label: 'Charts', items: [
+        { label: 'Charts', launch: { title: 'See All Charts', run: function () { app.cmd('chart.recommended'); } }, items: [
           { big: true, icon: 'ch_recommend', label: 'Recommended Charts', cmd: 'chart.recommended' },
           { big: true, icon: 'chartColumn', label: 'Column', cmd: 'chart', arg: 'column', menu: function () { return chartMenu(app, ['column', 'column-stacked', 'column-percent']); } },
           { big: true, icon: 'chartBar', label: 'Bar', cmd: 'chart', arg: 'bar', menu: function () { return chartMenu(app, ['bar', 'bar-stacked', 'bar-percent']); } },
@@ -712,6 +713,17 @@
       const lab = document.createElement('div');
       lab.className = 'rgroup-label';
       lab.textContent = g.label;
+      // the dialog launcher: the little arrow in the group's corner that opens the full dialog, as in Excel
+      if (g.launch) {
+        const lb = document.createElement('button');
+        lb.type = 'button'; lb.className = 'rgroup-launch'; lb.title = g.launch.title;
+        lb.setAttribute('aria-label', g.launch.title);
+        lb.innerHTML = '<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M1.5 1.5h4M1.5 1.5v4" fill="none" stroke="currentColor" stroke-width="1"/><path d="M3.5 3.5l5 5M8.5 4.5v4h-4" fill="none" stroke="currentColor" stroke-width="1"/></svg>';
+        lb.addEventListener('mousedown', function (e?: Any) { e.preventDefault(); });
+        lb.addEventListener('click', function () { g.launch.run(); });
+        lab.appendChild(lb);
+        el.classList.add('has-launch');
+      }
       el.appendChild(lab);
       // when the window is too narrow, the group folds into one button that opens its items (Ribbon.fit)
       const fold = document.createElement('button');
@@ -913,8 +925,15 @@
       dd.addEventListener('mousedown', function (e?: Any) { e.preventDefault(); });
       dd.addEventListener('click', open);
       if (!it.editable) inp.addEventListener('mousedown', function (e?: Any) { e.preventDefault(); open(); });
+      if (it.autocomplete) OX.Fonts.autocomplete(inp);
       inp.addEventListener('keydown', function (e?: Any) {
-        if (e.key === 'Enter') { e.preventDefault(); it.onChange(inp.value); app.focusGrid(); }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          // a typed value that can't be used says why (Excel's messages) and goes back to what was there
+          const r = it.validate ? it.validate(inp.value) : { value: inp.value };
+          if (r.error) { inp.blur(); Ribbon.refresh(app); OX.Dialogs.alert(r.error); return; }
+          inp.value = String(r.value); it.onChange(String(r.value)); app.focusGrid();
+        }
         if (e.key === 'Escape') { Ribbon.refresh(app); app.focusGrid(); }
       });
       Ribbon.selects[it.select] = inp;

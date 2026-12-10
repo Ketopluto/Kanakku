@@ -236,18 +236,37 @@ fn diag_script() -> Option<String> {
     Some(diag)
 }
 
+/// Whether a window of this content size (logical pixels), with its title bar and borders, fits the usable part
+/// of the main screen (the taskbar or Dock left out). One that doesn't opens maximized, as Excel does, so the sheet
+/// tabs and status bar are never under the taskbar: 1400 x 900 is too tall for a 1920 x 1080 screen at 125%.
+fn fits_screen(app: &tauri::App, w: f64, h: f64) -> bool {
+    app.primary_monitor().ok().flatten().is_none_or(|m| {
+        let area = m.work_area().size.to_logical::<f64>(m.scale_factor());
+        area.width >= w + 16.0 && area.height >= h + 48.0
+    })
+}
+
 /// Opens the main window; a test-profile run gets private, throwaway page storage (no session restore,
-/// nothing saved) and says so in its title.
+/// nothing saved) and says so in its title. Its web view also keeps its data in the test profile: on Windows,
+/// private mode still uses the app's own WebView2 folder, which one running copy locks, so a test run beside the
+/// user's Kanakku (or right after another test run) would otherwise get an empty window or none.
 fn open_main_window(app: &tauri::App, core: &str) -> tauri::Result<()> {
-    let test = test_profile().is_some();
+    let profile = test_profile();
+    let test = profile.is_some();
     let title =
         if test { format!("Kanakku — core {core} — TEST PROFILE") } else { format!("Kanakku — core {core}") };
-    tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+    let builder = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
         .title(title)
         .inner_size(1400.0, 900.0)
         .min_inner_size(720.0, 480.0)
-        .incognito(test)
-        .build()?;
+        .center()
+        .maximized(!fits_screen(app, 1400.0, 900.0))
+        .incognito(test);
+    let builder = match profile {
+        Some(p) => builder.data_directory(p.join("webview")),
+        None => builder,
+    };
+    builder.build()?;
     Ok(())
 }
 

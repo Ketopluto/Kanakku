@@ -172,6 +172,10 @@
     }
     return op;
   }
+  /** Whether the system asks for less motion (Windows: Animation effects off; macOS: Reduce motion). */
+  const motionQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  function reducedMotion(): boolean { return !!(motionQuery && motionQuery.matches); }
+
   class TextAtlas {
     static SIZE = 1024;
     static MAX_PAGES = 32;   // up to 32 x 4 MB
@@ -319,6 +323,9 @@
     cf: ((r: number, c: number) => Any) | null = null;
     visible: Visible | null = null;
     fillHandleRect: Box | null = null;
+    /** The selection box glides to its new cells (as Excel's does) instead of jumping: where it is drawn now,
+     *  where it's going, from where, since when; and the scroll it was measured at (a scroll snaps it). */
+    selGlide: { to: Box; shown: Box; t: number; scroll: string } | null = null;
     fillPreview: Rect | null = null;
     movePreview: Rect | null = null;
     dragging: string | null = null;
@@ -691,6 +698,7 @@
       }
       this.visible = { colsFrozen: colsFrozen, colsMain: colsMain, rowsFrozen: rowsFrozen, rowsMain: rowsMain };
 
+      this.glideSelection(sl, st);
       const regions: Region[] = [
         { rows: rowsMain, cols: colsMain, x: mainX0, y: mainY0, w: this.cssW - mainX0, h: this.cssH - mainY0 },
         { rows: rowsFrozen, cols: colsMain, x: mainX0, y: Y0, w: this.cssW - mainX0, h: this.frozenH },
@@ -957,7 +965,8 @@
         const lh = fontPx * 1.2;
         const total = lines.length * lh;
         let y;
-        if (va === 'top') y = t.y + pad + fontPx;
+        // lines that don't all fit start at the top, so the beginning of the text is what shows
+        if (va === 'top' || total > t.h - pad * 2) y = t.y + pad + fontPx;
         else if (va === 'middle' || va === 'center') y = t.y + (t.h - total) / 2 + fontPx * 0.95;
         else y = t.y + t.h - total - pad + fontPx;
         if (deco) { ctx.save(); ctx.beginPath(); ctx.rect(t.x, t.y, t.w - 1, t.h - 1); ctx.clip(); }
@@ -998,6 +1007,21 @@
       if (ha === 'right') x = t.x + t.w - pad - tw - indent;
       else if (ha === 'center') x = t.x + (t.w - tw) / 2;
       else x = t.x + pad + indent + iconW;
+      // right or centred text with no room on its left (the sheet's edge, a filled cell) would lose its
+      // beginning: it starts where the room starts instead, and runs on over empty cells to its right
+      if ((ha === 'right' || ha === 'center') && x < clipX1 + pad) {
+        x = clipX1 + pad + (clipX1 === t.x ? iconW : 0);
+        if (typeof v === 'string' && !t.merged) {
+          // from the cell's right edge past the cells the text already ran over, then on while they're empty
+          let c = t.c + 1, xr = t.x + t.w;
+          while (xr < clipX2) { xr += this.colAxis.sizeOf(c); c++; }
+          while (xr < this.cssW && c < X.MAX_COLS && xr < x + tw + pad) {
+            if (sh.getValue(t.r, c) !== null || inMerge(t.r, c)) break;
+            xr += this.colAxis.sizeOf(c); c++;
+          }
+          clipX2 = xr;
+        }
+      }
       let y;
       if (va === 'top') y = t.y + pad + fontPx * 0.9;
       else if (va === 'middle' || va === 'center') y = t.y + t.h / 2 + fontPx * 0.35;
@@ -1043,28 +1067,33 @@
 
     wrapLines(text: string, font: string, maxW: number): string[] {
       const out: string[] = [];
+      const self = this;
+      // a word starting a line that is still too wide breaks: each line takes the longest run of characters that
+      // fits (at least one); the width of a run only grows with its length, so a binary search finds it in a few
+      // measurements. Returns what is left of the word, to go on the line.
+      const startLine = function (w: string): string {
+        if (!w.trim() || self.measure(font, w) <= maxW) return w.trim() ? w : '';
+        const chars = Array.from(w);
+        let at = 0;
+        for (;;) {
+          let lo = at + 1, hi = chars.length;
+          while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (self.measure(font, chars.slice(at, mid).join('')) <= maxW) lo = mid; else hi = mid - 1; }
+          if (lo >= chars.length) return chars.slice(at).join('');
+          out.push(chars.slice(at, lo).join(''));
+          at = lo;
+        }
+      };
       const paras = text.split(/\r?\n/);
       for (let p = 0; p < paras.length; p++) {
         const words = paras[p]!.split(/(\s+)/);
-        let line = '';
+        let line = '', lead = true;
         for (let i = 0; i < words.length; i++) {
           const w = words[i]!;
-          const test = line + w;
-          if (this.measure(font, test) <= maxW || line === '') {
-            if (line === '' && this.measure(font, w) > maxW && w.trim()) {
-              // break a long word: each line takes the longest run of characters that fits (at least one); the
-              // width of a run only grows with its length, so a binary search finds it in a few measurements
-              const chars = Array.from(w);
-              let at = 0;
-              for (;;) {
-                let lo = at + 1, hi = chars.length;
-                while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (this.measure(font, chars.slice(at, mid).join('')) <= maxW) lo = mid; else hi = mid - 1; }
-                if (lo >= chars.length) { line = chars.slice(at).join(''); break; }
-                out.push(chars.slice(at, lo).join(''));
-                at = lo;
-              }
-            } else line = test;
-          } else { out.push(line.replace(/\s+$/, '')); line = w.trim() ? w : ''; }
+          if (lead && !w.trim()) { line += w; continue; }   // spaces that start a paragraph stay, as typed
+          lead = false;
+          if (line === '') line = startLine(w);
+          else if (this.measure(font, line + w) <= maxW) line += w;
+          else { out.push(line.replace(/\s+$/, '')); line = startLine(w); }
         }
         out.push(line.replace(/\s+$/, ''));
       }
@@ -1107,6 +1136,34 @@
       a.width = Math.max(0, Math.round(rc.w) - 1) + 'px'; a.height = Math.max(0, Math.round(rc.h) - 1) + 'px';
     }
 
+    /** Moves the selection box a step towards its cells each frame. Every edge closes the same share of its gap per
+     *  millisecond (an exponential chase), so the box moves smoothly in both directions at once and a new target
+     *  mid-way carries on from where it is, never starting over: after a click or an arrow key it settles in about
+     *  90 ms; during a drag it keeps about a frame behind the mouse. It snaps (no glide) for a scroll, several
+     *  ranges, a jump to another sheet and when the system asks for less motion. */
+    glideSelection(sl: number, st: number): void {
+      const ranges = this.sel.ranges;
+      if (ranges.length !== 1) { this.selGlide = null; return; }
+      const rr = ranges[0]!;
+      const to = this.cellRectScreen(rr.r1, rr.c1, Math.min(rr.r2, X.ROWS() - 1), Math.min(rr.c2, X.MAX_COLS - 1));
+      const scroll = this.sheet.id + ':' + sl + ':' + st + ':' + this.zoom;
+      const g = this.selGlide, now = performance.now();
+      const same = function (a: Box, b: Box): boolean { return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h; };
+      if (!g || g.scroll !== scroll || reducedMotion()) { this.selGlide = { to: to, shown: to, t: now, scroll: scroll }; return; }
+      // a box at rest starts moving one frame's worth, not by the time it sat still
+      if (same(g.shown, g.to) && !same(g.to, to)) g.t = now - 16.7;
+      g.to = to;
+      const dt = Math.min(50, Math.max(0, now - g.t));
+      g.t = now;
+      const drag = this.dragging === 'cells' || this.dragging === 'rows' || this.dragging === 'cols';
+      const k = 1 - Math.exp(-dt / (drag ? 16 : 30));
+      const sh = g.shown;
+      const n = { x: sh.x + (to.x - sh.x) * k, y: sh.y + (to.y - sh.y) * k, w: sh.w + (to.w - sh.w) * k, h: sh.h + (to.h - sh.h) * k };
+      const near = Math.abs(n.x - to.x) < 0.5 && Math.abs(n.y - to.y) < 0.5 && Math.abs(n.w - to.w) < 0.5 && Math.abs(n.h - to.h) < 0.5;
+      g.shown = near ? to : n;
+      if (!near) this.requestRender();
+    }
+
     drawSelection(_g: Region): void {
       const ctx = this.ctx, sh = this.sheet;
       const theme = this.app.theme;
@@ -1114,7 +1171,8 @@
       const ranges = this.sel.ranges;
       for (let i = 0; i < ranges.length; i++) {
         const rr = ranges[i]!;
-        const rc = this.cellRectScreen(rr.r1, rr.c1, Math.min(rr.r2, X.ROWS() - 1), Math.min(rr.c2, X.MAX_COLS - 1));
+        // the one range is drawn where its glide has got to; several ranges are drawn where they are
+        const rc = ranges.length === 1 && this.selGlide ? this.selGlide.shown : this.cellRectScreen(rr.r1, rr.c1, Math.min(rr.r2, X.ROWS() - 1), Math.min(rr.c2, X.MAX_COLS - 1));
         const m1 = sh.mergeAt(rr.r1, rr.c1);
         const isSingle = rr.r1 === rr.r2 && rr.c1 === rr.c2 || (m1 && m1.r1 === rr.r1 && m1.c1 === rr.c1 && m1.r2 === rr.r2 && m1.c2 === rr.c2);
         if (!isSingle || ranges.length > 1) {

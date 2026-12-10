@@ -111,6 +111,29 @@
             ]]
     ];
     let tab = 0;
+    /** Each item's picture: the ribbon's own icon where there is one, else a small drawing of what it does. */
+    const svg = function (body) { return '<svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">' + body + '</svg>'; };
+    const ownIcons = {
+        dataBar: svg('<rect x="2" y="2.5" width="11" height="3" fill="#638EC6"/><rect x="2" y="6.5" width="6" height="3" fill="#638EC6"/><rect x="2" y="10.5" width="8.5" height="3" fill="#638EC6"/>'),
+        colorScale: svg('<rect x="2" y="2" width="12" height="4" fill="#63BE7B"/><rect x="2" y="6" width="12" height="4" fill="#FFEB84"/><rect x="2" y="10" width="12" height="4" fill="#F8696B"/>'),
+        iconSet: svg('<path d="M4 2.5l3 4H1z" fill="#63BE7B"/><circle cx="4" cy="9.5" r="2" fill="#FFB628"/><path d="M1 12h6l-3 3.5z" fill="#F8696B"/><path d="M9 4.5h5.5M9 9.5h5.5M9 13.5h5.5" stroke="currentColor" stroke-width="1.2"/>'),
+        gt: svg('<rect x="1.5" y="1.5" width="13" height="13" rx="1.5" fill="#FFC7CE"/><path d="M5 4.5l6 3.5-6 3.5" fill="none" stroke="#9C0006" stroke-width="1.6" stroke-linejoin="round"/>'),
+        top: svg('<rect x="1.5" y="1.5" width="13" height="4" fill="#FFC7CE"/><path d="M1.5 8.5h13M1.5 11.5h13M1.5 14.5h13" stroke="currentColor" stroke-width="1"/><text x="8" y="5" font-size="4" text-anchor="middle" fill="#9C0006" font-weight="700">10%</text>'),
+        AVERAGE: '<span class="qa-glyph">x̄</span>', COUNTA: '<span class="qa-glyph">#</span>',
+        MAX: svg('<path d="M8 2.5l5 6H3z" fill="currentColor"/><path d="M3 12.5h10" stroke="currentColor" stroke-width="1.5"/>'),
+        MIN: svg('<path d="M8 13.5l5-6H3z" fill="currentColor"/><path d="M3 3.5h10" stroke="currentColor" stroke-width="1.5"/>')
+    };
+    const ribbonIcon = { clear: 'clear', column: 'chartColumn', bar: 'chartBar', line: 'chartLine', pie: 'chartPie', scatter: 'chartScatter', more: 'chartArea', SUM: 'sum', table: 'table', pivot: 'pivot' };
+    function iconFor(id, label) {
+        const el = OX.h('span.qa-icon');
+        const icons = OX.ICONS || {};
+        const html = ownIcons[id] || icons[ribbonIcon[id] || ''];
+        if (html)
+            el.innerHTML = html;
+        else
+            el.textContent = label.slice(0, 1);
+        return el;
+    }
     function close() { if (panel) {
         panel.remove();
         panel = null;
@@ -136,7 +159,7 @@
             Array.from(tabs.children).forEach(function (t, j) { t.classList.toggle('on', j === i); t.setAttribute('aria-selected', String(j === i)); });
             body.textContent = '';
             TABS[i][1].forEach(function (it) {
-                const b = OX.h('button.qa-item', { type: 'button' }, OX.h('span.qa-icon', it[0].slice(0, 1)), OX.h('span', it[0]));
+                const b = OX.h('button.qa-item', { type: 'button', title: it[0] }, iconFor(it[1], it[0]), OX.h('span.qa-label', it[0]));
                 b.addEventListener('click', function (e) { close(); it[2](app, e); });
                 body.appendChild(b);
             });

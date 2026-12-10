@@ -1033,7 +1033,7 @@
       const self = this;
       // workbooks containing data tables need a decision first (they don't fit inside the file formats)
       if (quiet && OX.BigUI && this.wb.sheets.some(function (s) { return OX.BigUI.isBig(s); })) return Promise.resolve(false);
-      if (!quiet && OX.BigUI && OX.BigUI.interceptSave(this, fmt, name, reuseHandle)) return;
+      if (!quiet && OX.BigUI && OX.BigUI.interceptSave(this, fmt, name, reuseHandle)) { this._pickedHandle = null; return; }
       // edits made while the file is being written stay unsaved
       const version = this.wb.version;
       let out;
@@ -1068,9 +1068,12 @@
           });
       }
       if (quiet) return Promise.resolve(false);
-      if (window.showSaveFilePicker) {
+      // a file already picked in Save As (the desktop's system dialog) is written without asking again
+      const picked = this._pickedHandle;
+      this._pickedHandle = null;
+      if (picked || window.showSaveFilePicker) {
         const accept = {}; accept[out.mime] = ['.' + out.ext];
-        window.showSaveFilePicker({ suggestedName: filename, types: [{ description: out.ext.toUpperCase() + ' file', accept: accept }] })
+        (picked ? Promise.resolve(picked) : window.showSaveFilePicker({ suggestedName: filename, types: [{ description: out.ext.toUpperCase() + ' file', accept: accept }] }))
           .then(function (h) {
             return h.createWritable().then(function (w) { return w.write(blob).then(function () { return w.close(); }); }).then(function () {
               if (fmt === 'xlsx' || fmt === 'osheet' || fmt === 'ods') { self.fileHandle = h; name = (h.name || filename).replace(/\.[^.]+$/, ''); }

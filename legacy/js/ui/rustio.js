@@ -320,7 +320,10 @@
             }
             const accept = {};
             accept[MIME[fmt]] = ['.' + fmt];
-            return window.showSaveFilePicker({ suggestedName: filename, types: [{ description: fmt.toUpperCase() + ' file', accept: accept }] })
+            // a file already picked in Save As (the desktop's system dialog) is written without asking again
+            const picked = app._pickedHandle;
+            app._pickedHandle = null;
+            return (picked ? Promise.resolve(picked) : window.showSaveFilePicker({ suggestedName: filename, types: [{ description: fmt.toUpperCase() + ' file', accept: accept }] }))
                 .then(function (fh) {
                 return commit(fh.path).then(function (ms) {
                     if (WORKBOOK.test(fmt)) {

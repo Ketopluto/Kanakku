@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: WTFPL
-//! Spelling (Review › Spelling, F7) with the Mac's own spelling checker (the one TextEdit and Mail use, with the
-//! languages set in System Settings), reached through the system's scripting bridge (`osascript -l JavaScript`,
-//! no shell): the words go to it as an argument and the misspelled ones come back with suggestions. Words the
+//! Spelling (Review › Spelling, F7) with the system's own spelling checker. On a Mac it is the one TextEdit and
+//! Mail use (with the languages set in System Settings), reached through the system's scripting bridge
+//! (`osascript -l JavaScript`, no shell): the words go to it as an argument and the misspelled ones come back with
+//! suggestions. On Windows it is the one Word and Edge use (the Spell Checking API), in the language of the user's
+//! Windows region when it has a dictionary, else another installed one of the same language, else any. Words the
 //! user adds go to Kanakku's own dictionary (`dictionary.txt` in the app's data folder), not the system's.
 //! Everything happens on this computer; no text is sent anywhere.
 
@@ -48,6 +50,7 @@ fn checkable(w: &str) -> bool {
 }
 
 /// The Mac's checker, given the words as a JSON list; returns `[{word, suggestions}]` for the misspelled ones.
+#[cfg(target_os = "macos")]
 const CHECKER: &str = r"ObjC.import('AppKit');
 function run(argv) {
   const sc = $.NSSpellChecker.sharedSpellChecker;
@@ -61,6 +64,7 @@ function run(argv) {
   return JSON.stringify(out);
 }";
 
+#[cfg(target_os = "macos")]
 fn system_check(words: &[String]) -> Res<Vec<Value>> {
     if words.is_empty() {
         return Ok(Vec::new());
@@ -88,6 +92,75 @@ fn system_check(words: &[String]) -> Res<Vec<Value>> {
         return Err(format!("the spelling checker failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
     serde_json::from_slice(&out.stdout).map_err(|e| format!("the spelling checker's answer: {e}"))
+}
+
+/// Windows' checker (ISpellChecker): each word is checked on its own; a misspelled one gets up to six suggestions.
+/// COM calls are `unsafe` in Rust, so this function is allowed them.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn system_check(words: &[String]) -> Res<Vec<Value>> {
+    use windows::core::{HSTRING, PWSTR};
+    use windows::Win32::Foundation::S_OK;
+    use windows::Win32::Globalization::{GetUserDefaultLocaleName, ISpellCheckerFactory, SpellCheckerFactory};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, IEnumString, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+
+    /// Takes the strings out of a COM string list (and frees them), at most `max`.
+    unsafe fn strings(list: &IEnumString, max: usize) -> Vec<String> {
+        let mut out = Vec::new();
+        while out.len() < max {
+            let mut one = [PWSTR::null()];
+            let mut got = 0u32;
+            // SAFETY: one slot to fill; each string it hands back is ours to free
+            if unsafe { list.Next(&mut one, Some(&raw mut got)) } != S_OK || got == 0 {
+                break;
+            }
+            if !one[0].is_null() {
+                out.push(unsafe { one[0].to_string() }.unwrap_or_default());
+                unsafe { CoTaskMemFree(Some(one[0].0 as *const _)) };
+            }
+        }
+        out
+    }
+
+    if words.is_empty() {
+        return Ok(Vec::new());
+    }
+    let fail = |e: windows::core::Error| format!("the spelling checker failed: {}", e.message());
+    // SAFETY: COM calls on this (worker) thread, which is set up for COM first; every pointer comes from COM itself
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let factory: ISpellCheckerFactory = CoCreateInstance(&SpellCheckerFactory, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| format!("Windows' spelling checker isn't available: {}", e.message()))?;
+        let mut buf = [0u16; 85];
+        let n = GetUserDefaultLocaleName(&mut buf);
+        let mine = String::from_utf16_lossy(&buf[..usize::try_from(n).unwrap_or(1).saturating_sub(1)]);
+        let installed = strings(&factory.SupportedLanguages().map_err(fail)?, 200);
+        let base = mine.split('-').next().unwrap_or("").to_lowercase();
+        let lang = if !mine.is_empty() && factory.IsSupported(&HSTRING::from(&mine)).map_err(fail)?.as_bool() {
+            mine
+        } else if let Some(l) = installed.iter().find(|l| l.split('-').next().is_some_and(|b| b.eq_ignore_ascii_case(&base))) {
+            l.clone()
+        } else {
+            installed.first().cloned().ok_or("Windows has no spelling dictionary installed")?
+        };
+        let checker = factory.CreateSpellChecker(&HSTRING::from(&lang)).map_err(fail)?;
+        let mut out = Vec::new();
+        for w in words {
+            let h = HSTRING::from(w.as_str());
+            let errors = checker.Check(&h).map_err(fail)?;
+            let mut first = None;
+            if errors.Next(&raw mut first) == S_OK && first.is_some() {
+                let suggestions = strings(&checker.Suggest(&h).map_err(fail)?, 6);
+                out.push(serde_json::json!({ "word": w, "suggestions": suggestions }));
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn system_check(_words: &[String]) -> Res<Vec<Value>> {
+    Err("spelling isn't available on this system yet".into())
 }
 
 /// The misspelled words among `words`: `[{word, suggestions}]`, each word once.
@@ -121,9 +194,10 @@ pub fn spell_add(app: AppHandle, word: String) -> Res<()> {
 mod tests {
     use super::*;
     #[test]
+    #[cfg(any(target_os = "macos", windows))]
     fn finds_misspelled_words() {
         let words: Vec<String> = ["box", "boxes", "running", "recieve", "spreadsheet"].iter().map(|s| (*s).to_string()).collect();
-        let bad = system_check(&words).expect("the Mac's spelling checker");
+        let bad = system_check(&words).expect("the system's spelling checker");
         let names: Vec<&str> = bad.iter().filter_map(|x| x["word"].as_str()).collect();
         assert_eq!(names, ["recieve"]);
         assert!(bad[0]["suggestions"].as_array().is_some_and(|s| s.iter().any(|x| x == "receive")));

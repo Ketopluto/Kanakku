@@ -115,11 +115,66 @@
     return { sheet: sheet, rect: r };
   }
 
+  /* Font names and sizes typed by hand, checked as Excel checks them: a size is a number from 1 to 409 (rounded to
+   * the nearest half point), a font is one on the list or one installed on this computer. */
+  OX.Fonts = (function () {
+    const LIST = ['Calibri', 'Arial', 'Helvetica', 'Times New Roman', 'Georgia', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Courier New', 'Segoe UI', 'Cambria', 'Consolas', 'Garamond', 'Comic Sans MS', 'Impact'];
+    const seen = new Map();
+    let ctx = null;
+    // a font is installed when text set in it measures differently from the fallback it would otherwise get
+    function installed(name) {
+      if (seen.has(name)) return seen.get(name);
+      if (!ctx) ctx = document.createElement('canvas').getContext('2d');
+      const t = 'mmmmmmmmmmlli1WQ@#';
+      let found = false;
+      ['monospace', 'serif', 'sans-serif'].forEach(function (base) {
+        if (found) return;
+        ctx.font = '72px ' + base; const w = ctx.measureText(t).width;
+        ctx.font = '72px "' + name + '", ' + base;
+        if (ctx.measureText(t).width !== w) found = true;
+      });
+      seen.set(name, found);
+      return found;
+    }
+    return {
+      LIST: LIST,
+      /** The font's name as it is kept (the list's spelling), or null when there is no such font. */
+      find: function (v) {
+        const s = String(v == null ? '' : v).trim();
+        if (!s) return null;
+        const k = LIST.find(function (f) { return f.toLowerCase() === s.toLowerCase(); });
+        if (k) return k;
+        return /^[\p{L}\p{N} .'&+-]{1,64}$/u.test(s) && installed(s) ? s : null;
+      },
+      /** The first font on the list that starts with what was typed. */
+      complete: function (typed) {
+        const p = String(typed).toLowerCase();
+        return p ? LIST.find(function (f) { return f.toLowerCase().indexOf(p) === 0; }) || null : null;
+      },
+      /** A typed size: {value} rounded to the nearest half point, or {error} with Excel's message. */
+      size: function (v) {
+        const s = String(v == null ? '' : v).trim(), n = Number(s);
+        if (!s || !isFinite(n)) return { error: 'This is not a valid number.' };
+        if (n < 1 || n > 409) return { error: 'The number must be between 1 and 409.' };
+        return { value: Math.round(n * 2) / 2 };
+      },
+      notFound: function (v) { return 'Kanakku can\'t find the font "' + String(v).trim() + '". Choose a font from the list, or type the name of one installed on this computer.'; },
+      /** Completes a font name in a text box as it is typed (the rest stays selected, so typing on replaces it). */
+      autocomplete: function (inp) {
+        inp.addEventListener('input', function (e) {
+          if (e.inputType !== 'insertText' || inp.selectionStart !== inp.value.length) return;
+          const c = OX.Fonts.complete(inp.value);
+          if (c && c.length > inp.value.length) { const n = inp.value.length; inp.value = inp.value + c.slice(n); inp.setSelectionRange(n, c.length); }
+        });
+      }
+    };
+  })();
+
   const D = OX.Dialogs = {};
   D.dialog = dialog;
 
-  D.alert = function (msg, title) {
-    dialog({ title: title || 'Kanakku', body: h('div.msg', String(msg).split('\n').map(function (l) { return h('div', l || ' '); })), buttons: [{ label: 'OK', primary: true }] });
+  D.alert = function (msg, title, onClose) {
+    dialog({ title: title || 'Kanakku', body: h('div.msg', String(msg).split('\n').map(function (l) { return h('div', l || ' '); })), buttons: [{ label: 'OK', primary: true }], onClose: onClose });
   };
   D.confirm = function (msg, onOk, title, okLabel) {
     dialog({ title: title || 'Kanakku', body: h('div.msg', msg), buttons: [{ label: 'Cancel' }, { label: okLabel || 'OK', primary: true, action: function () { onOk(); } }] });
@@ -132,6 +187,20 @@
 
   // ---------- Save As ----------
   D.saveAs = function (app) {
+    // the desktop app asks once, in the system's own Save dialog: the type picked there is the format
+    if (OX.BigUI && OX.BigUI.NativeFileHandle && window.showSaveFilePicker) {
+      const FORMATS = [['xlsx', 'Excel Workbook'], ['osheet', 'Kanakku Workbook (lossless)'], ['ods', 'OpenDocument Spreadsheet'], ['csv', 'CSV UTF-8 (active sheet)'], ['json', 'JSON (active sheet)'], ['tsv', 'Text, tab-delimited (active sheet)'], ['html', 'Web Page (active sheet)']];
+      const cur = app.fileFormat === 'osheet' || app.fileFormat === 'ods' ? app.fileFormat : 'xlsx';
+      const order = FORMATS.filter(function (f) { return f[0] === cur; }).concat(FORMATS.filter(function (f) { return f[0] !== cur; }));
+      window.showSaveFilePicker({ suggestedName: app.fileName + '.' + cur, types: order.map(function (f) { return { description: f[1], accept: { 'application/octet-stream': ['.' + f[0]] } }; }) })
+        .then(function (handle) {
+          const m = /\.([a-z]+)$/i.exec(handle.name), ext = m ? m[1].toLowerCase() : '';
+          if (!FORMATS.some(function (f) { return f[0] === ext; })) { app.alert('Kanakku can\'t save a file of that type. Choose one from "Save as type".'); return; }
+          app._pickedHandle = handle;
+          app.saveAs(ext, handle.name.replace(/\.[^.]+$/, ''), false);
+        }, function (e) { if (e && e.name !== 'AbortError') app.alert('Could not save: ' + (e.message || e)); });
+      return;
+    }
     const name = h('input', { type: 'text', value: app.fileName, style: { width: '100%' } });
     const fmt = sel([['xlsx', 'Workbook (*.xlsx) — compatible with Excel files'], ['osheet', 'Kanakku Workbook (*.osheet) — lossless'], ['ods', 'OpenDocument Spreadsheet (*.ods)'], ['csv', 'CSV UTF-8 (*.csv) — active sheet'], ['json', 'JSON (*.json) — active sheet'], ['tsv', 'Text, tab-delimited (*.tsv) — active sheet'], ['html', 'Web Page (*.html) — active sheet']], app.fileFormat === 'osheet' || app.fileFormat === 'ods' ? app.fileFormat : 'xlsx');
     dialog({ title: 'Save As', width: 440, body: [field('File name', name), field('Save as type', fmt)],
@@ -262,7 +331,12 @@
 
     // --- Font ---
     const fontSel = h('input', { type: 'text', value: st.font || OX.DEFAULT_FONT, list: 'font-list' });
-    const fontList = h('datalist', { id: 'font-list' }, ['Calibri', 'Arial', 'Helvetica', 'Times New Roman', 'Georgia', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Courier New', 'Segoe UI', 'Cambria', 'Consolas'].map(function (f) { return h('option', { value: f }); }));
+    const fontList = h('datalist', { id: 'font-list' }, OX.Fonts.LIST.map(function (f) { return h('option', { value: f }); }));
+    OX.Fonts.autocomplete(fontSel);
+    const fontWarn = h('div.field-warn', { role: 'alert' });
+    const sizeWarn = h('div.field-warn', { role: 'alert' });
+    const checkFont = function () { const bad = !OX.Fonts.find(fontSel.value); fontSel.classList.toggle('invalid', bad); fontSel.setAttribute('aria-invalid', String(bad)); fontWarn.textContent = bad ? 'No font by that name' : ''; return !bad; };
+    const checkSize = function () { const r = OX.Fonts.size(sizeInp.value); sizeInp.classList.toggle('invalid', !!r.error); sizeInp.setAttribute('aria-invalid', String(!!r.error)); sizeWarn.textContent = r.error ? 'From 1 to 409' : ''; return r; };
     const styleSel = sel([['', 'Regular'], ['i', 'Italic'], ['b', 'Bold'], ['bi', 'Bold Italic']], (st.b ? 'b' : '') + (st.i ? 'i' : ''));
     const sizeInp = h('input', { type: 'number', min: 1, max: 409, step: 0.5, value: st.sz || 11, style: { width: '70px' } });
     const ul = sel([['', 'None'], ['single', 'Single'], ['double', 'Double']], st.u === 'double' ? 'double' : st.u ? 'single' : '');
@@ -274,13 +348,15 @@
       preview.style.fontFamily = '"' + fontSel.value + '", ' + OX.DEFAULT_FONT_STACK;
       preview.style.fontWeight = /b/.test(styleSel.value) ? 'bold' : 'normal';
       preview.style.fontStyle = /i/.test(styleSel.value) ? 'italic' : 'normal';
-      preview.style.fontSize = (parseFloat(sizeInp.value) || 11) * 4 / 3 + 'px';
+      const psz = OX.Fonts.size(sizeInp.value).value;   // a size that can be used, shown at most 72 pt
+      if (psz) preview.style.fontSize = Math.min(psz, 72) * 4 / 3 + 'px';
       preview.style.textDecoration = (ul.value ? 'underline ' : '') + (strikeCb.checked ? 'line-through' : '');
       preview.style.color = fcolor.value;
     };
     [fontSel, styleSel, sizeInp, ul, strikeCb].forEach(function (x) { x.addEventListener('input', updPreview); x.addEventListener('change', updPreview); });
+    fontSel.addEventListener('input', checkFont); sizeInp.addEventListener('input', checkSize);
     updPreview();
-    addTab('font', 'Font', h('div', fontList, h('div.grid3', field('Font', fontSel), field('Font style', styleSel), field('Size', sizeInp)), h('div.grid3', field('Underline', ul), field('Color', fcolor), h('label.check', strikeCb, ' Strikethrough')), h('fieldset', h('legend', 'Preview'), preview)));
+    addTab('font', 'Font', h('div', fontList, h('div.grid3', field('Font', h('div', fontSel, fontWarn)), field('Font style', styleSel), field('Size', h('div', sizeInp, sizeWarn))), h('div.grid3', field('Underline', ul), field('Color', fcolor), h('label.check', strikeCb, ' Strikethrough')), h('fieldset', h('legend', 'Preview'), preview)));
 
     // --- Border ---
     const bStyle = sel(['thin', 'medium', 'thick', 'dashed', 'dotted', 'double', 'hair'], 'thin');
@@ -309,6 +385,13 @@
     if (initCat === 'Custom') { code.value = st.nf; rebuild(); }
 
     dialog({ title: 'Format Cells', width: 560, body: [tabsEl, pages], buttons: [{ label: 'Cancel' }, { label: 'OK', primary: true, action: function () {
+      // a font or size that can't be used keeps the dialog open on the Font tab, as Excel's does
+      // focus goes back to the field once the message is closed, not while it shows (Enter would reach this dialog)
+      const badField = function (el, msg) { tabs.font.b.click(); D.alert(msg, null, function () { setTimeout(function () { el.focus(); el.select(); }, 0); }); return false; };
+      if (!checkFont()) return badField(fontSel, OX.Fonts.notFound(fontSel.value));
+      const szr = checkSize();
+      if (szr.error) return badField(sizeInp, szr.error);
+      fontSel.value = OX.Fonts.find(fontSel.value);
       const p = {};
       if ((st.nf || null) !== (patch.nf === undefined ? (st.nf || null) : patch.nf)) p.nf = patch.nf;
       if ((ha.value === 'general' ? undefined : ha.value) !== st.ha) p.ha = ha.value === 'general' ? null : ha.value;
@@ -321,7 +404,7 @@
       const bb = /b/.test(styleSel.value), ii = /i/.test(styleSel.value);
       if (bb !== !!st.b) p.b = bb || null;
       if (ii !== !!st.i) p.i = ii || null;
-      const sz = parseFloat(sizeInp.value) || 11;
+      const sz = szr.value;
       if (sz !== (st.sz || 11)) p.sz = sz === 11 ? null : sz;
       const u = ul.value === 'double' ? 'double' : ul.value ? true : null;
       if ((u || null) !== (st.u || null)) p.u = u;
