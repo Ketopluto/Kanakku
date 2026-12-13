@@ -290,8 +290,9 @@ fn rate(a: &[Value], c: &Ctx) -> R {
         if r.abs() < 1e-12 {
             return pv0 + p * k + f;
         }
-        let g = js_pow(1.0 + r, k);
-        pv0 * g + p * (1.0 + r * t) * (g - 1.0) / r + f
+        // (1+r)^k - 1 without subtracting two nearly equal numbers, so rates near 0 come out exact
+        let gm1 = if r > -1.0 { (k * r.ln_1p()).exp_m1() } else { js_pow(1.0 + r, k) - 1.0 };
+        pv0 * (1.0 + gm1) + p * (1.0 + r * t) * gm1 / r + f
     };
     find_root(&func, guess, -1.0, 1000.0)
 }

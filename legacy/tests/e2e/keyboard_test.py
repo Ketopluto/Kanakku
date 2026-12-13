@@ -2,12 +2,13 @@
 import base64, json, os, socket, struct, subprocess, sys, tempfile, time, urllib.request
 
 ROOT = sys.argv[1]
-WINDOWS = "--windows" in sys.argv  # emulate a Windows browser: Ctrl shortcuts, non-Mac code paths
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+WINDOWS = "--windows" in sys.argv or sys.platform == "win32"  # --windows: emulate a Windows browser on another system
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cdp import CHROME, file_url  # noqa: E402
 PORT = 9334 if WINDOWS else 9333
 prof = tempfile.mkdtemp()
 proc = subprocess.Popen([CHROME, "--headless=new", "--disable-gpu", f"--remote-debugging-port={PORT}", f"--user-data-dir={prof}",
-                         "--window-size=1300,800", "file://" + os.path.join(ROOT, "index.html")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                         "--window-size=1300,800", file_url(os.path.join(ROOT, "index.html"))], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     for _ in range(50):
         try:

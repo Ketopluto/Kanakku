@@ -97,7 +97,12 @@ pub fn shadow_load(state: State<'_, Shadow>, snapshot: Value, tz: Option<i32>) -
     check()?;
     let mut book = steps::load(&snapshot);
     book.set_utc_offset(tz.unwrap_or(0));
-    *state.0.lock().map_err(|_| "shadow lock")? = Some((Replay::new(book), Mirror::new()));
+    let mut guard = state.0.lock().map_err(|_| "shadow lock")?;
+    // the page's clipboard outlives a reload of the workbook: what was copied can still be pasted
+    let clip = guard.as_mut().and_then(|(rep, _)| rep.take_clip());
+    let mut rep = Replay::new(book);
+    rep.set_clip(clip);
+    *guard = Some((rep, Mirror::new()));
     Ok(())
 }
 

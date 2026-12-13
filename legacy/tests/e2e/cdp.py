@@ -1,7 +1,16 @@
 """Tiny Chrome DevTools Protocol client (stdlib only) used by the end-to-end tests."""
-import base64, json, os, socket, struct, subprocess, tempfile, time, urllib.request
+import base64, json, os, pathlib, socket, struct, subprocess, sys, tempfile, time, urllib.request
 
-CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+# Chrome where it is normally installed (set CHROME to use another)
+CHROME = os.environ.get("CHROME") or ("C:/Program Files/Google/Chrome/Application/chrome.exe" if sys.platform == "win32"
+                                      else "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" if sys.platform == "darwin"
+                                      else "google-chrome")
+
+
+def file_url(path):
+    """The file:// URL of a path (any ?query kept), on every system."""
+    p, q, query = path.partition("?")
+    return pathlib.Path(os.path.abspath(p)).as_uri() + q + query
 
 
 class Chrome:
@@ -9,7 +18,7 @@ class Chrome:
         self.port = port
         self.prof = tempfile.mkdtemp()
         self.proc = subprocess.Popen([CHROME, "--headless=new", "--disable-gpu", f"--remote-debugging-port={port}", f"--user-data-dir={self.prof}",
-                                      "--window-size=1300,800"] + (extra or []) + ["file://" + html_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                      "--window-size=1300,800"] + (extra or []) + [file_url(html_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(100):
             try:
                 tabs = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json"))

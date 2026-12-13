@@ -12,7 +12,7 @@ import json, os, shutil, socket, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "tests", "e2e"))
-from cdp import Chrome  # noqa: E402
+from cdp import Chrome, file_url  # noqa: E402
 
 
 def free_port():
@@ -81,7 +81,7 @@ def main():
         navigate(c, url + "?memory")
         fails += report("http (memory forced)", c.ev("runBigTests({forceMemory: true})"))
         # file:// -> memory backend
-        navigate(c, "file://" + page)
+        navigate(c, file_url(page))
         r = c.ev("runBigTests()")
         fails += report("file:// (fallback)", r)
         if r["backend"] != "memory":

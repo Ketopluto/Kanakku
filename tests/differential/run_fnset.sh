@@ -4,7 +4,7 @@
 # Usage: tests/differential/run_fnset.sh   (prints the differences; exits 1 if there are any)
 set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; T="$ROOT/tests/differential"; D=$(mktemp -d)
-JSC=/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc
+. "$ROOT/tests/tools/platform.sh"
 cd "$ROOT/legacy"
 CORE="js/core/util.js js/core/dates.js js/core/numfmt.js js/core/parser.js js/core/engine.js js/core/functions/base.js"
 for f in js/core/functions/*.js; do case "$f" in */base.js) ;; *) CORE="$CORE $f";; esac; done

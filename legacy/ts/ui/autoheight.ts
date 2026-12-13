@@ -144,7 +144,7 @@
           app.grid.axisKey = null; app.grid.updateSpacer(); app.grid.requestRender();
         };
         put(false);
-        if (wb.undoStack[wb.undoStack.length - 1] === tx) tx.ops.push({ undo: function () { put(true); }, redo: function () { put(false); }, weight: 1, seq: tx.cells.size + tx.ops.length });
+        if (wb.undoStack[wb.undoStack.length - 1] === tx) tx.ops.push({ undo: function () { put(true); }, redo: function () { put(false); }, weight: 1, seq: tx.cells.size + tx.ops.length, layout: true });
       }
     }
     const rows = new Set<number>();
@@ -176,7 +176,7 @@
     const apply = function (back: boolean): void { for (const x of changes) set(x, back); redraw(); };
     // the new heights join the change's undo step (rows fitted later are added to the same list)
     if (wb.undoStack[wb.undoStack.length - 1] === tx) {
-      tx.ops.push({ undo: function () { apply(true); }, redo: function () { apply(false); }, weight: 1, seq: tx.cells.size + tx.ops.length });
+      tx.ops.push({ undo: function () { apply(true); }, redo: function () { apply(false); }, weight: 1, seq: tx.cells.size + tx.ops.length, layout: true });
     }
     const me = { stop: false };
     job = me;

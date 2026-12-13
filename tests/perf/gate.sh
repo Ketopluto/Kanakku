@@ -5,7 +5,7 @@
 # Usage: tests/perf/gate.sh
 set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-JSC=/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc
+. "$ROOT/tests/tools/platform.sh"
 cd "$ROOT"; cargo build -q --release -p model --example gate_rs
 cd "$ROOT/legacy"
 CORE="js/core/util.js js/core/dates.js js/core/numfmt.js js/core/parser.js js/core/engine.js js/core/functions/base.js"

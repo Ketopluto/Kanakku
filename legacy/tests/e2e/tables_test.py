@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cdp import Chrome
 
 root = sys.argv[1]
-WINDOWS = "--windows" in sys.argv
+WINDOWS = "--windows" in sys.argv or sys.platform == "win32"  # --windows: emulate a Windows browser on another system
 SHOTS = sys.argv[sys.argv.index("--shots") + 1] if "--shots" in sys.argv else None
 MOD = 2 if WINDOWS else 4
 ok = []

@@ -1,0 +1,4 @@
+#!/bin/bash
+# SPDX-License-Identifier: WTFPL
+# JavaScriptCore's jsc shell, played by Node (tests/tools/jsc.js), for the test runners on Windows and Linux.
+exec node "$(dirname "$0")/jsc.js" "$@"

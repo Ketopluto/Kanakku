@@ -9,6 +9,7 @@
 set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
+KANAKKU_TOOLS="$ROOT/tests/tools"; . "$KANAKKU_TOOLS/platform.sh"
 PATH="$HOME/.local/node/bin:$PATH"
 command -v node >/dev/null || { echo "build_ui: Node.js is needed (https://nodejs.org)" >&2; exit 1; }
 TSC="$ROOT/node_modules/.bin/tsc"

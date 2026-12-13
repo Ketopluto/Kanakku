@@ -5,7 +5,8 @@ async function table() {
   for (let i = 0; i < 3000; i++) {
     const x = OX.app.sheet;
     if (x && OX.BigUI.isNativeSheet && OX.BigUI.isNativeSheet(x) && x.info && x.info.rows) {
-      if (x.info.source !== EXPECTED) throw new Error('refusing: the open table is not the test file (' + x.info.source + ')');
+      // Windows keeps the table's source in its \\?\ (verbatim) form
+      if (String(x.info.source).replace(/^\\\\\?\\/, '') !== EXPECTED) throw new Error('refusing: the open table is not the test file (' + x.info.source + ')');
       return x;
     }
     if (i % 50 === 49) {

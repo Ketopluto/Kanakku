@@ -138,8 +138,9 @@
     if (n <= 0) throw Err.NUM;
     const fn = function (r) {
       if (Math.abs(r) < 1e-12) return pv0 + p * n + f;
-      const g = Math.pow(1 + r, n);
-      return pv0 * g + p * (1 + r * t) * (g - 1) / r + f;
+      // (1+r)^n - 1 without subtracting two nearly equal numbers, so rates near 0 come out exact
+      const gm1 = r > -1 ? Math.expm1(n * Math.log1p(r)) : Math.pow(1 + r, n) - 1;
+      return pv0 * (1 + gm1) + p * (1 + r * t) * gm1 / r + f;
     };
     return findRoot(fn, guess, -1, 1000);
   }, opts(3, 6));

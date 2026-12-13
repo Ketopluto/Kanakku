@@ -1,8 +1,8 @@
 #!/bin/sh
-# Runs tests/app/ui_glitches.js on the page alone in headless Chrome (macOS path; set CHROME=... elsewhere), at
+# Runs tests/app/ui_glitches.js on the page alone in headless Chrome (set CHROME=... for another browser), at
 # 1x and 2x, light and dark. The app check (tests/app/run_app_check.sh) runs the same file in the app itself.
 cd "$(dirname "$0")/.."
-CHROME="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
+KANAKKU_TOOLS="$PWD/../tests/tools"; . "$KANAKKU_TOOLS/platform.sh"
 SHIM=.glitch-shim.js; OUT=.glitch-test.html; CHECK=.glitch-check.js
 cat > $SHIM <<'JS'
 window.__out = [];
@@ -19,7 +19,7 @@ sed "s#</body>#<script src=\"$SHIM\"></script><script src=\"$CHECK\"></script></
 st=0
 for dpr in ${DPRS:-1 2}; do for theme in ${THEMES:-light dark}; do
   PROFILE=$(mktemp -d)
-  res=$("$CHROME" --headless=new --disable-gpu --user-data-dir="$PROFILE" --force-device-scale-factor=$dpr --window-size=1800,900 --virtual-time-budget=60000 --dump-dom "file://$PWD/$OUT?theme=$theme" 2>/dev/null | sed -n '/<pre id="glitch-results">/,/<\/pre>/p' | sed 's/<[^>]*>//g; s/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g; s/&quot;/"/g')
+  res=$("$CHROME" --headless=new --disable-gpu --user-data-dir="$PROFILE" --force-device-scale-factor=$dpr --window-size=1800,900 --virtual-time-budget=60000 --dump-dom "$(file_url "$PWD/$OUT")?theme=$theme" 2>/dev/null | sed -n '/<pre id="glitch-results">/,/<\/pre>/p' | sed 's/<[^>]*>//g; s/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g; s/&quot;/"/g')
   rm -rf "$PROFILE"
   echo "== ${dpr}x $theme ($(echo "$res" | grep -c "^ok   ") ok)"; echo "$res" | grep -v "^ok   " ; echo "$res" | grep -E "(menus|dialogs|panes) \(" | sed "s/.*ok   /ok   /" | cut -c1-220
   echo "$res" | grep -q "^DONE" && ! echo "$res" | grep -q "FAIL" || st=1

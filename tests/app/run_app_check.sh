@@ -12,9 +12,14 @@ FILE="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; CHECK="$2"; TIMEOUT="${3
 # more files: handed to the app on its command line too (so they may be read and written, and they open as the
 # app opens such files); the check sees their full paths as FILES
 EXTRA=(); for f in "${@:4}"; do EXTRA+=("$(cd "$(dirname "$f")" && pwd)/$(basename "$f")"); done
-APP="${KANAKKU_APP:-/Applications/Kanakku.app/Contents/MacOS/Kanakku}" # KANAKKU_APP: a freshly built binary instead
-PROFILE=$(mktemp -d -t kanakku-test); LOG="$PROFILE/app.log"
-PRELUDE="const EXPECTED = $(python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$FILE");
+. "$(dirname "$0")/../tools/platform.sh"
+# KANAKKU_APP: a freshly built binary instead
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) APP="${KANAKKU_APP:-$LOCALAPPDATA/Kanakku/desktop.exe}" ;;
+  *) APP="${KANAKKU_APP:-/Applications/Kanakku.app/Contents/MacOS/Kanakku}" ;;
+esac
+PROFILE=$(mktemp -d -t kanakku-test.XXXXXX); LOG="$PROFILE/app.log"
+PRELUDE="const EXPECTED = $(python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$(native_path "$FILE")");
 const FILES = $(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "${EXTRA[@]}");
 $(cat "$(dirname "$0")/prelude.js")"
 JS="$PRELUDE

@@ -6,7 +6,7 @@
 # Usage: tests/differential/run_adjust.sh <count> <seed>...
 set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; T="$ROOT/tests/differential"; D=$(mktemp -d)
-JSC=/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc
+. "$ROOT/tests/tools/platform.sh"
 L="$ROOT/legacy/js/core"
 cd "$ROOT"; cargo build -q --release -p formula --example adjust_lines
 N=$1; shift

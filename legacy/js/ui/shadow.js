@@ -218,7 +218,7 @@
             const wb = method ? this : args[0];
             if (!on || depth > 0 || !isWb(wb))
                 return orig.apply(this, args);
-            const tx0 = wb._tx, cells0 = tx0 ? tx0.cells.size : 0, ops0 = tx0 ? tx0.ops.length : 0;
+            const tx0 = wb._tx, cells0 = tx0 ? tx0.cells.size : 0, ops0 = tx0 ? valueOps(tx0) : 0;
             let finish = null;
             try {
                 finish = plan(wb, args, this);
@@ -262,7 +262,7 @@
                 let i = 0;
                 tx.cells.forEach(function (_r, tk) { if (i++ >= cells0)
                     p.coveredCells.add(tk); });
-                p.coveredOps += tx.ops.length - ops0;
+                p.coveredOps += valueOps(tx) - ops0;
             }
             else if (!tx)
                 flush(wb);
@@ -270,6 +270,10 @@
         };
     }
     const R = function (r) { return rectArr(r); };
+    /** The operations of a transaction that can change cells (fitted row heights and widened columns can't). */
+    const valueOps = function (tx) { let n = 0; for (const o of tx.ops)
+        if (!o.layout)
+            n++; return n; };
     const opsPlans = {
         applyStyle: function (wb, a) { const s = idx(wb, a[1]); return function () { return [{ op: 'applystyle', s: s, rect: R(a[2]), patch: a[3] }]; }; },
         applyBorders: function (wb, a) { const s = idx(wb, a[1]); return function () { return [{ op: 'borders', s: s, rect: R(a[2]), preset: a[3], color: a[4] === undefined ? null : a[4], line: a[5] === undefined ? null : a[5] }]; }; },
@@ -953,13 +957,13 @@
             if (depth > 0) {
                 for (const tk of tx.cells.keys())
                     p.coveredCells.add(tk);
-                p.coveredOps += tx.ops.length;
+                p.coveredOps += valueOps(tx);
                 return r;
             }
             const loose = [];
             tx.cells.forEach(function (rec, tk) { if (!p.coveredCells.has(tk))
                 loose.push(rec); });
-            if (tx.ops.length > p.coveredOps && !p.unknown)
+            if (valueOps(tx) > p.coveredOps && !p.unknown)
                 p.unknown = 'a change outside the operations shadowed (' + tx.label + ')';
             if (loose.length && p.steps.some(movesCells) && !p.unknown)
                 p.unknown = 'cells written beside an operation (' + tx.label + ')';
@@ -1004,13 +1008,13 @@
         if (depth > 0) {
             for (const tk of tx.cells.keys())
                 p.coveredCells.add(tk);
-            p.coveredOps += tx.ops.length;
+            p.coveredOps += valueOps(tx);
             return r;
         }
         const loose = [];
         tx.cells.forEach(function (rec, tk) { if (!p.coveredCells.has(tk))
             loose.push(rec); });
-        if (tx.ops.length > p.coveredOps && !p.unknown)
+        if (valueOps(tx) > p.coveredOps && !p.unknown)
             p.unknown = 'a change outside the operations shadowed (' + tx.label + ')';
         if (loose.length && p.steps.some(movesCells) && !p.unknown)
             p.unknown = 'cells written beside an operation (' + tx.label + ')';

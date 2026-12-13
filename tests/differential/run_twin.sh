@@ -6,6 +6,7 @@
 # Usage: tests/differential/run_twin.sh <steps> <seed>...
 set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; T="$ROOT/tests/differential"; D=$(mktemp -d)
+. "$ROOT/tests/tools/platform.sh"
 cd "$ROOT"; cargo build -q --release -p model --example book_steps
 N="$1"; shift; status=0
 for seed in "$@"; do

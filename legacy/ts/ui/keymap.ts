@@ -156,8 +156,8 @@
   k('borderNone', 'Remove borders', ['Ctrl+Shift+-'], ['Cmd+Alt+-'], ['borders', 'none']);
   k('alignCenter', 'Align center', [], ['Cmd+E'], 'alignCenter');
   k('alignLeft', 'Align left', [], ['Cmd+L'], 'alignLeft');
-  k('growFont', 'Increase font size', [], ['Cmd+Shift+.'], 'growFont');
-  k('shrinkFont', 'Decrease font size', [], ['Cmd+Shift+,'], 'shrinkFont');
+  k('growFont', 'Increase font size', ['Ctrl+Shift+.'], ['Cmd+Shift+.'], 'growFont');
+  k('shrinkFont', 'Decrease font size', ['Ctrl+Shift+,'], ['Cmd+Shift+,'], 'shrinkFont');
   k('cellStyle', 'Cell styles', [], ['Cmd+Shift+L'], 'cellStyle');
 
   sec('Rows, columns and cells');

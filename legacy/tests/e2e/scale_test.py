@@ -2,7 +2,7 @@
 Usage: python3 tests/e2e/scale_test.py <repo-root> <path-to-big.xlsx>"""
 import os, sys, time, json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cdp import Chrome  # noqa
+from cdp import Chrome, file_url  # noqa
 
 root, xlsx = sys.argv[1], os.path.abspath(sys.argv[2])
 with Chrome(os.path.join(root, "index.html"), extra=["--allow-file-access-from-files", "--js-flags=--max-old-space-size=8192"]) as c:
@@ -13,13 +13,13 @@ with Chrome(os.path.join(root, "index.html"), extra=["--allow-file-access-from-f
         return round(u["usedSize"] / 1048576)
     print("heap at start:", heap(), "MB")
     t0 = time.time()
-    r = c.ev("""fetch('file://%s').then(r => r.arrayBuffer()).then(b => {
+    r = c.ev("""fetch('%s').then(r => r.arrayBuffer()).then(b => {
         const t = performance.now();
         const wb = OX.XLSX.read(new Uint8Array(b));
         const tRead = performance.now() - t;
         OX.app.setWorkbook(wb); OX.app.dirty = false;
         return new Promise(res => requestAnimationFrame(() => requestAnimationFrame(() => res({read: Math.round(tRead), total: Math.round(performance.now() - t), cells: wb.sheets[0].cells.size, k1: wb.sheets[0].getValue(0, 10)}))));
-    })""" % xlsx)
+    })""" % file_url(xlsx))
     print("open:", json.dumps(r), "| wall %.1fs" % (time.time() - t0))
     print("heap after open:", heap(), "MB")
     c.ev("OX.app.grid.select(0,0); OX.app.focusGrid(); 1")

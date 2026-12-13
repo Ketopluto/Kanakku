@@ -27,8 +27,10 @@ with Chrome(os.path.join(root, 'index.html'), port=9353) as c:
     check("natural language", c.ev("document.querySelector('.cmd-item.sel .cmd-label').textContent") in ("Percent Style", "Number Format: Percentage"), True)
     c.key("Escape", "Escape", 0, None, 27); time.sleep(0.2)
     check("escape closes", c.ev("!!document.querySelector('.cmd-palette')"), False)
-    c.key("p", "KeyP", 4 | 8, None, 80); wait_for(c, "document.activeElement && document.activeElement.classList.contains('cmd-input')")
-    check("mod+shift+p opens", c.ev("!!document.querySelector('.cmd-palette')"), True)
+    if c.ev("OX.isMac"): c.key("p", "KeyP", 4 | 8, None, 80)  # Cmd+Shift+P is the Mac's second way in
+    else: c.key("q", "KeyQ", 1, None, 81)
+    wait_for(c, "document.activeElement && document.activeElement.classList.contains('cmd-input')")
+    check("mod+shift+p (Alt+Q off the Mac) opens", c.ev("!!document.querySelector('.cmd-palette')"), True)
     c.typ("remove dup"); 
     check("remove duplicates", c.ev("document.querySelector('.cmd-item.sel .cmd-label').textContent"), "Remove Duplicates…")
     c.key("Escape", "Escape", 0, None, 27); time.sleep(0.2)

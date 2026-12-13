@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cdp import Chrome
 
 root = sys.argv[1]
-WINDOWS = "--windows" in sys.argv
+WINDOWS = "--windows" in sys.argv or sys.platform == "win32"  # --windows: emulate a Windows browser on another system
 results = []
 
 
@@ -115,7 +115,7 @@ with Chrome(os.path.join(root, "index.html"), port=9363 if WINDOWS else 9362) as
     check("Ctrl/Cmd+Z on a QWERTZ keyboard undoes", c.ev("OX.app.sheet.getValue(6, 1)"), None)
     c.ev(RESET % 6)
     c.key("q", "KeyA", 4 if mac else 2, None, 81)   # AZERTY: the key labelled Q is at A
-    check("letters on AZERTY follow the label (no select all)", c.ev("OX.Keymap.last.id"), "")
+    check("letters on AZERTY follow the label (no select all)", c.ev("OX.Keymap.last.id"), "" if mac else "quickAnalysis")  # Ctrl+Q: Quick Analysis
     c.ev(RESET % 6)
     c.key("ф", "KeyA", 4 if mac else 2, None, 65)   # Russian layout: the A position types ф; position is used
     check("non-Latin layouts use the key position", c.ev("OX.Keymap.last.id"), "selectAll")

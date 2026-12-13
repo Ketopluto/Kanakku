@@ -209,7 +209,7 @@ with Chrome(os.path.join(ROOT, 'index.html'), port=9403) as c:
     check('orientation sets rot', c.ev("OX.app.sheet.styleAt(12,4).rot") == 45)
 
     # ---------- plugins, custom functions, script ----------
-    src = open(os.path.join(ROOT, 'examples', 'plugins', 'text-tools.js')).read()
+    src = open(os.path.join(ROOT, 'examples', 'plugins', 'text-tools.js'), encoding='utf-8').read()
     c.ev("OX.Plugins.installFromSource(%s, 'text-tools.js'); true" % json.dumps(src))
     time.sleep(0.2)
     check('trust warning shown', c.ev("!!document.querySelector('.trust-warn')"))
@@ -226,7 +226,7 @@ with Chrome(os.path.join(ROOT, 'index.html'), port=9403) as c:
     c.ev("OX.Plugins.setEnabled('example.text-tools', true); true")
     time.sleep(0.2)
     check('re-enabling restores function', c.ev("OX.app.sheet.getValue(14,0)") == 3)
-    src2 = open(os.path.join(ROOT, 'examples', 'plugins', 'selection-stats.js')).read()
+    src2 = open(os.path.join(ROOT, 'examples', 'plugins', 'selection-stats.js'), encoding='utf-8').read()
     c.ev("OX.Plugins.install(%s, 'selection-stats.js', true); true" % json.dumps(src2))
     c.ev("OX.app.wb.tx('x',()=>{OX.app.wb.setInput(OX.app.sheet,20,0,'2');OX.app.wb.setInput(OX.app.sheet,21,0,'4');OX.app.wb.setInput(OX.app.sheet,22,0,'4');OX.app.wb.setInput(OX.app.sheet,20,1,'=STDDEVRANGE(A21:A23)');}); true")
     time.sleep(0.1)

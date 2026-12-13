@@ -5,7 +5,7 @@
 const app = OX.app;
 const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args || {});
 const expect = (what, ok) => { log((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) throw new Error(what); };
-const name = EXPECTED.split('/').pop();
+const name = EXPECTED.split(/[\\/]/).pop();
 // the runner imports its file as a data table (a benchmark); the app was handed the file, so open it as a workbook
 await sleep(1500);
 await OX.BigUI.openPath(app, EXPECTED);

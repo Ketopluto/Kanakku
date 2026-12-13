@@ -1,8 +1,8 @@
 #!/bin/sh
-# Runs the engine unit tests with macOS's built-in JavaScriptCore (no Node needed).
-# On other systems open tests/test.html in a browser instead.
+# Runs the engine unit tests with macOS's built-in JavaScriptCore (no Node needed); on Windows (Git Bash) and
+# Linux with Node standing in for it. In a browser: open tests/test.html.
 cd "$(dirname "$0")/.."
-JSC=/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc
+KANAKKU_TOOLS="$PWD/../tests/tools"; . "$KANAKKU_TOOLS/platform.sh"
 FILES="js/core/util.js js/core/dates.js js/core/numfmt.js js/core/parser.js js/core/engine.js js/core/functions/base.js js/core/ops.js"
 for f in js/core/functions/*.js; do case "$f" in */base.js) ;; *) FILES="$FILES $f";; esac; done
 for f in js/core/*.js; do case " $FILES " in *" $f "*) ;; *) FILES="$FILES $f";; esac; done

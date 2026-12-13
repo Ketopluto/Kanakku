@@ -930,17 +930,8 @@
                         ctx.fillStyle = fill;
                         ctx.fillRect(C.x, R.y, C.w, R.h);
                     }
-                    if (cf && cf.bar) {
-                        const bw = Math.max(1, (C.w - 4) * cf.bar.pct);
-                        const grad = ctx.createLinearGradient(C.x + 2, 0, C.x + 2 + bw, 0);
-                        grad.addColorStop(0, cf.bar.color);
-                        grad.addColorStop(1, '#FFFFFF');
-                        ctx.fillStyle = grad;
-                        ctx.fillRect(C.x + 2, R.y + 2, bw, R.h - 5);
-                        ctx.strokeStyle = cf.bar.color;
-                        ctx.lineWidth = 1;
-                        ctx.strokeRect(C.x + 2.5, R.y + 2.5, bw - 1, R.h - 6);
-                    }
+                    if (cf && cf.bar)
+                        this.drawBar(cf.bar, C.x, R.y, C.w, R.h);
                     if (st && (st.bt || st.bb || st.bl || st.br))
                         borders.push({ st: st, x: C.x, y: R.y, w: C.w, h: R.h });
                     texts.push({ r: R.r, c: C.c, x: C.x, y: R.y, w: C.w, h: R.h, st: st, cf: cf, j: j });
@@ -1527,13 +1518,28 @@
                 ctx.globalAlpha = 1;
             }
         }
-        /** Re-draws a single cell (background + text): keeps the active cell unshaded. */
+        /** A conditional format's data bar across the cell at x, y (w by h). */
+        drawBar(bar, x, y, w, h) {
+            const ctx = this.ctx;
+            const bw = Math.max(1, (w - 4) * bar.pct);
+            const grad = ctx.createLinearGradient(x + 2, 0, x + 2 + bw, 0);
+            grad.addColorStop(0, bar.color);
+            grad.addColorStop(1, '#FFFFFF');
+            ctx.fillStyle = grad;
+            ctx.fillRect(x + 2, y + 2, bw, h - 5);
+            ctx.strokeStyle = bar.color;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x + 2.5, y + 2.5, bw - 1, h - 6);
+        }
+        /** Re-draws a single cell (background, data bar, text): keeps the active cell unshaded. */
         repaintCell(r, c, rc) {
             const ctx = this.ctx, sh = this.sheet;
             const st = sh.displayStyle(r, c);
             const cf = this.cf ? this.cf(r, c) : null;
             ctx.fillStyle = (cf && cf.style && cf.style.fill) || (cf && cf.scale) || (st && st.fill) || this.app.theme.cellBg;
             ctx.fillRect(rc.x, rc.y, rc.w - 1, rc.h - 1);
+            if (cf && cf.bar)
+                this.drawBar(cf.bar, rc.x, rc.y, rc.w, rc.h);
             const merged = !!sh.mergeAt(r, c);
             this.drawText({ r: r, c: c, x: rc.x, y: rc.y, w: rc.w, h: rc.h, st: st, cf: cf, merged: merged }, null, function () { return null; }, []);
         }

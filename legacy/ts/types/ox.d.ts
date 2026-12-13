@@ -51,7 +51,8 @@ declare namespace OX {
 
   /** One cell change recorded by a transaction. */
   interface TxCell { sheet: Sheet; key: number }
-  interface TxOp { undo: () => void; redo: () => void; weight: number; seq: number }
+  /** layout: only row heights or column widths changed (no cell or value) */
+  interface TxOp { undo: () => void; redo: () => void; weight: number; seq: number; layout?: boolean }
   interface Tx { label: string; cells: Map<number, TxCell>; ops: TxOp[] }
 
   interface Name { name: string; sheet: string | null; ast?: unknown }

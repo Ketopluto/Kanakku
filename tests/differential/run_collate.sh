@@ -4,7 +4,7 @@
 # Usage: tests/differential/run_collate.sh <count> <seed>...
 set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; T="$ROOT/tests/differential"; D=$(mktemp -d)
-JSC=/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc
+. "$ROOT/tests/tools/platform.sh"
 cd "$ROOT"; cargo build -q --release -p calc --example collate_lines
 N=$1; shift
 for seed in "$@"; do

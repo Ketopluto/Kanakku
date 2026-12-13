@@ -485,7 +485,9 @@ await probe('copy border', async () => {
   const ar = ants && ants.getBoundingClientRect(), gr = g.scroller.getBoundingClientRect();
   ok(ar && Math.abs(ar.left - gr.left - rc.x) <= 1.5 && Math.abs(ar.top - gr.top - rc.y) <= 1.5 && Math.abs(ar.width - rc.w) <= 2, 'the ants sit on the copied range', ar && [ar.left - gr.left, ar.top - gr.top, ar.width, rc.x, rc.y, rc.w].map(Math.round).join(','));
   ok(ants && getComputedStyle(ants).animationName === 'copy-ants', 'the ants move (a CSS animation)');
-  // the grid is not repainted to move them
+  // the grid is not repainted to move them (once the selection has finished gliding onto the copied range)
+  for (let i = 0; i < 120 && g.selGlide && JSON.stringify(g.selGlide.shown) !== JSON.stringify(g.selGlide.to); i++) await raf();
+  await raf();
   let paints = 0; const render0 = g.render; g.render = function () { paints++; return render0.apply(this, arguments); };
   await sleep(600);
   g.render = render0;
