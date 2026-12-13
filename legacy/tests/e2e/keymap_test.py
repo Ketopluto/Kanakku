@@ -203,7 +203,13 @@ with Chrome(os.path.join(root, "index.html"), port=9363 if WINDOWS else 9362) as
 
     # dialogs
     c.ev(RESET % 0); press(c, "F1")
-    check("F1 lists the shortcuts", c.ev("document.querySelectorAll('.dialog table.shortcuts tr').length > 100"), True)
+    check("F1 opens the shortcuts pane beside the sheet", c.ev("document.querySelectorAll('#side-panel table.shortcuts tr').length > 100 && !document.querySelector('.dialog')"), True)
+    press(c, "Escape")  # back to the sheet; the pane stays open
+    press(c, "Ctrl+B" if not mac else "Cmd+B")
+    check("the shortcut pressed is picked out in the pane", c.ev("/bold/i.test((document.querySelector('#side-panel tr.hit') || {}).textContent || '')"), True)
+    press(c, "Ctrl+B" if not mac else "Cmd+B")
+    press(c, "F1")
+    check("F1 again closes it", c.ev("OX.Panels.isOpen('shortcuts')"), False)
     c.ev(RESET % 0); press(c, "Ctrl+Shift+F" if not mac else "Cmd+1")
     check("Format Cells opens", c.ev("!!document.querySelector('.dialog') && document.querySelector('.dialog-title').textContent"), "Format Cells")
     if not mac:

@@ -209,6 +209,13 @@ declare namespace OX {
     shortcuts(app: App): void;
   };
   /** Typed font names and sizes, checked as Excel checks them (js/ui/dialogs.js). */
+  /** The side panel beside the grid (one at a time): render fills it and may return its cleanup. */
+  const Panels: {
+    open(id: string, opts: { title?: string; width?: number; render?: (body: HTMLElement, app: App) => (() => void) | void; refresh?: (body: HTMLElement, app: App) => void }): HTMLElement | null;
+    close(): void;
+    isOpen(id: string): boolean;
+    refresh(): void;
+  };
   const Fonts: {
     LIST: string[];
     find(v: unknown): string | null;

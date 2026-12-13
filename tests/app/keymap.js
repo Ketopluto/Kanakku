@@ -109,9 +109,11 @@ press("Ctrl+'");
 await sleep(50);
 if (!app.editor.active || app.editor.text !== '3') throw new Error("Ctrl+' gave " + app.editor.text);
 press('Escape', app.editor.focusTarget);
+OX.Panels.close(); // pressing every shortcut above opened the shortcuts pane too (F1 toggles it)
 press('F1');
 await sleep(100);
-if (document.querySelectorAll('.dialog table.shortcuts tr').length < 100) throw new Error('F1 did not list the shortcuts');
+if (document.querySelectorAll('#side-panel table.shortcuts tr').length < 100) throw new Error('F1 did not list the shortcuts');
+OX.Panels.close();
 closeAll();
 app.alert = alert0; app.toast = toast0;
 log('normal sheet: precedents, repeat, copy from above, shortcut list ok');

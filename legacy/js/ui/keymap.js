@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: WTFPL
 /* Keyboard shortcuts: one table, Excel's shortcuts for Windows and for macOS (from Microsoft's "Keyboard
  * shortcuts in Excel"), with the command each runs. The grid and the cell editor dispatch through it, the
- * Keyboard Shortcuts dialog and the command search show it, and docs/shortcuts.md is generated from it
+ * Keyboard Shortcuts pane and the command search show it, and docs/shortcuts.md is generated from it
  * (tools/gen_shortcuts.js).
  *
  * A binding is one of:
@@ -320,8 +320,16 @@
     // Dispatch
     /** The binding a key last ran (for tests and diagnostics). */
     const last = { id: '' };
+    /** Told of each binding a key runs (the Keyboard Shortcuts pane picks it out). */
+    const ran = new Set();
     function runBinding(app, bd) {
         last.id = bd.id;
+        ran.forEach(function (f) { try {
+            f(bd);
+        }
+        catch (e) {
+            console.error(e);
+        } });
         const r = bd.run;
         if (typeof r === 'function')
             r(app);
@@ -376,33 +384,79 @@
         return mac ? parts.map(function (p) { return SYM_MAC[p]; }).join('') + key : parts.concat([key]).join('+');
     }
     function keysFor(bd, mac) { return (mac ? bd.mac : bd.win).map(function (s) { return display(s, mac); }); }
-    /** The Keyboard Shortcuts dialog: the table, searchable, for this platform. */
+    /** The Keyboard Shortcuts pane beside the sheet: the table for this platform, searchable, and the shortcut a
+     *  key runs while it is open picked out in it. Opening it again (F1, Ctrl+/) closes it. */
     function showHelp() {
+        if (OX.Panels.isOpen('shortcuts')) {
+            OX.Panels.close();
+            return;
+        }
         const h = OX.h;
-        const search = h('input', { type: 'search', placeholder: 'Search shortcuts' });
-        const tbl = h('table.shortcuts');
-        const fill = function () {
-            const q = search.value.trim().toLowerCase();
-            tbl.innerHTML = '';
-            let cur = '';
-            for (const bd of T) {
-                const keys = keysFor(bd, IS_MAC);
-                if (!keys.length)
-                    continue;
-                if (q && (bd.label + ' ' + keys.join(' ') + ' ' + bd.section).toLowerCase().indexOf(q) < 0)
-                    continue;
-                if (bd.section !== cur) {
-                    cur = bd.section;
-                    tbl.appendChild(h('tr.sec', h('td', { colspan: 2 }, cur)));
-                }
-                const label = bd.status === 'pending' ? h('span.dim', bd.label + ' — ' + (bd.note || 'not yet')) : bd.note && bd.status !== 'os' ? h('span', bd.label, h('span.dim', ' (' + bd.note + ')')) : h('span', bd.label);
-                tbl.appendChild(h('tr', h('td', keys.map(function (x, i) { return i ? [' or ', h('kbd', x)] : h('kbd', x); })), h('td', label)));
-            }
-        };
-        search.addEventListener('input', fill);
-        fill();
-        OX.Dialogs.dialog({ title: 'Keyboard Shortcuts', width: 640, body: [search, h('div.scroll', tbl)], buttons: [{ label: 'Close', primary: true }] });
-        search.focus();
+        OX.Panels.open('shortcuts', { title: 'Keyboard Shortcuts', width: 380, render: function (body) {
+                body.classList.add('shortcuts-pane');
+                const search = h('input', { type: 'search', placeholder: 'Search shortcuts or keys', 'aria-label': 'Search shortcuts' });
+                const pressed = h('div.shortcuts-last', { 'aria-live': 'polite' }, 'Press a shortcut to find it in the list.');
+                const tbl = h('table.shortcuts');
+                const rows = new Map();
+                let hit = '';
+                const fill = function () {
+                    const q = search.value.trim().toLowerCase();
+                    tbl.innerHTML = '';
+                    rows.clear();
+                    let cur = '';
+                    for (const bd of T) {
+                        const keys = keysFor(bd, IS_MAC);
+                        if (!keys.length)
+                            continue;
+                        if (q && (bd.label + ' ' + keys.join(' ') + ' ' + bd.section).toLowerCase().indexOf(q) < 0)
+                            continue;
+                        if (bd.section !== cur) {
+                            cur = bd.section;
+                            tbl.appendChild(h('tr.sec', h('td', { colspan: 2 }, cur)));
+                        }
+                        const label = bd.status === 'pending' ? h('span.dim', bd.label + ' — ' + (bd.note || 'not yet')) : bd.note && bd.status !== 'os' ? h('span', bd.label, h('span.dim', ' (' + bd.note + ')')) : h('span', bd.label);
+                        const tr = h('tr' + (bd.id === hit ? '.hit' : ''), h('td', keys.map(function (x, i) { return i ? [' or ', h('kbd', x)] : h('kbd', x); })), h('td', label));
+                        rows.set(bd.id, tr);
+                        tbl.appendChild(tr);
+                    }
+                    if (!tbl.firstChild)
+                        tbl.appendChild(h('tr', h('td.dim', { colspan: 2 }, 'No shortcut matches "' + search.value.trim() + '".')));
+                };
+                const onRun = function (bd) {
+                    hit = bd.id;
+                    pressed.textContent = '';
+                    pressed.appendChild(h('span', 'You pressed ', keysFor(bd, IS_MAC).map(function (x, i) { return i ? [' or ', h('kbd', x)] : h('kbd', x); }), ': ' + bd.label));
+                    // a search that hides it is cleared, so the row can be shown
+                    if (!rows.has(bd.id) && search.value) {
+                        search.value = '';
+                        fill();
+                    }
+                    rows.forEach(function (tr, id) { tr.classList.toggle('hit', id === bd.id); });
+                    const tr = rows.get(bd.id);
+                    if (tr)
+                        tr.scrollIntoView({ block: 'nearest' });
+                };
+                search.addEventListener('input', fill);
+                // the keys that opened the pane close it from its search box too
+                search.addEventListener('keydown', function (e) {
+                    if (e.key === 'F1' || ((IS_MAC ? e.metaKey : e.ctrlKey) && e.code === 'Slash')) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        OX.Panels.close();
+                    }
+                });
+                fill();
+                // the search box and the line above the list stay put; the list scrolls
+                body.appendChild(search);
+                body.appendChild(pressed);
+                body.appendChild(h('div.shortcuts-list', tbl));
+                ran.add(onRun);
+                return function () { ran.delete(onRun); };
+            } });
+        // straight away (the pane is shown once open returns), so the next key lands in the search box
+        const box = document.querySelector('#side-panel .shortcuts-pane input');
+        if (box)
+            box.focus();
     }
     /** docs/shortcuts.md: every binding for both platforms, with what the app does. */
     function markdown() {

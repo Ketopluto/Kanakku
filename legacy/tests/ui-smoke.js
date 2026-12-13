@@ -108,12 +108,14 @@
     }
   });
   step('dialogs open', function () {
-    ['formatCells', 'find', 'replace', 'goto', 'gotoSpecial', 'customSort', 'validation', 'nameManager', 'defineName', 'insertFunction', 'pivot', 'removeDuplicates', 'shortcuts', 'about', 'rowHeight', 'colWidth', 'fillSeries', 'insertDialog', 'deleteDialog', 'manageCond', 'saveAs'].forEach(function (c) {
+    ['formatCells', 'find', 'replace', 'goto', 'gotoSpecial', 'customSort', 'validation', 'nameManager', 'defineName', 'insertFunction', 'pivot', 'removeDuplicates', 'about', 'rowHeight', 'colWidth', 'fillSeries', 'insertDialog', 'deleteDialog', 'manageCond', 'saveAs'].forEach(function (c) {
       sel('A1');
       try { app.cmd(c); } catch (e) { results.errors.push(c + ': ' + e.stack); }
       ok(document.querySelector('.dialog'), 'dialog for ' + c);
       closeAll();
     });
+    OX.Panels.close(); // the command sweep above may have left a pane open
+    app.cmd('shortcuts'); ok(document.querySelectorAll('#side-panel table.shortcuts tr').length > 100, 'shortcuts pane'); app.cmd('shortcuts'); ok(!OX.Panels.isOpen('shortcuts'), 'shortcuts pane closes');
     ['greaterThan', 'between', 'duplicate', 'top10', 'new'].forEach(function (k) { app.cmd('condFormat', k); ok(document.querySelector('.dialog'), 'cf dialog ' + k); closeAll(); });
     app.grid.selectRect(OX.parseRange('M1:M4'));
     if (!app.sheet.autoFilter) app.cmd('filter'); app.openFilterMenu(12, 100, 100); ok(document.querySelector('.filter-pop'), 'filter popup'); closeAll(); app.cmd('filter');

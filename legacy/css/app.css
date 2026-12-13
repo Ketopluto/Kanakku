@@ -358,6 +358,15 @@ legend { font-size: 12px; color: var(--text-dim); padding: 0 4px; }
 table.shortcuts { border-collapse: collapse; width: 100%; }
 table.shortcuts td { padding: 3px 6px; border-bottom: 1px solid var(--border); }
 table.shortcuts tr.sec td { font-weight: 600; padding-top: 10px; color: var(--brand); }
+.shortcuts-pane { gap: var(--space-3); overflow: hidden; }
+.shortcuts-list { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.shortcuts-pane input[type=search] { width: 100%; flex: none; }
+.shortcuts-last { flex: none; min-height: 1.5em; color: var(--text-dim); font-size: var(--fs-sm); line-height: 1.5; }
+.shortcuts-pane table.shortcuts { font-size: var(--fs-sm); table-layout: fixed; }
+.shortcuts-pane table.shortcuts td { vertical-align: top; overflow-wrap: anywhere; }
+.shortcuts-pane table.shortcuts td:first-child { width: 44%; line-height: 1.7; }
+table.shortcuts tr.hit td { background: var(--accent-soft); }
+table.shortcuts tr.hit td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 kbd { font-family: inherit; background: var(--chrome); border: 1px solid var(--border); border-radius: 3px; padding: 0 5px; font-size: 12px; white-space: nowrap; }
 
 /* print */
