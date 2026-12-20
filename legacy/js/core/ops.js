@@ -260,6 +260,147 @@
     return h + '</table>';
   };
 
+  // ---------- the clipboard between workbooks ----------
+  // Another window or tab has a page, and a clip, of its own: a copy reaches it only through the system clipboard.
+  // Ops.clipToData writes a copy as JSON (the app puts it beside text/plain and text/html, under a type of its
+  // own) and Ops.clipFromData reads it back into a clip for Ops.paste, so the cells arrive as in a paste within
+  // one workbook: formulas (as text, written at the copied cells: Ops.paste moves their relative references to
+  // the target), values, styles, notes, merges, conditional formats and validations. The data comes from the
+  // clipboard, which any page or application can write, so reading it keeps only what a clip can hold.
+  Ops.CLIP_DATA_MAX_CELLS = 1000000; // past this, other workbooks get the text and HTML only
+  const UNSAFE_KEY = new Set(['__proto__', 'constructor', 'prototype']);
+  function encValue(v) {
+    if (v instanceof OX.FormulaError) return { $err: v.code };
+    if (typeof v === 'number' && !isFinite(v)) return { $num: String(v) };
+    if (Array.isArray(v)) return v.map(encValue);
+    return v === undefined ? null : v;
+  }
+  /** A cell value back from the clipboard: text, number, boolean, error, or (a spill's anchor) rows of them. */
+  function decValue(v, depth) {
+    if (v === null || v === undefined) return undefined;
+    const t = typeof v;
+    if (t === 'string' || t === 'boolean') return v;
+    if (t === 'number') return isFinite(v) ? v : undefined;
+    if (Array.isArray(v)) return (depth || 0) < 2 ? v.map(function (x) { const d = decValue(x, (depth || 0) + 1); return d === undefined ? null : d; }) : undefined;
+    if (t === 'object' && typeof v.$err === 'string' && OX.ERRORS.indexOf(v.$err) >= 0) return OX.err(v.$err);
+    if (t === 'object' && typeof v.$num === 'string') return Number(v.$num);
+    return undefined;
+  }
+  /** Plain data (strings, numbers, booleans, arrays, objects) and nothing else. */
+  function decPlain(v, depth) {
+    if (v === null || typeof v !== 'object') return v;
+    if (depth > 8) return undefined;
+    if (Array.isArray(v)) return v.map(function (x) { return decPlain(x, depth + 1); });
+    const o = {};
+    for (const k in v) if (Object.prototype.hasOwnProperty.call(v, k) && !UNSAFE_KEY.has(k)) { const d = decPlain(v[k], depth + 1); if (d !== undefined) o[k] = d; }
+    return o;
+  }
+  function isRect(g, maxR, maxC) {
+    return !!g && [g.r1, g.c1, g.r2, g.c2].every(function (n) { return n === Math.floor(n) && n >= 0; }) && g.r1 <= g.r2 && g.c1 <= g.c2 && g.r2 < maxR && g.c2 < maxC;
+  }
+
+  /** The clip as JSON for the clipboard (null when it is too large). who: {id, book} names the copy and its workbook. */
+  Ops.clipToData = function (clip, who) {
+    if (clip.rows.length * clip.rows[0].length > Ops.CLIP_DATA_MAX_CELLS) return null;
+    const styles = [], styleIdx = new Map();
+    const styleId = function (s) {
+      let i = styleIdx.get(s);
+      if (i === undefined) { i = styles.length; styles.push(s); styleIdx.set(s, i); }
+      return i;
+    };
+    const rows = clip.rows.map(function (row) {
+      return row.map(function (x) {
+        const o = {};
+        const f = x.f && typeof x.f === 'object' ? F.toString(x.f) : undefined;
+        if (f !== undefined) o.f = f;
+        if (x.v !== undefined && x.v !== null) o.v = encValue(x.v);
+        // what the cell shows, for Paste Values: a formula's result, or a spilled value (a cell with no value of its own)
+        if (x.val !== undefined && x.val !== null && (f !== undefined || o.v === undefined)) o.val = encValue(x.val);
+        if (x.s) o.s = styleId(x.s);
+        if (typeof x.n === 'string' && x.n) o.n = x.n;
+        if (x.q) o.q = 1;
+        return o;
+      });
+    });
+    return JSON.stringify({
+      kanakku: 1, id: who.id, book: who.book, rect: clip.rect, rows: rows, styles: styles, merges: clip.merges,
+      colW: clip.colW.map(function (w) { return w === undefined ? null : w; }), rules: clip.rules
+    });
+  };
+
+  /** The clipboard's JSON, parsed, when it is a copy this version reads ({id, book, rect, rows, ...}); else null. */
+  Ops.readClipData = function (json) {
+    if (!json || typeof json !== 'string') return null;
+    let d;
+    try { d = JSON.parse(json); } catch (e) { return null; }
+    if (!d || typeof d !== 'object' || d.kanakku !== 1 || !Array.isArray(d.rows) || !d.rows.length || !Array.isArray(d.rows[0]) || !d.rows[0].length) return null;
+    if (!isRect(d.rect, OX.MAX_ROWS, OX.MAX_COLS) || d.rect.r2 - d.rect.r1 + 1 !== d.rows.length) return null;
+    const w = d.rect.c2 - d.rect.c1 + 1;
+    if (!d.rows.every(function (row) { return Array.isArray(row) && row.length === w; })) return null;
+    return d;
+  };
+
+  /** A clip for Ops.paste into wb from the clipboard's copy (Ops.readClipData), or null. A copy pastes as a copy
+   * (a cut in another workbook leaves its cells there, so references move as for a copy). References to sheets
+   * wb doesn't have become #REF!, as when a sheet is deleted; `missing` names those sheets. References to
+   * sheets it has read them; names and tables resolve in wb. -> {clip, missing: [sheet name]} */
+  Ops.clipFromData = function (d, wb) {
+    if (!d) return null;
+    const styles = (Array.isArray(d.styles) ? d.styles : []).map(function (s) {
+      if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+      const o = {};
+      for (const k in s) {
+        if (!Object.prototype.hasOwnProperty.call(s, k) || UNSAFE_KEY.has(k)) continue;
+        const v = s[k];
+        const p = decPlain(v, 1); // borders are {s, c}
+        if (p !== undefined && p !== null) o[k] = p;
+      }
+      return OX.Style.intern(o);
+    });
+    const missing = [];
+    const resolve = function (ast) {
+      const gone = [];
+      F.walk(ast, function (n) {
+        if ((n.t === 'ref' || n.t === 'name') && n.sheet && !wb.getSheet(n.sheet) && gone.indexOf(n.sheet.toLowerCase()) < 0) {
+          gone.push(n.sheet.toLowerCase());
+          if (!missing.some(function (m) { return m.toLowerCase() === n.sheet.toLowerCase(); })) missing.push(n.sheet);
+        }
+      });
+      gone.forEach(function (name) { ast = F.deleteSheetRefs(ast, name).ast; });
+      return { ast: ast, changed: gone.length > 0 };
+    };
+    const rows = d.rows.map(function (row) {
+      return row.map(function (o) {
+        o = o && typeof o === 'object' ? o : {};
+        const x = { v: decValue(o.v), f: undefined, s: (o.s === Math.floor(o.s) && styles[o.s]) || null, n: typeof o.n === 'string' && o.n ? o.n : undefined, q: !!o.q, val: undefined };
+        if (Array.isArray(x.v)) x.v = undefined;
+        x.val = o.val !== undefined ? decValue(o.val) : x.v;
+        if (typeof o.f === 'string') {
+          try { x.f = resolve(F.parse(o.f)).ast; } catch (e) {
+            // a formula this version can't read pastes as the value it showed
+            x.v = Array.isArray(x.val) ? (x.val[0] || [])[0] : x.val;
+            if (x.v === null) x.v = undefined;
+          }
+        }
+        return x;
+      });
+    });
+    const h = rows.length, w = rows[0].length;
+    const merges = (Array.isArray(d.merges) ? d.merges : []).filter(function (m) { return isRect(m, h, w); })
+      .map(function (m) { return { r1: m.r1, c1: m.c1, r2: m.r2, c2: m.c2 }; });
+    const colW = rows[0].map(function (_x, j) { const v = Array.isArray(d.colW) ? d.colW[j] : undefined; return typeof v === 'number' && isFinite(v) && v >= 0 ? v : undefined; });
+    const rules = (Array.isArray(d.rules) ? d.rules : []).filter(function (x) {
+      return x && typeof x === 'object' && x.rule && typeof x.rule === 'object' && !Array.isArray(x.rule) && x.anchor && x.anchor.r === Math.floor(x.anchor.r) && x.anchor.c === Math.floor(x.anchor.c)
+        && Array.isArray(x.pieces) && x.pieces.length && x.pieces.every(function (p) { return isRect(p, h, w); });
+    }).map(function (x) {
+      const isV = !!x.validation;
+      const rule = F.adjustRule(decPlain(x.rule, 1), isV, resolve);
+      return { validation: isV, anchor: { r: x.anchor.r, c: x.anchor.c }, pieces: x.pieces.map(function (p) { return { r1: p.r1, c1: p.c1, r2: p.r2, c2: p.c2 }; }), rule: rule };
+    });
+    const clip = { sheetId: null, rect: { r1: d.rect.r1, c1: d.rect.c1, r2: d.rect.r2, c2: d.rect.c2 }, rows: rows, merges: merges, cut: false, colW: colW, rowH: [], rules: rules };
+    return { clip: clip, missing: missing };
+  };
+
   /**
    * Paste a captured block at target rect (top-left = r,c; if the target selection is a multiple of the
    * source size, the block is tiled). mode: 'all' | 'values' | 'formulas' | 'formats' | 'transpose'

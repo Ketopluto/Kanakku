@@ -4,6 +4,22 @@
   const Ops = OX.Ops;
   const $ = function (sel, root) { return (root || document).querySelector(sel); };
   const AUTOSAVE_KEY = 'opensheet.autosave.v1';
+  // A copy also goes to the clipboard whole, as this type (Ops.clipToData), beside text/plain and text/html for
+  // other applications: the page of another workbook (another window or tab) has an app.clip of its own, so it
+  // pastes our copy from this, formulas and all. Browsers keep such types in a clipboard format of their own,
+  // which other applications ignore.
+  const CLIP_TYPE = 'application/x-kanakku-clip+json';
+  const bookIds = new WeakMap();
+  let clipSeq = 0;
+  /** Which workbook a copy came from: an id of the workbook object, fresh in each page. */
+  function bookId(wb) {
+    let id = bookIds.get(wb);
+    if (!id) {
+      id = (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2));
+      bookIds.set(wb, id);
+    }
+    return id;
+  }
 
   const THEMES = {
     light: { cellBg: '#FFFFFF', grid: '#E1E1E1', text: '#000000', headerBg: '#F5F5F5', headerText: '#444444', headerLine: '#D4D4D4',
@@ -686,9 +702,10 @@
         e.preventDefault();
         const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
         const html = e.clipboardData ? e.clipboardData.getData('text/html') : '';
+        const data = e.clipboardData ? e.clipboardData.getData(CLIP_TYPE) : '';
         const values = self._pasteValuesNext; self._pasteValuesNext = false;
         if (OX.BigUI && OX.BigUI.isBig(self.sheet)) { OX.BigUI.paste(self, text); return; }
-        self.doPaste(text, values ? 'values' : 'all', html);
+        self.doPaste(text, values ? 'values' : 'all', html, data);
       });
     }
     isGridFocused(e) { return document.activeElement === this.keysink && !this.editor.active && !(e.target && e.target.closest && e.target.closest('.dialog')); }
@@ -703,16 +720,45 @@
       if (cd) {
         cd.setData('text/plain', tsv);
         try { cd.setData('text/html', Ops.toHTML(this.wb, this.sheet, rect)); } catch (e) { /* ignore */ }
+        // the whole copy, for another workbook (another window or tab) to paste with its formulas
+        if (!(OX.BigUI && OX.BigUI.isBig(this.sheet))) {
+          try {
+            const book = bookId(this.wb), id = book + '.' + (++clipSeq);
+            const data = Ops.clipToData(this.clip, { id: id, book: book });
+            if (data) { cd.setData(CLIP_TYPE, data); this.clip.dataId = id; }
+          } catch (e) { console.error(e); }
+        }
       }
       this.grid.copyRect = Object.assign({ sheetId: this.sheet.id }, rect);
       this.grid.requestRender();
     }
 
-    doPaste(text, mode, html) {
+    /** Paste this workbook's own copy (app.clip, while the clipboard still holds it), another workbook's (data: the
+     * clipboard's CLIP_TYPE, from another window or tab), or what another application put there (html, text). */
+    doPaste(text, mode, html, data) {
       const self = this;
       const target = this.range;
       const norm = function (s) { return (s || '').replace(/\r\n/g, '\n').replace(/\n$/, ''); };
-      if (this.clip && (text === undefined || text === null || norm(text) === norm(this.lastCopyText))) {
+      const x = Ops.readClipData(data);
+      const mine = !!(x && this.clip && x.id === this.clip.dataId);
+      if (x && !mine && x.book !== bookId(this.wb)) {
+        // another workbook's copy pastes as one within a workbook does (formulas with their relative references
+        // moved, styles, merges and the rest), except that a cut there pastes as a copy (its cells stay there)
+        const got = Ops.clipFromData(x, this.wb);
+        this.grid.copyRect = null; this.clip = null;
+        let out = null;
+        this.run(function () {
+          out = Ops.paste(self.wb, self.sheet, target, got.clip, mode || 'all');
+          if (out) self.grid.selectRect(out, { r: out.r1, c: out.c1 });
+        });
+        if (out && got.missing.length && mode !== 'values') {
+          const names = got.missing.map(function (n) { return '"' + n + '"'; }).join(', ');
+          this.toast(got.missing.length === 1 ? 'This workbook has no sheet named ' + names + ', so references to it are #REF!.'
+            : 'This workbook has no sheets named ' + names + ', so references to them are #REF!.');
+        }
+        return;
+      }
+      if (this.clip && (mine || text === undefined || text === null || norm(text) === norm(this.lastCopyText))) {
         const clip = this.clip;
         this.run(function () {
           const out = Ops.paste(self.wb, self.sheet, target, clip, mode || 'all');

@@ -275,3 +275,36 @@ T.suite('ops: Paste Values over a spilled area pastes the shown values', functio
   OX.Ops.paste(wb, sh, { r1: 0, c1: 2, r2: 0, c2: 2 }, clip, 'values');
   T.eq([T.val(wb, 'C1'), T.val(wb, 'C2'), T.val(wb, 'C3')], [1, 2, 3]);
 });
+
+T.suite('ops: a copy through the clipboard into another workbook', function () {
+  const a = T.wb({ A1: '5', A2: '=A1*2', B1: '=Data!$A$1+A1', B2: '=Other!A1', C1: 'x' });
+  const sa = a.sheets[0];
+  a.addSheet('Data'); a.addSheet('Other');
+  a.setInput(a.getSheet('Data'), 0, 0, '100');
+  a.recalc(); // B1 was entered before its sheet existed
+  OX.Ops.applyStyle(a, sa, R('C1'), { b: true });
+  const json = OX.Ops.clipToData(OX.Ops.copy(a, sa, R('A1:C2')), { id: 'a.1', book: 'a' });
+  const d = OX.Ops.readClipData(json);
+  T.eq([d.id, d.book], ['a.1', 'a']);
+  // workbook b has Data (other data) but no Other
+  const b = OX.Workbook.create(1);
+  b.addSheet('Data'); b.setInput(b.getSheet('Data'), 0, 0, '1');
+  const got = OX.Ops.clipFromData(d, b);
+  T.eq(got.clip.cut, false);
+  T.eq(got.missing, ['Other']);
+  const sb = b.sheets[0];
+  OX.Ops.paste(b, sb, R('B3'), got.clip, 'all');
+  T.eq(sb.getInput(2, 1), '5');
+  T.eq(sb.getInput(3, 1), '=B3*2');
+  T.eq(sb.getInput(2, 2), '=Data!$A$1+B3');
+  T.eq(T.val(b, 'C3'), 6);
+  T.eq(sb.getInput(3, 2), '=#REF!');
+  T.ok(sb.styleAt(2, 3).b, 'style');
+  // Paste Values: what workbook a showed
+  OX.Ops.paste(b, sb, R('B10'), got.clip, 'values');
+  T.eq([T.val(b, 'B11'), T.val(b, 'C10'), sb.getInput(9, 2)], [10, 105, '105']);
+  // what isn't a copy of this version
+  T.eq(OX.Ops.readClipData('{"kanakku":2,"rows":[[{}]]}'), null);
+  T.eq(OX.Ops.readClipData('not json'), null);
+  T.eq(OX.Ops.readClipData(JSON.stringify({ kanakku: 1, rect: { r1: 0, c1: 0, r2: 1, c2: 0 }, rows: [[{}]] })), null);
+});

@@ -13,20 +13,12 @@ def file_url(path):
     return pathlib.Path(os.path.abspath(p)).as_uri() + q + query
 
 
-class Chrome:
-    def __init__(self, html_path, port=9335, extra=None):
-        self.port = port
-        self.prof = tempfile.mkdtemp()
-        self.proc = subprocess.Popen([CHROME, "--headless=new", "--disable-gpu", f"--remote-debugging-port={port}", f"--user-data-dir={self.prof}",
-                                      "--window-size=1300,800"] + (extra or []) + [file_url(html_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(100):
-            try:
-                tabs = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json"))
-                page = [t for t in tabs if t["type"] == "page"][0]
-                break
-            except Exception:
-                time.sleep(0.2)
-        url = page["webSocketDebuggerUrl"]
+class Tab:
+    """One page, over its own DevTools connection (Chrome is its first tab; Chrome.new_tab opens others)."""
+    def __init__(self, ws_url):
+        self._connect(ws_url)
+
+    def _connect(self, url):
         host, rest = url[len("ws://"):].split("/", 1)
         h, p = host.split(":")
         self.s = socket.create_connection((h, int(p)))
@@ -39,15 +31,9 @@ class Chrome:
         self.buf = buf.split(b"\r\n\r\n", 1)[1]
         self.mid = 0
 
-    def __enter__(self): return self
-    def __exit__(self, *a):
-        self.proc.kill()
-        try:
-            self.proc.wait(timeout=10)
-        except Exception:
-            pass
-        import shutil
-        shutil.rmtree(self.prof, ignore_errors=True)   # profiles can hold GBs of OPFS test data
+    def front(self):
+        """Bring this tab to the front (key events go to the page in front)."""
+        self.call("Page.bringToFront")
 
     def _send(self, obj):
         data = json.dumps(obj).encode()
@@ -109,3 +95,34 @@ class Chrome:
                 pass
             time.sleep(0.2)
         raise RuntimeError("app did not start")
+
+
+class Chrome(Tab):
+    def __init__(self, html_path, port=9335, extra=None):
+        self.port = port
+        self.prof = tempfile.mkdtemp()
+        self.proc = subprocess.Popen([CHROME, "--headless=new", "--disable-gpu", f"--remote-debugging-port={port}", f"--user-data-dir={self.prof}",
+                                      "--window-size=1300,800"] + (extra or []) + [file_url(html_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            try:
+                tabs = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json"))
+                page = [t for t in tabs if t["type"] == "page"][0]
+                break
+            except Exception:
+                time.sleep(0.2)
+        self._connect(page["webSocketDebuggerUrl"])
+
+    def __enter__(self): return self
+    def __exit__(self, *a):
+        self.proc.kill()
+        try:
+            self.proc.wait(timeout=10)
+        except Exception:
+            pass
+        import shutil
+        shutil.rmtree(self.prof, ignore_errors=True)   # profiles can hold GBs of OPFS test data
+
+    def new_tab(self, html_path):
+        """Open another tab of this browser on a page (its own page, with its own OX.app) and return it."""
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/json/new?{file_url(html_path)}", method="PUT")
+        return Tab(json.load(urllib.request.urlopen(req))["webSocketDebuggerUrl"])
