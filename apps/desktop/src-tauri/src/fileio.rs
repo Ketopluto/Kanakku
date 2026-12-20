@@ -14,6 +14,7 @@
 // sizes, counts and milliseconds cross to the page as JSON numbers
 #![allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -55,12 +56,20 @@ fn ms(t: Instant) -> f64 {
     (t.elapsed().as_secs_f64() * 10_000.0).round() / 10.0
 }
 
-/// The file built by the last [`io_prepare`], until it is written or dropped. Only the newest is kept: a save
-/// the user abandons (a failed check they didn't confirm) never comes back for its file.
+/// The file built by each window's last [`io_prepare`], until it is written or dropped. Only a window's newest is
+/// kept: a save the user abandons (a failed check they didn't confirm) never comes back for its file. Windows
+/// keep theirs apart, so saves in two windows at once don't replace each other.
 #[derive(Default)]
 pub struct Prepared {
-    slot: Mutex<Option<(u64, Vec<u8>)>>,
+    slots: Mutex<HashMap<String, (u64, Vec<u8>)>>,
     next: AtomicU64,
+}
+
+/// Drops what a closed window prepared.
+pub fn window_closed(prepared: &Prepared, label: &str) {
+    if let Ok(mut slots) = prepared.slots.lock() {
+        slots.remove(label);
+    }
 }
 
 /// What a reader gives the page: the `.osheet` document and facts about it.
@@ -146,7 +155,11 @@ pub async fn io_open(files: State<'_, FileAccess>, path: String, fmt: String) ->
 /// Builds a file from the page's workbook (raw body: `OX.FilePayload.build`; header `x-format`, and `x-check: 1`
 /// to read it back and compare). Returns `{token, size, ms, check}`; the file waits for [`io_commit`].
 #[tauri::command]
-pub fn io_prepare(prepared: State<'_, Prepared>, request: tauri::ipc::Request<'_>) -> Res<serde_json::Value> {
+pub fn io_prepare(
+    prepared: State<'_, Prepared>,
+    webview: tauri::Webview,
+    request: tauri::ipc::Request<'_>,
+) -> Res<serde_json::Value> {
     let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let fmt = header("x-format");
     let check = header("x-check") == "1";
@@ -156,7 +169,7 @@ pub fn io_prepare(prepared: State<'_, Prepared>, request: tauri::ipc::Request<'_
     let took = ms(t);
     let token = prepared.next.fetch_add(1, Ordering::Relaxed) + 1;
     let size = bytes.len();
-    *prepared.slot.lock().map_err(internal)? = Some((token, bytes));
+    prepared.slots.lock().map_err(internal)?.insert(webview.label().to_string(), (token, bytes));
     let out = J::Obj(vec![
         ("token".into(), J::Num(token as f64)),
         ("size".into(), J::Num(size as f64)),
@@ -168,14 +181,22 @@ pub fn io_prepare(prepared: State<'_, Prepared>, request: tauri::ipc::Request<'_
 
 /// Writes the prepared file to a granted path (atomically: the target is replaced only once it is complete).
 #[tauri::command]
-pub async fn io_commit(files: State<'_, FileAccess>, prepared: State<'_, Prepared>, token: u64, path: String) -> Res<f64> {
+pub async fn io_commit(
+    files: State<'_, FileAccess>,
+    prepared: State<'_, Prepared>,
+    webview: tauri::Webview,
+    token: u64,
+    path: String,
+) -> Res<f64> {
     let target = files.check(&path).map_err(user)?;
     let bytes = {
-        let mut slot = prepared.slot.lock().map_err(internal)?;
-        match slot.take() {
+        let mut slots = prepared.slots.lock().map_err(internal)?;
+        match slots.remove(webview.label()) {
             Some((t, b)) if t == token => b,
             other => {
-                *slot = other;
+                if let Some(o) = other {
+                    slots.insert(webview.label().to_string(), o);
+                }
                 return Err(internal("this save was replaced by a newer one"));
             }
         }
@@ -187,10 +208,10 @@ pub async fn io_commit(files: State<'_, FileAccess>, prepared: State<'_, Prepare
 
 /// Drops a prepared file (the save was cancelled).
 #[tauri::command]
-pub fn io_discard(prepared: State<'_, Prepared>, token: u64) -> Res<()> {
-    let mut slot = prepared.slot.lock().map_err(internal)?;
-    if matches!(&*slot, Some((t, _)) if *t == token) {
-        *slot = None;
+pub fn io_discard(prepared: State<'_, Prepared>, webview: tauri::Webview, token: u64) -> Res<()> {
+    let mut slots = prepared.slots.lock().map_err(internal)?;
+    if matches!(slots.get(webview.label()), Some((t, _)) if *t == token) {
+        slots.remove(webview.label());
     }
     Ok(())
 }

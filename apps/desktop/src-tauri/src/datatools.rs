@@ -44,3 +44,10 @@ pub fn datatools(state: State<'_, DataTools>, webview: tauri::Webview, cmd: Stri
     let store = all.entry(webview.label().to_string()).or_default();
     datatools::api::call_text(store, &cmd, &args).map(Response::new)
 }
+
+/// Forgets a closed window's PivotTable sources.
+pub fn window_closed(state: &DataTools, label: &str) {
+    if let Ok(mut all) = state.0.lock() {
+        all.remove(label);
+    }
+}

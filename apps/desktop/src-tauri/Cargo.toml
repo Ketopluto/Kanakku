@@ -22,6 +22,11 @@ model = { path = "../../../crates/model" }
 serde_json = "1"
 tauri-plugin-dialog = "2"
 mimalloc = { version = "0.1", default-features = false }
+tauri-plugin-updater = "2"
+
+# one running copy: a second start hands its files to it (macOS does this itself)
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Com"] }

@@ -45,7 +45,8 @@
         invoke('recent_remove', { path: path }).then(refresh, function () { /* ignore */ });
       });
     };
-    if (app.dirty && app.hasContent()) OX.Dialogs.confirm('Discard changes to "' + app.fileName + '" and open ' + (path.split('/').pop() || path) + '?', go, 'Open recent file');
+    // the desktop app opens it in a window of its own when this one has a workbook (native.js): nothing is lost
+    if (!OX.SINGLE_WINDOW && app.dirty && app.hasContent()) OX.Dialogs.confirm('Discard changes to "' + app.fileName + '" and open ' + (path.split('/').pop() || path) + '?', go, 'Open recent file');
     else go();
   }
 

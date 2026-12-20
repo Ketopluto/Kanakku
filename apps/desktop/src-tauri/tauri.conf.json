@@ -12,6 +12,18 @@
       "csp": "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'none'; connect-src 'self' ipc: ipc://localhost http://ipc.localhost; worker-src 'self' blob:; child-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNDMkFGNDMzRUVBQzkwQzQKUldURWtLenVNL1FxUE43TTc0b2RSSStIUjBLazRBTFRYbVdNVlpTMEZtalorc1NwZmJPdVE1RTcK",
+      "endpoints": [
+        "https://github.com/Ketopluto/Kanakku/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": [

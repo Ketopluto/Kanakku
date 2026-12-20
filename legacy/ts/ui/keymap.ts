@@ -79,7 +79,7 @@
   k('open', 'Open', ['Ctrl+O', 'Ctrl+F12'], ['Cmd+O', 'Ctrl+O', 'Cmd+F12'], 'open');
   k('save', 'Save', ['Ctrl+S', 'Shift+F12'], ['Cmd+S', 'Ctrl+S', 'Alt+F2'], 'save');
   k('saveAs', 'Save As', ['F12'], ['Cmd+Shift+S', 'F12'], 'saveAs');
-  k('close', 'Close workbook (a blank one takes its place)', ['Ctrl+W', 'Ctrl+F4'], ['Cmd+W', 'Ctrl+W', 'Cmd+F4'], 'new');
+  k('close', 'Close workbook (in the last window, a blank one takes its place)', ['Ctrl+W', 'Ctrl+F4'], ['Cmd+W', 'Ctrl+W', 'Cmd+F4'], 'closeWorkbook');
   k('print', 'Print', ['Ctrl+P'], ['Cmd+P', 'Ctrl+P'], 'print');
   k('help', 'Help: keyboard shortcuts', ['F1'], ['F1', 'Cmd+/'], 'shortcuts', { when: 'both' });
   k('commandSearch', 'Search commands', ['Alt+Q'], ['Alt+Q'], 'commandSearch');

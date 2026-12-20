@@ -233,6 +233,8 @@ declare namespace OX {
     NativeFileHandle?: { new (path: string): FileHandle };
   } | undefined;
   const Settings: { get<T>(key: string, dflt: T): T; set(key: string, value: unknown): void };
+  /** Desktop: set by js/big/native.js (a window per workbook, one running copy). */
+  let SINGLE_WINDOW: boolean | undefined;
   /** Desktop: recent files (recent.ts). */
   let Recent: { reattach(app: App, path: string): void; refresh(): Promise<void> } | undefined;
   let Keymap: unknown;

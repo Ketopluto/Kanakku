@@ -161,6 +161,7 @@
   const C = {
     // file
     new: function (app) { app.newWorkbook(); },
+    closeWorkbook: function (app) { app.closeWorkbook(); },
     open: function (app) { app.open(); },
     save: function (app) { app.save(); },
     saveAs: function (app) { OX.Dialogs.saveAs(app); },

@@ -602,7 +602,7 @@
     autofitCols: function (app) { const r = app.range; BigUI.fitWidths(app, app.sheet, r.c1, Math.min(r.c2, app.sheet.ncols - 1), 1500).catch(function (e) { app.alert('AutoFit failed: ' + (e && e.message || e)); }); }
   };
   // commands that are fine as-is (navigation, view, file, help...)
-  const PASSTHROUGH = ['new', 'open', 'save', 'saveAs', 'exportXlsx', 'exportOsheet', 'goto', 'selectAll', 'insertSheet', 'deleteSheet', 'renameSheet', 'gridlines', 'headings', 'formulaBar', 'zoomIn', 'zoomOut', 'zoom100', 'zoomSelection', 'theme', 'accent', 'shortcuts', 'about', 'commandSearch', 'toggleRibbon', 'colWidth', 'freezePanes', 'freezeTopRow', 'freezeFirstCol', 'unfreeze', 'insertFunction', 'insertFn', 'calcNow', 'calcAuto', 'calcManual', 'bigImport', 'bigManage',
+  const PASSTHROUGH = ['new', 'closeWorkbook', 'open', 'save', 'saveAs', 'exportXlsx', 'exportOsheet', 'goto', 'selectAll', 'insertSheet', 'deleteSheet', 'renameSheet', 'gridlines', 'headings', 'formulaBar', 'zoomIn', 'zoomOut', 'zoom100', 'zoomSelection', 'theme', 'accent', 'shortcuts', 'about', 'commandSearch', 'toggleRibbon', 'colWidth', 'freezePanes', 'freezeTopRow', 'freezeFirstCol', 'unfreeze', 'insertFunction', 'insertFn', 'calcNow', 'calcAuto', 'calcManual', 'bigImport', 'bigManage',
     // keyboard-shortcut commands (actions.ts) that only move, view or edit the active cell
     'edit.repeat', 'edit.cell', 'formulaBar.focus', 'formulaBar.expand', 'sel.nextCorner', 'sel.collapse', 'view.scrollToActive',
     'view.toggleObjects', 'view.fullScreen', 'window.minimize', 'window.maximize', 'edit.copyFormulaAbove', 'edit.copyValueAbove'];

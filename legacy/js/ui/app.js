@@ -923,6 +923,9 @@
       else go();
     }
     hasContent() { return this.wb.sheets.some(function (s) { return s.cells.size > 0; }); }
+    /** Close Workbook (Ctrl+W): a new blank workbook takes its place. The desktop app closes its window instead,
+     *  unless it is the last one (native.js). */
+    closeWorkbook() { this.newWorkbook(); }
 
     open() {
       const self = this;
@@ -1099,6 +1102,8 @@
     // ----- UI helpers -----
     alert(msg, title) { OX.Dialogs.alert(msg, title); }
     toast(msg) {
+      // one message at a time: a new one replaces any still showing instead of covering it
+      document.querySelectorAll('.toast').forEach(function (old) { old.remove(); });
       const t = document.createElement('div');
       t.className = 'toast';
       t.textContent = msg;

@@ -2,6 +2,9 @@
 # Every push and pull request: Rust tests and installers on all three (kept as workflow artifacts for 14 days).
 # A tag like v0.1.0: a draft GitHub release is made first, and each platform adds its installers to it the
 # moment that platform is built (publish the draft by hand).
+# Updates: with the TAURI_SIGNING_PRIVATE_KEY secret set, each installer is signed (a .sig beside it; the Macs add a
+# signed .app.tar.gz), and a tag's release gets latest.json listing them. Installed copies read latest.json from the
+# newest published release and install only what that key signed (public key: tauri.conf.json).
 name: build
 
 on:
@@ -85,7 +88,15 @@ jobs:
         run: cargo test --workspace --exclude desktop
 
       - name: Package
-        run: npx tauri build --config apps/desktop/src-tauri/tauri.conf.json --bundles ${{ matrix.bundles }} ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          # signed update files only where the key is available (not in pull requests from forks)
+          sign=()
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && sign=(--config '{"bundle":{"createUpdaterArtifacts":true}}')
+          npx tauri build --config apps/desktop/src-tauri/tauri.conf.json "${sign[@]}" --bundles ${{ matrix.bundles }} ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
 
       - uses: actions/upload-artifact@v4
         with:
@@ -106,5 +117,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           shopt -s nullglob
+          # both Macs make Kanakku.app.tar.gz: name each after its build
+          for f in target/*/release/bundle/macos/*.app.tar.gz target/release/bundle/macos/*.app.tar.gz; do
+            n="$(dirname "$f")/Kanakku_${{ matrix.name }}.app.tar.gz"
+            mv "$f" "$n" && { [ ! -e "$f.sig" ] || mv "$f.sig" "$n.sig"; }
+          done
           files=(target/*/release/bundle/dmg/*.dmg target/release/bundle/{dmg/*.dmg,nsis/*.exe,msi/*.msi,appimage/*.AppImage,deb/*.deb})
+          files+=(target/*/release/bundle/macos/*.app.tar.gz* target/release/bundle/{macos/*.app.tar.gz*,nsis/*.sig,msi/*.sig,appimage/*.sig,deb/*.sig})
           gh release upload "${{ github.ref_name }}" "${files[@]}" --clobber --repo "${{ github.repository }}"
+
+  update-manifest:
+    # latest.json for the installed copies, once every platform has added its signed files
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir sigs
+          gh release download "${{ github.ref_name }}" --repo "${{ github.repository }}" --pattern '*.sig' --dir sigs
+          version=$(python3 -c "import json; print(json.load(open('apps/desktop/src-tauri/tauri.conf.json'))['version'])")
+          python3 .github/scripts/latest_json.py "${{ github.ref_name }}" "${{ github.repository }}" sigs "$version" > latest.json
+          cat latest.json
+          gh release upload "${{ github.ref_name }}" latest.json --clobber --repo "${{ github.repository }}"

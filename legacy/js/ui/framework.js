@@ -49,7 +49,8 @@
 
   // Metadata for built-in commands: id | label | category | shortcut (Mod = Cmd on Mac, Ctrl elsewhere) | keywords
   const META = `
-new|New Workbook|File|Mod+N|create blank empty
+new|New Workbook|File|Mod+N|create blank empty window
+closeWorkbook|Close Workbook|File|Mod+W|close window
 open|Open…|File|Mod+O|load import xlsx csv file
 save|Save|File|Mod+S|write store
 saveAs|Save As…|File|Mod+Shift+S|export download copy

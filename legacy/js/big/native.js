@@ -22,8 +22,19 @@
     };
   });
   const BigUI = OX.BigUI;
-  OX.SINGLE_WINDOW = true;   // one window: any earlier autosave session is over (see persistence.js startup)
+  // A window per workbook (books.rs). Earlier autosave sessions are over when the first window starts (one copy of
+  // the app runs), and OX.WindowStart says what this window's page restores (see persistence.js startup).
+  OX.SINGLE_WINDOW = true;
   const invoke = function (cmd, args, opts) { return TAURI.invoke(cmd, args || {}, opts); };
+  const noop = function () { /* best effort */ };
+  OX.WindowStart = invoke('window_start').then(function (s) {
+    s = s || {};
+    /** A window for an earlier session, which it restores. */
+    s.open = function (sid) { invoke('window_open', { restore: sid }).catch(function (e) { console.warn('Could not reopen a window', e); }); };
+    /** This window goes (it was opened for a session that is gone or discarded). */
+    s.close = function () { invoke('window_close_ready').catch(noop); };
+    return s;
+  }, function () { return null; });
   const isNativeId = function (id) { return typeof id === 'string' && id.indexOf('n-') === 0; };
   const ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#GETTING_DATA'];
   const NOT_YET_TEXT = 'isn\'t in the new fast engine yet — it arrives with the formula engine.';
@@ -322,7 +333,7 @@
   // ----- File › Open and drag-and-drop with real paths -----
   // In the desktop window a dropped or picked File has no path, so these go through the native side: large
   // delimited text becomes a native data table, everything else is read and opened as before.
-  BigUI.openPath = async function (app, path) {
+  async function openHere(app, path) {
     const name = String(path).split(/[\\/]/).pop();
     const ext = (name.split('.').pop() || '').toLowerCase();
     try {
@@ -334,9 +345,120 @@
       const bytes = await invoke('native_read_file', { path: path });
       // workbook formats keep a handle, so Save writes back to the same file
       app.openFile(new File([bytes], name), /^(xlsx|xlsm|osheet|ods)$/.test(ext) ? new NativeFileHandle(path) : null);
-    } catch (e) { app.alert('Could not open ' + name + ': ' + e); }
+    } catch (e) { claimed = false; app.alert('Could not open ' + name + ': ' + e); }
     return null;
+  }
+  // ----- a window per workbook (apps/desktop/src-tauri/src/books.rs) -----
+  // As in Excel: a file opens in a window of its own (File › Open, Open Recent, Explorer or Finder, dropped on the
+  // window), except into an untouched blank workbook, which it replaces; a file open already brings its window to
+  // the front. New opens a new window. Closing one of several windows closes its workbook, asking to save it first.
+  /** Set once a file is opening into this window's blank workbook, so a second file doesn't replace the first. */
+  let claimed = false;
+  function untouched(app) {
+    return !claimed && !app.dirty && !app.fileHandle && !app.fileFormat && !app.hasContent() && !app.wb.sheets.some(BigUI.isBig) && !(app.editor && app.editor.active);
+  }
+  BigUI.openPath = function (app, path) {
+    return invoke('window_show_file', { path: path }).catch(function () { return false; }).then(function (shown) {
+      if (shown) return null;
+      if (untouched(app)) { claimed = true; return openHere(app, path); }
+      return invoke('window_open', { paths: [path] }).then(function () { return null; }, function (e) {
+        app.alert('Could not open a window for ' + String(path).split(/[\\/]/).pop() + ': ' + e);
+        return null;
+      });
+    });
   };
+  // the window's title is the workbook's, and the shell knows its file (opening it again comes back here)
+  let shownTitle = null, shownFile;
+  function syncWindow(app) {
+    if (document.title !== shownTitle) { shownTitle = document.title; invoke('window_title', { title: shownTitle }).catch(noop); }
+    const file = app.fileHandle && app.fileHandle.path || null;
+    if (file !== shownFile) { shownFile = file; invoke('window_file', { path: file }).catch(noop); }
+  }
+  /** Drops this window's session, then lets the window go. */
+  let closing = false;
+  function closeWindow() {
+    closing = true;
+    const end = OX.Persistence && OX.Persistence.end ? OX.Persistence.end() : Promise.resolve();
+    return end.then(function () { return invoke('window_close_ready'); }).catch(function (e) { closing = false; console.warn('Could not close the window', e); });
+  }
+  // the close prompt's Save: once that save is done, with nothing changed since, the window closes
+  let closeAfterSave = null;
+  OX.events.on('saved', function (evt) {
+    const c = closeAfterSave;
+    if (evt && evt.app) syncWindow(evt.app);
+    if (!c || evt.app !== c.app) return;
+    if (c.app.wb !== c.wb || c.app.wb.version !== c.version) { closeAfterSave = null; return; }
+    if (!c.app.dirty) { closeAfterSave = null; closeWindow(); }
+  });
+  /** The shell asks before closing one of several windows (the last one quits instead, keeping the session). */
+  window.__kanakkuBeforeClose = function () {
+    const app = OX.app;
+    if (!app || closing) return Promise.resolve();
+    if (document.querySelector('.close-prompt')) return Promise.resolve();
+    // a cell being typed in keeps what was typed
+    if (app.editor && app.editor.active && !app.editor.commit()) return Promise.resolve();
+    if (!(app.dirty && app.hasContent())) return closeWindow();
+    const h = OX.h;
+    const d = OX.Dialogs.dialog({ title: 'Kanakku', width: 440,
+      body: [h('p', 'Do you want to save the changes you made to “' + app.fileName + '”?'), h('p.hint', 'If you don’t save, the changes are lost when the window closes.')],
+      buttons: [
+        { label: 'Don’t Save', left: true, action: function () { closeWindow(); } },
+        { label: 'Cancel' },
+        { label: 'Save', primary: true, action: function () { closeAfterSave = { app: app, wb: app.wb, version: app.wb.version }; setTimeout(function () { app.save(); }, 0); } }] });
+    d.box.classList.add('close-prompt');
+    return Promise.resolve();
+  };
+
+  // ----- updates (apps/desktop/src-tauri/src/update.rs) -----
+  // A newer version, downloaded in the background, is offered in a card in the corner that never takes the keyboard
+  // from the sheet. Restart now saves the session as quitting does, and the app opens again on the new version with
+  // the work just as it was, saved or not. Later (or closing the card's question unanswered): the update is
+  // installed when the app is closed, and the new version opens next time.
+  let updateCard = null;
+  function showUpdate(info) {
+    if (updateCard || !info || !info.version || !OX.app) return;
+    const h = OX.h;
+    const later = h('button.btn', { type: 'button' }, 'Later');
+    const now = h('button.btn.primary', { type: 'button' }, 'Restart now');
+    const note = h('div.update-text', 'Restart to use it. Your open work comes back just as it is, saved or not.');
+    updateCard = h('div.update-card', { role: 'status', 'aria-live': 'polite' },
+      h('div.update-title', 'Kanakku ' + info.version + ' is ready'), note, h('div.update-btns', later, now));
+    later.addEventListener('click', function () {
+      updateCard.remove();
+      OX.app.toast('Kanakku ' + info.version + ' will open the next time you start it.');
+      // the other windows stop offering it too
+      invoke('update_later').catch(noop);
+    });
+    const failed = function (e) {
+      later.disabled = now.disabled = false;
+      now.textContent = 'Restart now';
+      note.textContent = String(e && e.message || e) + ' It will be tried again when you close Kanakku.';
+    };
+    updateCard.failed = failed;
+    now.addEventListener('click', function () {
+      const app = OX.app;
+      // a cell being typed in keeps what was typed
+      if (app.editor && app.editor.active && !app.editor.commit()) return;
+      later.disabled = now.disabled = true;
+      now.textContent = 'Restarting…';
+      // the shell asks every window to save its session (as for quitting), then installs and opens again
+      invoke('update_restart').catch(failed);
+    });
+    document.body.appendChild(updateCard);
+  }
+  window.addEventListener('kanakku-update', function () { showUpdate(window.__kanakkuUpdate); });
+  // Restart now could not install the update (update.rs): the app keeps running
+  window.__kanakkuUpdateFailed = function (msg) { if (updateCard && updateCard.failed) updateCard.failed(msg); };
+  // Later, in any window
+  window.__kanakkuUpdateLater = function () { if (updateCard) updateCard.remove(); else updateCard = OX.h('div'); };
+  // the start after Restart now: the session was restored without asking (persistence.js)
+  function afterUpdate(app) {
+    const m = window.__kanakkuAfterUpdate;
+    if (!m || !m.to) return;
+    const state = OX.Persistence && OX.Persistence.status ? OX.Persistence.status() : '';
+    app.toast('Kanakku is now version ' + m.to + '.' + (state === 'restored' || state === 'recovered' ? ' Your work is just as you left it.' : ''));
+  }
+
   // the desktop shell asks before quitting, and delivers files opened from Finder / the Dock / the command line
   window.__kanakkuBeforeQuit = function () {
     return (OX.Persistence && OX.Persistence.settle ? OX.Persistence.settle(3000) : Promise.resolve()).then(function () { return invoke('app_quit_ready'); });
@@ -353,6 +475,9 @@
       const restored = OX.Persistence && OX.Persistence.ready ? OX.Persistence.ready() : Promise.resolve();
       restored.catch(function () { /* nothing restored */ }).then(function () {
         appReady = app;
+        afterUpdate(app);
+        // an update that finished downloading before the UI was listening
+        invoke('update_pending').then(showUpdate, function () { /* older shell */ });
         queued.splice(0).forEach(function (p) { BigUI.openPath(app, p); });
         return invoke('take_pending_opens').then(function (paths) { window.__kanakkuOpenPaths(paths); }, function () { /* older shell */ });
       });
@@ -360,6 +485,24 @@
     app.open = function () {
       invoke('native_pick_any').then(function (path) { if (path) BigUI.openPath(app, path); }, function (e) { app.alert('Could not show the file panel: ' + e); });
     };
+    // New: a new window with a new blank workbook
+    const newHere = app.newWorkbook;
+    app.newWorkbook = function () { invoke('window_open', {}).catch(function (e) { app.alert('Could not open a new window: ' + e); }); };
+    // Close Workbook (Ctrl+W): its window closes; in the last window a new blank workbook takes its place
+    app.closeWorkbook = function () {
+      invoke('window_count').then(function (n) {
+        if (n > 1) { window.__kanakkuBeforeClose(); return; }
+        return invoke('book_number').then(function (b) { OX.App.bookSeq = b - 1; }, noop).then(function () { claimed = false; newHere.call(app); });
+      }, function () { newHere.call(app); });
+    };
+    const updateTitle = app.updateTitle;
+    app.updateTitle = function () { updateTitle.apply(app, arguments); syncWindow(app); };
+    OX.events.on('filehandle', function (evt) { if (evt && evt.app) syncWindow(evt.app); });
+    // a new blank workbook in a new window gets the next number (Book2, Book3, …)
+    OX.WindowStart.then(function (st) {
+      if (st && st.book > 1 && untouched(app) && /^Book\d+$/.test(app.fileName)) { OX.App.bookSeq = st.book; app.fileName = 'Book' + st.book; }
+      app.updateTitle();
+    });
   });
 
   // Column names, formats, widths and styles of a native table are saved with the table itself, so changing

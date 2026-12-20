@@ -281,6 +281,11 @@ body.no-formula-bar #formula-bar { display: none; }
 .note-tip { position: fixed; z-index: 800; background: #FFFFE1; color: #000; border: 1px solid #999; padding: 6px 8px; max-width: 280px; white-space: pre-wrap; box-shadow: 2px 2px 6px rgba(0,0,0,.2); pointer-events: none; display: none; font-size: 12px; }
 .toast { position: fixed; left: 50%; bottom: 70px; transform: translate(-50%, 20px); background: #323232; color: #fff; padding: 9px 16px; border-radius: 6px; opacity: 0; transition: opacity .25s, transform .25s; z-index: 2000; max-width: 80vw; box-shadow: var(--shadow); }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+/* a downloaded update (desktop app): a card in the corner, above the status bar; never takes the keyboard */
+.update-card { position: fixed; right: 16px; bottom: 40px; width: 300px; max-width: calc(100vw - 32px); background: var(--menu-bg); color: var(--text); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: var(--radius-lg); box-shadow: var(--shadow); padding: 12px 14px; z-index: 1400; display: flex; flex-direction: column; gap: 6px; }
+.update-title { font-weight: 600; }
+.update-text { color: var(--text-dim); font-size: var(--fs-sm); line-height: 1.4; }
+.update-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 body.drag-file #grid-host::after { content: "Drop a .xlsx, .csv or .osheet file to open it"; position: absolute; inset: 12px; border: 3px dashed var(--brand); background: rgba(33,115,70,.08); display: grid; place-items: center; font-size: 18px; color: var(--brand); z-index: 50; }
 
 /* dialogs */
@@ -372,7 +377,7 @@ kbd { font-family: inherit; background: var(--chrome); border: 1px solid var(--b
 /* print */
 #print-root { display: none; }
 @media print {
-  #app, .toast, .menu, .dialog-backdrop, #keysink { display: none !important; }
+  #app, .toast, .update-card, .menu, .dialog-backdrop, #keysink { display: none !important; }
   html, body { overflow: visible; height: auto; background: #fff; }
   #print-root { display: block; }
   .print-table { border-collapse: collapse; table-layout: fixed; font-family: Calibri, Carlito, Arial, sans-serif; font-size: 11pt; color: #000; }

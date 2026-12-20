@@ -5,6 +5,9 @@
  *    proportional to the change, not to the workbook. Base snapshots are written in idle-time slices and compacted.
  *  - One journal per tab (session id + heartbeat); on startup, stale sessions with unsaved changes are offered for
  *    recovery (Recover / Discard). A legacy single-record autosave ("opensheet.autosave.v1") is migrated.
+ *  - The desktop app has a window per workbook, each with its own journal: its first window brings back every
+ *    session of the last run, a window each (OX.WindowStart, native.js), and a window closed while others stay
+ *    open drops its session (end).
  *  - Export validation: .xlsx / .ods bytes are read back and compared (sheets, cell counts, a sample of values).
  *  - Compatibility notes: a small non-blocking side panel listing skipped or changed content after an import.
  * Replay model: entries are applied in sequence order from the base; a cell entry stores the cell as it was when the
@@ -424,9 +427,10 @@
     if (c.legacy) return OX.Store.del(LEGACY_KEY).catch(function () { /* ignore */ });
     return Store.dropSession(c.head.sid).catch(function () { /* ignore */ });
   }
-  function recoveryPrompt(app, list) {
+  /** onNone: called when the last one is discarded (a desktop window opened only for it then closes). */
+  function recoveryPrompt(app, list, onNone) {
     const c = list[0];
-    if (!c) return;
+    if (!c) { if (onNone) onNone(); return; }
     const h = OX.h;
     const name = c.head.fileName || 'Book1';
     const more = list.length - 1;
@@ -435,7 +439,7 @@
       h('p.hint', 'Last change ' + ago(c.head.t) + (c.head.cells ? ' · ' + c.head.cells.toLocaleString() + ' cells' : '') + (more ? ' · ' + more + ' other unsaved session(s) will be offered next.' : '')),
       h('p.hint', 'Discard permanently deletes this recovery copy.')],
     buttons: [
-      { label: 'Discard', action: function () { discard(c).then(function () { recoveryPrompt(app, list.slice(1)); }); } },
+      { label: 'Discard', action: function () { discard(c).then(function () { recoveryPrompt(app, list.slice(1), onNone); }); } },
       { label: 'Recover', primary: true, action: function () {
         loadCandidate(c).then(function (wb) {
           adopt(app, c, wb, 'recovered');
@@ -459,30 +463,61 @@
     try { prevSid = sessionStorage.getItem('opensheet.journal.sid'); sessionStorage.setItem('opensheet.journal.sid', J.sid); } catch (e) { prevSid = null; }
     const legacy = OX.Store ? OX.Store.get(LEGACY_KEY).catch(function () { return null; }) : Promise.resolve(null);
     const heads = Store.heads().catch(function (e) { storageFailed(e); return []; });
-    J.ready = Promise.all([heads, legacy]).then(function (res) {
+    // the desktop app: what this window restores (books.rs), {restore: 'all' | sid} or {}; null in a browser
+    const start = OX.WindowStart ? OX.WindowStart.catch(function () { return null; }) : Promise.resolve(null);
+    J.ready = Promise.all([heads, legacy, start]).then(function (res) {
       const now = Date.now();
-      // A single-window app (the desktop app) has no other live tabs: every earlier session is over, even one
-      // that was quit a moment ago without writing its closing heartbeat.
+      const ws = res[2];
+      // The desktop app runs once: when its first window starts, every earlier session is over, even one that was
+      // quit a moment ago without writing its closing heartbeat.
       const single = !!OX.SINGLE_WINDOW;
-      const cands = (res[0] || []).filter(function (hd) { return hd && hd.sid !== J.sid && hd.baseSeq !== null && hd.baseSeq !== undefined && (single || hd.sid === prevSid || now - (hd.alive || 0) > staleMs()); })
+      let cands = (res[0] || []).filter(function (hd) { return hd && hd.sid !== J.sid && hd.baseSeq !== null && hd.baseSeq !== undefined && (single || hd.sid === prevSid || now - (hd.alive || 0) > staleMs()); })
         .map(function (hd) { return { head: hd }; });
       const rec = res[1];
-      if (rec && rec.json) cands.push({ legacy: true, rec: rec, head: { fileName: rec.fileName, fileFormat: rec.fileFormat, dirty: !!rec.dirty, t: rec.t || 0 } });
+      if (rec && rec.json && (!ws || ws.restore === 'all')) cands.push({ legacy: true, rec: rec, head: { fileName: rec.fileName, fileFormat: rec.fileFormat, dirty: !!rec.dirty, t: rec.t || 0 } });
       // sessions that never got a base are useless: clean them up
       (res[0] || []).forEach(function (hd) { if (hd && hd.sid !== J.sid && (hd.baseSeq === null || hd.baseSeq === undefined) && now - (hd.alive || 0) > staleMs()) Store.dropSession(hd.sid).catch(function () { /* ignore */ }); });
       cands.sort(function (a, b) { return (b.head.t || 0) - (a.head.t || 0); });
+      let onNone = null;
+      if (ws) {
+        if (ws.restore === 'all') {
+          // the first window: the latest session comes back here, every other one in a window of its own
+          const others = cands.filter(function (c, i) { return i > 0 && !c.legacy; });
+          others.forEach(function (c) { ws.open(c.head.sid); });
+          cands = cands.filter(function (c) { return others.indexOf(c) < 0; });
+        } else if (ws.restore) {
+          // a window opened for one session: it closes if that session is gone or discarded
+          cands = cands.filter(function (c) { return c.head.sid === ws.restore; });
+          onNone = ws.close;
+          if (!cands.length) { onNone(); return; }
+        } else {
+          // a new window, or a reload of one: only its own session (the other windows are working)
+          cands = cands.filter(function (c) { return c.head.sid === prevSid; });
+        }
+      }
       // In the desktop app a session with no cells in its regular sheets (only data tables, whose data is
       // stored on disk already) has nothing to lose: restore it without asking.
       const dirty = cands.filter(function (c) { return c.head.dirty && !(single && !c.head.cells); });
       if (app.dirty) return;   // the user already started working
-      if (dirty.length) { recoveryPrompt(app, dirty); return; }
+      // the desktop app restarted for an update: the latest session, saved or not, comes back without asking
+      const updated = window.__kanakkuAfterUpdate;
+      if (updated && cands.length) {
+        const last = cands[0], rest = dirty.filter(function (c) { return c !== last; });
+        return loadCandidate(last).then(function (wb) {
+          if (app.dirty) return;
+          adopt(app, last, wb, last.head.dirty ? 'recovered' : 'restored');
+          if (rest.length) recoveryPrompt(app, rest);
+          cands.slice(1).filter(function (c) { return rest.indexOf(c) < 0; }).forEach(discard);
+        }).catch(function (e) { console.warn('Session restore after the update failed', e); if (dirty.length) recoveryPrompt(app, dirty); });
+      }
+      if (dirty.length) { recoveryPrompt(app, dirty, onNone); return; }
       const clean = cands[0];
       if (!clean) return;
       return loadCandidate(clean).then(function (wb) {
         if (app.dirty) return;
         adopt(app, clean, wb, 'restored');
         cands.slice(1).forEach(discard);
-        app.toast('Restored your previous session. Use File › New to start fresh.');
+        app.toast(ws ? 'Restored “' + app.fileName + '” from your previous session.' : 'Restored your previous session. Use File › New to start fresh.');
       }).catch(function (e) { console.warn('Session restore failed', e); });
     }).catch(function (e) { console.warn('Session restore failed', e); });
     setInterval(heartbeat, HEARTBEAT_MS);
@@ -505,9 +540,13 @@
       J.sid = hd.sid; J.seq = hd.seq; J.baseSeq = hd.baseSeq;
       wb.sheets.forEach(trackSheet);
       J.lastActive = wb.activeSheet;
-      J.needMeta = true;
+      // A rebuilt workbook's sheets have this start's ids, not the ids the journal knows them by (they count from
+      // 1 on every start): a metadata entry alone would file the cells under sheets the next replay can't find,
+      // and a second recovery would come back empty. A fresh base snapshot writes everything under the new ids.
+      J.needBase = true;
       Store.dropSession(oldSid).catch(function () { /* ignore */ });
       heartbeat();
+      setTimeout(function () { if (J.wb === wb && J.needBase) flush(); }, 50);
       return;
     }
     // previous session content is replaced: start this session's journal over
@@ -525,12 +564,23 @@
     J.baseSeq = null; J.base = null; J.pending.clear();
     J.writing = J.writing.then(function () { return Store.dropSession(J.sid); }).catch(function () { /* ignore */ });
   }
+  /** The desktop app closes this window while others stay open: its session is dropped and nothing more is
+   * written (not even as the page goes). Resolves once the session is gone. */
+  function end() {
+    clearTimeout(J.timer);
+    J.timer = null; J.firstChange = 0;
+    J.base = null; J.baseSeq = null; J.pending.clear();
+    J.ok = false;
+    const sid = J.sid;
+    J.writing = J.writing.then(function () { return Store.dropSession(sid); }).catch(function () { /* ignore */ });
+    return J.writing;
+  }
 
   OX.Persistence = {
     startup: startup, onWorkbook: onWorkbook, onSaved: onSaved, flush: flush, settle: settle,
     /** Resolves once the startup restore has finished (or found nothing to restore). */
     ready: function () { return J.ready || Promise.resolve(); }, schedule: schedule, setStatus: setStatus,
-    status: function () { return curStatus; }, discardCurrent: discardCurrent,
+    status: function () { return curStatus; }, discardCurrent: discardCurrent, end: end,
     validateExport: validateExport, confirmExport: confirmExport, showNotes: showNotes,
     rebuild: rebuild, session: function () { return { sid: J.sid, seq: J.seq, baseSeq: J.baseSeq, ok: J.ok, basing: !!J.base }; },
     whenIdle: function () { return J.writing; },
