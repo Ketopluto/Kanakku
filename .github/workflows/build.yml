@@ -140,6 +140,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # unsigned installers (the TAURI_SIGNING_PRIVATE_KEY secret isn't set): no latest.json, and the release
+          # is still complete; installed copies just won't update to it on their own
+          if ! gh release view "${{ github.ref_name }}" --repo "${{ github.repository }}" --json assets --jq '.assets[].name' | grep -q '\.sig$'; then
+            echo "::notice::No signed installers in this release, so no latest.json. Set the TAURI_SIGNING_PRIVATE_KEY secret to let installed copies update to the next one."
+            exit 0
+          fi
           mkdir sigs
           gh release download "${{ github.ref_name }}" --repo "${{ github.repository }}" --pattern '*.sig' --dir sigs
           version=$(python3 -c "import json; print(json.load(open('apps/desktop/src-tauri/tauri.conf.json'))['version'])")
