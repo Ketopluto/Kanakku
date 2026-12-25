@@ -24,6 +24,7 @@ mod engine;
 mod fileio;
 mod files;
 mod recent;
+mod release;
 mod calc;
 mod datatools;
 mod shadow;
@@ -137,13 +138,18 @@ pub(crate) fn release_single_instance(app: &AppHandle) {
     let _ = app;
 }
 
-/// Window commands from keyboard shortcuts: `fullscreen` (toggle), `minimize`, `maximize` (toggle with restore).
+/// Window commands from keyboard shortcuts: `fullscreen` (toggle), `minimize`, `maximize` (toggle with restore),
+/// `next` and `previous` (the other workbook windows, in the order they were opened).
 #[tauri::command]
 fn window_control(win: tauri::WebviewWindow, action: &str) -> Result<(), String> {
     let r = match action {
         "fullscreen" => win.is_fullscreen().and_then(|f| win.set_fullscreen(!f)),
         "minimize" => win.minimize(),
         "maximize" => win.is_maximized().and_then(|m| if m { win.unmaximize() } else { win.maximize() }),
+        "next" | "previous" => {
+            books::show_neighbour(&win, action == "next");
+            Ok(())
+        }
         _ => return Err(format!("unknown window action: {action}")),
     };
     r.map_err(|e| e.to_string())
@@ -374,6 +380,7 @@ fn main() {
             update::update_pending,
             update::update_restart,
             update::update_later,
+            update::update_download,
             app_quit_ready,
             window_control,
             files::native_pick_file,

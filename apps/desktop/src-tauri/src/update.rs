@@ -10,6 +10,9 @@
 //! is downloaded and a restart only reopens the app. A running Windows program can't replace itself, and a .deb
 //! needs the administrator password, so there the installer runs on restart or quit.
 //!
+//! A release without signed installers can't be installed this way. Then the UI only says that a newer version is
+//! there, and Download opens the releases page in the browser (release.rs).
+//!
 //! Only an installed copy (made by the bundler, which records how it was packaged) checks for updates: a build
 //! run from the repository, a test-profile run (`KANAKKU_TEST_PROFILE`) or `KANAKKU_NO_UPDATE=1` never does.
 
@@ -35,7 +38,10 @@ pub struct Ready {
 #[derive(Default)]
 pub struct Pending(Mutex<Option<Ready>>);
 
-/// Set by Later: the windows stop offering the update (it is installed on quit).
+/// A newer version the user has to download (release.rs), when there is no update to install.
+static NOTICE: Mutex<Option<String>> = Mutex::new(None);
+
+/// Set by Later and Download: the windows stop offering the update.
 static LATER: AtomicBool = AtomicBool::new(false);
 
 fn enabled() -> bool {
@@ -57,16 +63,31 @@ pub fn start(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = fetch(&app).await {
-            eprintln!("update check: {e}");
+        match fetch(&app).await {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(e) => eprintln!("update check: {e}"),
+        }
+        // nothing to install: say so if there is a newer version to download
+        match crate::release::check(&app.package_info().version.to_string()).await {
+            Ok(Some(version)) => {
+                println!("release check: {version} is available");
+                if let Ok(mut n) = NOTICE.lock() {
+                    *n = Some(version);
+                }
+                tell_ui(&app);
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("release check: {e}"),
         }
     });
 }
 
-async fn fetch(app: &AppHandle) -> Result<(), String> {
+/// Downloads a signed update if there is one: whether it is ready.
+async fn fetch(app: &AppHandle) -> Result<bool, String> {
     let updater = app.updater().map_err(|e| e.to_string())?;
     let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
-        return Ok(());
+        return Ok(false);
     };
     println!("update: {} -> {}, downloading", update.current_version, update.version);
     // the signature is checked here, and again by install
@@ -77,32 +98,42 @@ async fn fetch(app: &AppHandle) -> Result<(), String> {
     } else {
         Some(bytes)
     };
-    let version = update.version.clone();
     if let Ok(mut p) = app.state::<Pending>().0.lock() {
         *p = Some(Ready { update, bytes });
     }
-    tell_ui(app, &version);
-    Ok(())
+    tell_ui(app);
+    Ok(true)
+}
+
+/// What the UI offers: `{version, current, download}`, `download` when the user has to download it, or null.
+fn offer(app: &AppHandle) -> serde_json::Value {
+    let current = app.package_info().version.to_string();
+    let ready = app.state::<Pending>().0.lock().ok().and_then(|p| p.as_ref().map(|r| r.update.version.clone()));
+    if let Some(version) = ready {
+        return serde_json::json!({ "version": version, "current": current, "download": false });
+    }
+    let notice = NOTICE.lock().ok().and_then(|n| n.clone());
+    notice.map_or(serde_json::Value::Null, |version| {
+        serde_json::json!({ "version": version, "current": current, "download": true })
+    })
 }
 
 /// Every window offers the update.
-fn tell_ui(app: &AppHandle, version: &str) {
-    let info = serde_json::json!({ "version": version, "current": app.package_info().version.to_string() });
+fn tell_ui(app: &AppHandle) {
+    let info = offer(app);
     for w in app.webview_windows().values() {
         let _ = w.eval(format!("window.__kanakkuUpdate = {info}; window.dispatchEvent(new Event('kanakku-update'));"));
     }
 }
 
-/// An update downloaded and waiting: `{version, current}`, or null (the UI asks at start, in case the news came
-/// before it was listening, and so does every new window). Null after Later.
+/// The update to offer (see [`offer`]), or null (the UI asks at start, in case the news came before it was
+/// listening, and so does every new window). Null after Later or Download.
 #[tauri::command]
-pub fn update_pending(app: AppHandle, pending: tauri::State<'_, Pending>) -> serde_json::Value {
+pub fn update_pending(app: AppHandle) -> serde_json::Value {
     if LATER.load(Ordering::SeqCst) {
         return serde_json::Value::Null;
     }
-    pending.0.lock().ok().and_then(|p| {
-        p.as_ref().map(|r| serde_json::json!({ "version": r.update.version, "current": app.package_info().version.to_string() }))
-    }).unwrap_or(serde_json::Value::Null)
+    offer(&app)
 }
 
 /// Restart now: every window saves its session, then [`restart`] runs (main.rs).
@@ -115,7 +146,15 @@ pub fn update_restart(app: AppHandle, pending: tauri::State<'_, Pending>) -> Res
     Ok(())
 }
 
-/// Later: no window offers the update any more; it is installed when the app quits.
+/// Download: the releases page opens in the browser, and no window offers it again until the next start.
+#[tauri::command]
+pub fn update_download(app: AppHandle) -> Result<(), String> {
+    crate::release::open_page()?;
+    update_later(app);
+    Ok(())
+}
+
+/// Later: no window offers the update any more; one downloaded is installed when the app quits.
 #[tauri::command]
 pub fn update_later(app: AppHandle) {
     LATER.store(true, Ordering::SeqCst);

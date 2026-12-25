@@ -227,27 +227,27 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bench"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "benchgen"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "bindings-c"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "bindings-node"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "bindings-py"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "bindings-wasm"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "bit-set"
@@ -386,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "calc"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "formula",
  "icu_collator",
@@ -503,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "cli"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "io-csv",
  "mimalloc",
@@ -740,7 +740,7 @@ dependencies = [
 
 [[package]]
 name = "datatools"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "calc",
  "icu_collator",
@@ -793,7 +793,7 @@ dependencies = [
 
 [[package]]
 name = "desktop"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "calc",
  "datatools",
@@ -803,6 +803,8 @@ dependencies = [
  "io-ods",
  "mimalloc",
  "model",
+ "reqwest",
+ "rustls",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -1157,7 +1159,7 @@ dependencies = [
 
 [[package]]
 name = "formula"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "numfmt",
  "serde_json",
@@ -1901,7 +1903,7 @@ dependencies = [
 
 [[package]]
 name = "io-csv"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "encoding_rs",
  "formula",
@@ -1916,7 +1918,7 @@ dependencies = [
 
 [[package]]
 name = "io-json"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "formula",
  "io-native",
@@ -1926,7 +1928,7 @@ dependencies = [
 
 [[package]]
 name = "io-native"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "formula",
  "indexmap 2.14.2",
@@ -1936,7 +1938,7 @@ dependencies = [
 
 [[package]]
 name = "io-ods"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "flate2",
  "formula",
@@ -1949,15 +1951,15 @@ dependencies = [
 
 [[package]]
 name = "io-xls"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "io-xlsb"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "io-xlsx"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "ipnet"
@@ -2391,7 +2393,7 @@ dependencies = [
 
 [[package]]
 name = "model"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "calc",
  "formula",
@@ -2520,7 +2522,7 @@ dependencies = [
 
 [[package]]
 name = "numfmt"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "regex",
 ]
@@ -2759,7 +2761,7 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "ops"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "option-ext"

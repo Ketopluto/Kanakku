@@ -16,7 +16,7 @@
 
   /** Commands that work on the entry being typed (they don't finish it first). */
   const WHILE_EDITING = new Set(['edit.functionArguments', 'edit.argumentNames', 'edit.evaluateSelection', 'names.paste', 'formulaBar.focus',
-    'formulaBar.expand', 'view.fullScreen', 'window.minimize', 'window.maximize', 'edit.cell']);
+    'formulaBar.expand', 'view.fullScreen', 'window.minimize', 'window.maximize', 'window.next', 'window.previous', 'edit.cell']);
   const reg = function (id: string, label: string, run: (app: App, arg?: unknown) => unknown, keywords?: string, category?: string): void {
     OX.CommandRegistry.register({ id: id, label: label, category: category || 'Shortcuts', keywords: keywords || '', run: run, whileEditing: WHILE_EDITING.has(id) });
   };
@@ -477,7 +477,7 @@
     return t ? t.invoke : null;
   };
 
-  function windowCmd(app: App, what: 'fullscreen' | 'minimize' | 'maximize'): void {
+  function windowCmd(app: App, what: 'fullscreen' | 'minimize' | 'maximize' | 'next' | 'previous'): void {
     const inv = tauri();
     if (inv) { inv('window_control', { action: what }).catch(function (e) { app.toast(String(e)); }); return; }
     if (what === 'fullscreen') {
@@ -539,6 +539,8 @@
   reg('workbookStatistics', 'Workbook Statistics', statistics, 'count cells formulas sheets', 'Review');
   reg('view.toggleObjects', 'Show or Hide Objects', toggleObjects, 'charts shapes pictures hide', 'View');
   reg('view.fullScreen', 'Full Screen', function (a) { windowCmd(a, 'fullscreen'); }, 'fullscreen window', 'View');
+  reg('window.next', 'Next Window', function (a) { windowCmd(a, 'next'); }, 'switch window workbook', 'View');
+  reg('window.previous', 'Previous Window', function (a) { windowCmd(a, 'previous'); }, 'switch window workbook', 'View');
   reg('window.minimize', 'Minimize Window', function (a) { windowCmd(a, 'minimize'); }, 'window', 'View');
   reg('window.maximize', 'Maximize or Restore Window', function (a) { windowCmd(a, 'maximize'); }, 'window zoom', 'View');
   reg('formulaBar.expand', 'Expand or Collapse Formula Bar', function () { expandFormulaBar(); }, 'formula bar taller', 'View');

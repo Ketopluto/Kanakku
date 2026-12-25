@@ -124,6 +124,31 @@ pub fn front(app: &AppHandle) -> Option<WebviewWindow> {
     last.and_then(|l| app.get_webview_window(&l)).or_else(|| app.webview_windows().into_values().next())
 }
 
+/// A window's place in the order the windows were opened: main, book-2, book-3, …
+fn opened(label: &str) -> u32 {
+    label.strip_prefix("book-").and_then(|n| n.parse().ok()).unwrap_or(1)
+}
+
+/// The label after `from` (or before it) in the order the windows were opened, going round at the ends; none
+/// when `from` is the only one.
+fn neighbour(mut labels: Vec<String>, from: &str, next: bool) -> Option<String> {
+    labels.sort_by_key(|l| opened(l));
+    let n = labels.len();
+    let i = labels.iter().position(|l| l == from)?;
+    let to = if next { i + 1 } else { i + n - 1 } % n;
+    (to != i).then(|| labels.swap_remove(to))
+}
+
+/// Ctrl+F6 and Ctrl+Shift+F6: brings the next or previous workbook window to the front.
+pub fn show_neighbour(from: &WebviewWindow, next: bool) {
+    let wins = from.app_handle().webview_windows();
+    let to = neighbour(wins.keys().cloned().collect(), from.label(), next);
+    if let Some(w) = to.and_then(|l| wins.get(&l)) {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
 /// Where a new window goes: a step down and to the right of `from` (back to the top left of the screen when it
 /// would leave it), as large as `from` and maximized when `from` is.
 struct Spot {
@@ -347,4 +372,19 @@ pub fn book_number() -> u32 {
 #[tauri::command]
 pub fn window_close_ready(window: tauri::Window) -> Result<(), String> {
     window.destroy().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::neighbour;
+
+    #[test]
+    fn windows_go_round_in_the_order_opened() {
+        let all = || ["book-10", "main", "book-2"].map(String::from).to_vec();
+        assert_eq!(neighbour(all(), "main", true).as_deref(), Some("book-2"));
+        assert_eq!(neighbour(all(), "book-2", true).as_deref(), Some("book-10"));
+        assert_eq!(neighbour(all(), "book-10", true).as_deref(), Some("main"));
+        assert_eq!(neighbour(all(), "main", false).as_deref(), Some("book-10"));
+        assert_eq!(neighbour(vec!["main".into()], "main", true), None);
+    }
 }

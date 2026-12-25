@@ -414,21 +414,32 @@
   // from the sheet. Restart now saves the session as quitting does, and the app opens again on the new version with
   // the work just as it was, saved or not. Later (or closing the card's question unanswered): the update is
   // installed when the app is closed, and the new version opens next time.
+  // One that can't be installed for the user (info.download; release.rs) is only announced: Download opens the
+  // releases page in the browser, and Later hides the card until the next start.
   let updateCard = null;
   function showUpdate(info) {
     if (updateCard || !info || !info.version || !OX.app) return;
     const h = OX.h;
     const later = h('button.btn', { type: 'button' }, 'Later');
-    const now = h('button.btn.primary', { type: 'button' }, 'Restart now');
-    const note = h('div.update-text', 'Restart to use it. Your open work comes back just as it is, saved or not.');
+    const now = h('button.btn.primary', { type: 'button' }, info.download ? 'Download' : 'Restart now');
+    const note = h('div.update-text', info.download ? 'You have ' + info.current + '. Download opens the Kanakku releases page in your browser.'
+      : 'Restart to use it. Your open work comes back just as it is, saved or not.');
     updateCard = h('div.update-card', { role: 'status', 'aria-live': 'polite' },
-      h('div.update-title', 'Kanakku ' + info.version + ' is ready'), note, h('div.update-btns', later, now));
+      h('div.update-title', 'Kanakku ' + info.version + (info.download ? ' is available' : ' is ready')), note, h('div.update-btns', later, now));
     later.addEventListener('click', function () {
       updateCard.remove();
-      OX.app.toast('Kanakku ' + info.version + ' will open the next time you start it.');
+      if (!info.download) OX.app.toast('Kanakku ' + info.version + ' will open the next time you start it.');
       // the other windows stop offering it too
       invoke('update_later').catch(noop);
     });
+    if (info.download) {
+      now.addEventListener('click', function () {
+        // the shell opens the page and hides the card in every window
+        invoke('update_download').catch(function (e) { note.textContent = String(e && e.message || e); });
+      });
+      document.body.appendChild(updateCard);
+      return;
+    }
     const failed = function (e) {
       later.disabled = now.disabled = false;
       now.textContent = 'Restart now';
@@ -461,6 +472,10 @@
 
   // the desktop shell asks before quitting, and delivers files opened from Finder / the Dock / the command line
   window.__kanakkuBeforeQuit = function () {
+    const app = OX.app;
+    // a cell being typed in keeps what was typed, in every window (one that can't be entered, as a formula with a
+    // mistake, doesn't hold up quitting)
+    try { if (app && app.editor && app.editor.active) app.editor.commit(); } catch (e) { console.warn('Could not enter the cell being edited', e); }
     return (OX.Persistence && OX.Persistence.settle ? OX.Persistence.settle(3000) : Promise.resolve()).then(function () { return invoke('app_quit_ready'); });
   };
   let appReady = null;

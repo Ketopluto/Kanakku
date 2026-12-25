@@ -160,7 +160,8 @@
     b('validationList', 'Open the drop-down list of the cell', ['Alt+Down'], ['Alt+Down']);
     k('contextMenu', 'Context menu', ['Shift+F10', 'ContextMenu'], ['Shift+F10'], contextMenu);
     b('regions', 'Move between the grid, ribbon, formula bar and status bar', ['F6', 'Shift+F6'], ['F6', 'Shift+F6'], { when: 'both' });
-    later('windows', 'Switch between windows', ['Ctrl+F6', 'Ctrl+Shift+F6'], [], 'One window per workbook; use the system shortcut');
+    k('nextWindow', 'Next workbook window', ['Ctrl+F6'], [], 'window.next', { when: 'both' });
+    k('prevWindow', 'Previous workbook window', ['Ctrl+Shift+F6'], [], 'window.previous', { when: 'both' });
     k('shapes', 'Select floating objects (then Tab / Shift+Tab to cycle)', ['Ctrl+Alt+5'], ['Ctrl+Alt+5'], 'shapes.cycle');
     sec('Selecting');
     b('extend', 'Extend the selection by one cell', ['Shift+Up', 'Shift+Down', 'Shift+Left', 'Shift+Right'], ['Shift+Up', 'Shift+Down', 'Shift+Left', 'Shift+Right']);
